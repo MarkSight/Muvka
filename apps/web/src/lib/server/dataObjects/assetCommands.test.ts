@@ -8,8 +8,8 @@ import {
   scriptEpisodeAssets,
   scriptEpisodes,
   users,
-} from "@markartland/db";
-import { AssetVisualSpecSchema, readAssetVisualSpec } from "@markartland/shared";
+} from "@muvka/db";
+import { AssetVisualSpecSchema, readAssetVisualSpec } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

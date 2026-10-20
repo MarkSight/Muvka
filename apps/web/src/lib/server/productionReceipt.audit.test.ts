@@ -15,9 +15,9 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { CreativePlanSchema, operationKeyString } from "@markartland/shared";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { CreativePlanSchema, operationKeyString } from "@muvka/shared";
+import { TaskCenter } from "@muvka/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import { createOperationContext } from "./dataObjects/contracts";
@@ -121,14 +121,14 @@ function fixture() {
 describe("生产回执审计回归", () => {
   beforeEach(() => {
     dataRoot = mkdtempSync(join(tmpdir(), "audit-production-"));
-    originalDataRoot = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    originalDataRoot = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = dataRoot;
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     for (const db of databases.splice(0)) db.$client.close();
-    if (originalDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataRoot;
+    if (originalDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataRoot;
     rmSync(dataRoot, { recursive: true, force: true });
   });
 

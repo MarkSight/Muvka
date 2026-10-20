@@ -8,7 +8,7 @@
  * 键是字符串主键（见 `loginAttemptKeys`）：账户名走 `accountName` 的归一，IP 只 trim + 小写。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { normalizedAccountName } from "./accountName";
 import { serverContext } from "./context";
 import { LOGIN_ATTEMPT_LIMIT, LOGIN_ATTEMPT_WINDOW_MS } from "./requestSecurity";
@@ -127,7 +127,7 @@ export function resetLoginAttempts(keys: string | string[]): void {
  * `timestamp` 单位 ms；删除条件是 `window_started_at` 早于 `timestamp - LOGIN_ATTEMPT_WINDOW_MS`。
  * `db` 可选，不传则用进程单例。
  */
-export function purgeExpiredLoginAttempts(timestamp = Date.now(), db?: MarkArtLandDb): void {
+export function purgeExpiredLoginAttempts(timestamp = Date.now(), db?: MuvkaDb): void {
   const resolvedDb = db ?? serverContext().db;
   resolvedDb.$client
     .prepare("DELETE FROM login_attempts WHERE window_started_at < ?")

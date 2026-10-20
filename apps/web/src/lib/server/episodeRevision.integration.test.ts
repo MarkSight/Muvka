@@ -27,8 +27,8 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OperationContext } from "./dataObjects/contracts";
@@ -48,18 +48,18 @@ import { writeEpisodeStoryboardRows } from "./storyboardWrite";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const temporaryRoots: string[] = [];
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
 });
 
 function makeDb() {
   const root = mkdtempSync(join(tmpdir(), "episode-revision-"));
   temporaryRoots.push(root);
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   const db = createDb(":memory:");
   runMigrations(db, migrations);
   return db;

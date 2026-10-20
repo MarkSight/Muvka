@@ -1,4 +1,4 @@
-import type { VideoDesc } from "@markartland/shared";
+import type { VideoDesc } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   SHOT_ENGLISH_SYSTEM,

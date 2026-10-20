@@ -16,7 +16,7 @@
  */
 
 import { useI18n } from "@/lib/i18n/provider";
-import type { RunView } from "@markartland/shared";
+import type { RunView } from "@muvka/shared";
 
 /** 一条待决决策的展示字段；`kind` 由服务端给，界面只透传。 */
 export interface ProductionDecision {

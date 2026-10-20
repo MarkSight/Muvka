@@ -12,7 +12,7 @@ import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
 import { deleteTaskBatch, retryFailedBatch } from "@/lib/server/taskRetry";
 import { resolveTaskThumbnails } from "@/lib/server/taskThumbnail";
-import { videoTracks } from "@markartland/db";
+import { videoTracks } from "@muvka/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { chapters, createDb, novels, projects, runMigrations, tasks, users } from "@markartland/db";
+import { chapters, createDb, novels, projects, runMigrations, tasks, users } from "@muvka/db";
 import { asc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,7 +36,7 @@ import {
   replaceChapters,
   saveAuthoredNovelSetup,
 } from "@/lib/server/dataObjects/narrativeCommands";
-import { NOVEL_PROJECT_PREFILL_VERSION } from "@markartland/shared";
+import { NOVEL_PROJECT_PREFILL_VERSION } from "@muvka/shared";
 import { POST, PUT } from "./route";
 
 const params = { params: Promise.resolve({ projectId: "prj_1" }) };

@@ -7,7 +7,7 @@ import {
   updateAsset,
   updateDerivedAsset,
 } from "@/lib/server/dataObjects/assetCommands";
-import { assets, createDb, derivedAssets, projects, runMigrations, users } from "@markartland/db";
+import { assets, createDb, derivedAssets, projects, runMigrations, users } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

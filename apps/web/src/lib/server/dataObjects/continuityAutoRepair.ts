@@ -10,14 +10,14 @@
  * 不替用户猜（冲突绑定、身份歧义、跨项目引用、hash 缺索引等）。
  * 天气/时间/服装/伤势四条不可验证项不进计划：它们无法被「修复」，由确认记忆（ack）通道消化。
  */
-import { type MarkArtLandDb, episodeCharacterBindings } from "@markartland/db";
+import { type MuvkaDb, episodeCharacterBindings } from "@muvka/db";
 import type {
   ContinuityAck,
   ContinuityAuditCode,
   ContinuityAuditItem,
   ContinuityAuditResult,
   ContinuityObjectKind,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { auditEpisodeContinuity, fingerprintContinuityAudit } from "../continuityAudit";
@@ -106,7 +106,7 @@ export type ContinuityAutoRepairExecution = {
  *   `missing === "content_hash"` 无法自动补索引，转人工。
  */
 function classifyFindings(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episodeId: string,
   audit: ContinuityAuditResult,
@@ -255,7 +255,7 @@ function manualItemOf(item: ContinuityAuditItem): ContinuityRepairManualItem {
  * 调用方不得把空计划当成「无需修复」。
  */
 export function planContinuityAutoRepair(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ContinuityAutoRepairInput,
 ): DomainResult<ContinuityRepairPlan> {
   const parsed = ContinuityAutoRepairInputSchema.safeParse(input);
@@ -292,7 +292,7 @@ export function planContinuityAutoRepair(
  * 单条免费动作失败不中断其余动作；失败清单随结果返回，由面板展示。
  */
 export function executeContinuityAutoRepair(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ContinuityAutoRepairInput,
 ): DomainResult<ContinuityAutoRepairExecution> {

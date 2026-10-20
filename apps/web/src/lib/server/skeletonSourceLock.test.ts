@@ -9,7 +9,7 @@ import {
   scriptWorkspaces,
   tasks,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { saveScriptWorkspace } from "./dataObjects/documentCommands";

@@ -6,21 +6,21 @@
  * 与 `stop`；桌面壳与便携启动器 import 本模块，用 `resolveRuntimeLayout` + `acquireRuntimeInstance`
  * + `startRuntime` 复用同一套布局与锁，不各自起服务。
  *
- * 数据通道（D-026）：Data Root 优先级 `MARKARTLAND_DATA_DIR` > bootstrap 配置的 `dataRoot` >
- * `~/.markartland`；锁与日志都写在 Data Root 下（`runtime-host.json`、`logs/runtime-host.log`），
+ * 数据通道（D-026）：Data Root 优先级 `MUVKA_DATA_DIR` > bootstrap 配置的 `dataRoot` >
+ * `~/.muvka`；锁与日志都写在 Data Root 下（`runtime-host.json`、`logs/runtime-host.log`），
  * 所以同一个 Data Root 才共享同一份运行状态。
  *
  * 不变量：
  *   1. 同一 Data Root 同时只有一个服务：靠锁文件的原子创建（`wx`）做跨进程预留；
  *   2. 复用前必须证明对方是本产品且 token 一致，绝不接管或杀掉说不清身份的活动进程；
- *   3. 健康探测与对外 origin 固定 `127.0.0.1`，只有子进程的绑定地址跟随 `MARKARTLAND_HOST`
+ *   3. 健康探测与对外 origin 固定 `127.0.0.1`，只有子进程的绑定地址跟随 `MUVKA_HOST`
  *      （远端部署用），探测永远打在本机。
  *
  * 平台差异：Windows 用 `taskkill /T /F` 停进程树（Node 的 SIGTERM 杀不掉 `next start` 派生的子进程），
  * 其他平台发 SIGTERM；`windowsHide` 只管 Windows 是否弹控制台窗口。两边分别处理过。
  *
  * 被 `scripts/runtime-host.test.mjs` 与 `scripts/security-policy.test.mjs` 按源码文本扫描：
- * 必须保留 `LOOPBACK = "127.0.0.1"` 与 `MARKARTLAND_RUNTIME_TOKEN` 字面量；`scripts/runtime-dependency-policy.test.mjs`
+ * 必须保留 `LOOPBACK = "127.0.0.1"` 与 `MUVKA_RUNTIME_TOKEN` 字面量；`scripts/runtime-dependency-policy.test.mjs`
  * 还要求本文件不引入桌面壳专用的运行时依赖（宿主服务不得自带桌面壳）。
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -31,6 +31,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -40,7 +41,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PRODUCT = "markartland";
+const PRODUCT = "muvka";
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_PORT = 4520;
 const START_TIMEOUT_MS = 30_000;
@@ -54,30 +55,81 @@ const STARTING_TOKEN = "starting";
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
 /**
+ * 把主目录下改名前的 Data Root 与引导配置迁到新名字。
+ *
+ * 只在没有显式 `MUVKA_DATA_DIR` / `MUVKA_BOOTSTRAP_CONFIG` 时调用；目录被占用或改名失败时
+ * 保留旧目录，由调用方继续使用它，下次启动再试。路径计算和 web 侧 `dataRoot.ts` 保持同一顺序。
+ */
+export function migrateLegacyHomeLayout({ home = homedir() } = {}) {
+  const legacyDir = join(home, ".markartland");
+  const dataDir = join(home, ".muvka");
+  const legacyBootstrap = join(home, ".markartland-bootstrap.json");
+  const bootstrap = join(home, ".muvka-bootstrap.json");
+  if (existsSync(bootstrap)) return;
+  const moveDefaultDir = () => {
+    if (existsSync(dataDir) || !existsSync(legacyDir)) return true;
+    try {
+      renameSync(legacyDir, dataDir);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!existsSync(legacyBootstrap)) {
+    moveDefaultDir();
+    return;
+  }
+  let config = null;
+  try {
+    config = JSON.parse(readFileSync(legacyBootstrap, "utf8"));
+  } catch {}
+  if (!config) {
+    try {
+      renameSync(legacyBootstrap, bootstrap);
+    } catch {}
+    return;
+  }
+  if (!moveDefaultDir()) return;
+  if (config.dataRoot && resolve(config.dataRoot) === resolve(legacyDir) && existsSync(dataDir)) {
+    config.dataRoot = dataDir;
+  }
+  try {
+    writeFileSync(bootstrap, JSON.stringify(config, null, 2), "utf8");
+    rmSync(legacyBootstrap, { force: true });
+  } catch {}
+}
+
+/**
  * 解析运行布局：Data Root、web 目录、node 可执行文件、next 入口与锁/日志路径。
  *
- * Data Root 优先级：`MARKARTLAND_DATA_DIR` > bootstrap 配置文件的 `dataRoot` > `~/.markartland`。
- * bootstrap 文件路径可用 `MARKARTLAND_BOOTSTRAP_CONFIG` 覆盖；文件缺失、JSON 坏了或 `dataRoot` 不是
+ * Data Root 优先级：`MUVKA_DATA_DIR` > bootstrap 配置文件的 `dataRoot` > `~/.muvka`。
+ * bootstrap 文件路径可用 `MUVKA_BOOTSTRAP_CONFIG` 覆盖；文件缺失、JSON 坏了或 `dataRoot` 不是
  * 非空字符串都按「没配置」处理，不阻断启动。`webDir`/`node` 也允许环境变量覆盖（便携包用它们
  * 指向 `app/apps/web` 与包内自带的 node）。路径都是宿主文件系统路径。
  */
 export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = homedir() } = {}) {
-  const bootstrap = env.MARKARTLAND_BOOTSTRAP_CONFIG || join(home, ".markartland-bootstrap.json");
+  if (!env.MUVKA_DATA_DIR?.trim() && !env.MUVKA_BOOTSTRAP_CONFIG?.trim()) {
+    migrateLegacyHomeLayout({ home });
+  }
+  const bootstrap = env.MUVKA_BOOTSTRAP_CONFIG || join(home, ".muvka-bootstrap.json");
   let configuredDataRoot = null;
   try {
     const parsed = JSON.parse(readFileSync(bootstrap, "utf8"));
     configuredDataRoot =
       typeof parsed.dataRoot === "string" && parsed.dataRoot.trim() ? parsed.dataRoot : null;
   } catch {}
-  const dataRoot = resolve(
-    env.MARKARTLAND_DATA_DIR || configuredDataRoot || join(home, ".markartland"),
-  );
-  const webDir = resolve(env.MARKARTLAND_RUNTIME_WEB_DIR || join(root, "apps", "web"));
+  let dataRoot = resolve(env.MUVKA_DATA_DIR || configuredDataRoot || join(home, ".muvka"));
+  const legacyDir = join(home, ".markartland");
+  // 迁移失败时旧目录还在：继续用它，不能在旧数据旁边新建一个空目录。
+  if (!env.MUVKA_DATA_DIR?.trim() && !configuredDataRoot && !existsSync(dataRoot)) {
+    if (existsSync(legacyDir)) dataRoot = resolve(legacyDir);
+  }
+  const webDir = resolve(env.MUVKA_RUNTIME_WEB_DIR || join(root, "apps", "web"));
   return {
     root,
     dataRoot,
     webDir,
-    node: env.MARKARTLAND_RUNTIME_NODE || process.execPath,
+    node: env.MUVKA_RUNTIME_NODE || process.execPath,
     nextBin: join(webDir, "node_modules", "next", "dist", "bin", "next"),
     lockPath: join(dataRoot, "runtime-host.json"),
     logPath: join(dataRoot, "logs", "runtime-host.log"),
@@ -101,21 +153,34 @@ export function decideNavigation(url, origin) {
 }
 
 /**
- * 读锁文件；字段不完整、产品名不符或文件损坏都返回 `null`（当作没有锁）。
+ * 读锁文件；只有文件不存在才返回 null，无法识别的现存锁必须中止启动并保留原样。
  *
- * 判据只看 `product`/`pid`/`port` 三个字段的类型，token 由后续探测核对。
+ * 不能把产品不符、损坏或读取失败当作没有锁，否则原子预约会不断遇到 EEXIST 并饿死事件循环。
  */
 function readLock(layout) {
+  let contents;
   try {
-    const parsed = JSON.parse(readFileSync(layout.lockPath, "utf8"));
-    return parsed?.product === PRODUCT &&
-      typeof parsed.pid === "number" &&
-      typeof parsed.port === "number"
-      ? parsed
-      : null;
-  } catch {
-    return null;
+    contents = readFileSync(layout.lockPath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw new Error(
+      `Cannot read runtime lock: ${layout.lockPath}. Check its permissions and close any running app before retrying.`,
+    );
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {}
+  if (
+    parsed?.product === PRODUCT &&
+    typeof parsed.pid === "number" &&
+    typeof parsed.port === "number"
+  ) {
+    return parsed;
+  }
+  throw new Error(
+    `Unrecognized or damaged runtime lock: ${layout.lockPath}. Close any running app, then back up and move this lock before retrying.`,
+  );
 }
 
 /** 用 signal 0 探测进程是否还在；`ESRCH` 之外的错误（如权限）也按不在处理。 */
@@ -139,7 +204,7 @@ async function requestHealth(port, token, fetchImpl = fetch) {
   const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
     const response = await fetchImpl(`http://${LOOPBACK}:${port}/api/runtime/health`, {
-      headers: { "x-markartland-runtime-token": token },
+      headers: { "x-muvka-runtime-token": token },
       signal: controller.signal,
     });
     if (!response.ok) return null;
@@ -166,7 +231,7 @@ async function probeIdentity(port, token, fetchImpl, sleep) {
     const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
     try {
       const response = await fetchImpl(`http://${LOOPBACK}:${port}/api/runtime/health`, {
-        headers: { "x-markartland-runtime-token": token },
+        headers: { "x-muvka-runtime-token": token },
         signal: controller.signal,
       });
       if (response.ok) {
@@ -218,7 +283,7 @@ export async function findReusableRuntime(
     }
     if (locked.token === STARTING_TOKEN) {
       if (now() >= deadline) {
-        throw new Error("Another MarkArtLand launch is still starting; try again once it is ready");
+        throw new Error("Another Muvka launch is still starting; try again once it is ready");
       }
       if (!announced) {
         announced = true;
@@ -242,9 +307,14 @@ export async function findReusableRuntime(
  * 返回锁对象；无锁、锁损坏或锁内 pid 已死返回 `null`。
  */
 export function findServingRuntimeLock(layout) {
-  const locked = readLock(layout);
-  if (!locked) return null;
-  return processExists(locked.pid) ? locked : null;
+  try {
+    const locked = readLock(layout);
+    if (!locked) return null;
+    return processExists(locked.pid) ? locked : null;
+  } catch {
+    // 构建避让沿用宽松只读契约，启动入口才负责报告无效锁。
+    return null;
+  }
 }
 
 /** 试占一下端口就能判断是否空闲：绑定成功立即关闭，不碰别人的监听。 */
@@ -259,7 +329,7 @@ async function isPortAvailable(port) {
 /**
  * 优先用调用方给的端口；被占用时向系统要一个空闲端口（`port: 0`）。
  *
- * 只探测/绑定回环地址：服务本身可能绑到 `MARKARTLAND_HOST`，但端口冲突判断只关心本机。
+ * 只探测/绑定回环地址：服务本身可能绑到 `MUVKA_HOST`，但端口冲突判断只关心本机。
  */
 async function choosePort(preferredPort) {
   if (await isPortAvailable(preferredPort)) return preferredPort;
@@ -369,9 +439,9 @@ export async function startRuntime(
   let child;
   try {
     if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
-    // 绑定地址可由运维用 MARKARTLAND_HOST 指向远端部署（与 `scripts/next-serve.mjs` 一致）；
+    // 绑定地址可由运维用 MUVKA_HOST 指向远端部署（与 `scripts/next-serve.mjs` 一致）；
     // 健康探测、对外 origin 与上面的端口探测都固定在回环地址，因为它们总是在同一台机器上跑。
-    const bindHost = process.env.MARKARTLAND_HOST || LOOPBACK;
+    const bindHost = process.env.MUVKA_HOST || LOOPBACK;
     child = spawnImpl(
       layout.node,
       [layout.nextBin, "start", "-H", bindHost, "-p", String(instance.port)],
@@ -379,9 +449,9 @@ export async function startRuntime(
         cwd: layout.webDir,
         env: {
           ...process.env,
-          MARKARTLAND_DATA_DIR: layout.dataRoot,
-          MARKARTLAND_RUNTIME_TOKEN: instance.token,
-          MARKARTLAND_RUNTIME_VERSION: VERSION,
+          MUVKA_DATA_DIR: layout.dataRoot,
+          MUVKA_RUNTIME_TOKEN: instance.token,
+          MUVKA_RUNTIME_VERSION: VERSION,
           NODE_ENV: "production",
         },
         stdio: ["ignore", "pipe", "pipe"],

@@ -10,7 +10,7 @@ import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { respondToPromptGeneration } from "@/lib/server/promptGenerationResponse";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { GenerateObjectPromptInputSchema } from "@markartland/shared";
+import { GenerateObjectPromptInputSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

@@ -12,7 +12,7 @@
  * 小数最多一位；这样同一数值在各语言下一致，测试也能用字面量断言。
  */
 
-import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
+import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 
 /**
  * 时长格式化，单位毫秒 → 秒：`12500 → "12.5s"`、`5000 → "5s"`（0.1 秒精度）。

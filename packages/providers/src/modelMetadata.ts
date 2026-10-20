@@ -19,7 +19,7 @@
  * 到下一级来源而不是抛错——「查不到元数据」不能挡用户添加模型。
  */
 
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { providerModelListingUrl } from "./baseUrl.js";
 import { providerAuthHeaders } from "./modelDiscovery.js";
 

@@ -10,15 +10,15 @@
  *   workflow JSON 是外部不可变契约，不得改写（D-011）。
  * 能力断言：`supportsAudio` 一类字段只能取自探测结果或 LLM 复核输出，不得凭 provider 名断言（D-020）。
  */
-import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
+import { type MuvkaDb, comfyApiFiles } from "@muvka/db";
 import {
   type ComfyGraph,
   type ComfyInjectValues,
   type ComfyWorkflowMapping,
   analyzeComfyWorkflow,
-} from "@markartland/providers";
-import type { GenerationMode } from "@markartland/shared";
-import type { PreparedInvocation } from "@markartland/shared";
+} from "@muvka/providers";
+import type { GenerationMode } from "@muvka/shared";
+import type { PreparedInvocation } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { skillSource } from "./skills";
@@ -302,7 +302,7 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
  * 调用方保留启发式结果。
  */
 async function enrichWithLlm(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   workflowJson: string,
   mapping: ComfyWorkflowMapping,
 ): Promise<Partial<ComfyAdaptMeta> | null> {
@@ -343,7 +343,7 @@ async function enrichWithLlm(
  * 面向用户的 errorReason。文件不存在时什么都不做；解析或写法出错时把该行标成 `failed`，
  * 不让异常冒到 fire-and-forget 的调用方。
  */
-export async function adaptComfyWorkflow(db: MarkArtLandDb, fileId: string): Promise<void> {
+export async function adaptComfyWorkflow(db: MuvkaDb, fileId: string): Promise<void> {
   const file = db.select().from(comfyApiFiles).where(eq(comfyApiFiles.id, fileId)).get();
   if (!file) return;
 

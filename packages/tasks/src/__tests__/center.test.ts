@@ -12,13 +12,8 @@
  * 租约回收 docs/fixlog/2026-09-21-eight-fixes.md（F7）。
  */
 import { join } from "node:path";
-import { createDb, eq, runMigrations, tasks } from "@markartland/db";
-import {
-  HOST_RECOVERY_MAX_ATTEMPTS,
-  TaskType,
-  now,
-  readHostRecoveryMarker,
-} from "@markartland/shared";
+import { createDb, eq, runMigrations, tasks } from "@muvka/db";
+import { HOST_RECOVERY_MAX_ATTEMPTS, TaskType, now, readHostRecoveryMarker } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   type PoolPolicy,

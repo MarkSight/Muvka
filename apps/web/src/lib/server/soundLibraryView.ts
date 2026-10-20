@@ -4,8 +4,8 @@
  * 数据通道：`sound-library` 路由 → 本模块 → `soundLibraryCommands` 的查询 + 内置配方表（只读）。
  * 边界：只读；条目隔离由命令层的 `projectId` 条件保证。内置配方的渲染入库不在这里（见素材库安装入口）。
  */
-import { type MarkArtLandDb, mediaAssetVersions } from "@markartland/db";
-import type { SoundLibraryLayer } from "@markartland/shared";
+import { type MuvkaDb, mediaAssetVersions } from "@muvka/db";
+import type { SoundLibraryLayer } from "@muvka/shared";
 import { inArray } from "drizzle-orm";
 import type { OperationContext } from "./dataObjects/contracts";
 import { listSoundEntries } from "./dataObjects/soundLibraryCommands";
@@ -18,7 +18,7 @@ export interface SoundLibraryFilter {
 }
 
 export function listSoundLibraryView(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   filter: SoundLibraryFilter = {},
 ) {
@@ -41,7 +41,7 @@ export function listSoundLibraryView(
 }
 
 /** 内置配方的安装状态：同配方同版本存在 active 条目才算已安装（配方升版本 = 新条目，需要重新安装）。 */
-export function listBuiltinRecipeStatus(db: MarkArtLandDb, context: OperationContext) {
+export function listBuiltinRecipeStatus(db: MuvkaDb, context: OperationContext) {
   const installed = new Map(
     listSoundEntries(db, context, { state: "active" }).flatMap((entry) =>
       entry.recipeId ? [[`${entry.recipeId}@${entry.recipeVersion}`, entry] as const] : [],

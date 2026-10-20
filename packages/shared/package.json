@@ -1,6 +1,6 @@
 {
-  "name": "@markartland/shared",
-  "version": "0.2.121",
+  "name": "@muvka/shared",
+  "version": "0.2.122",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",

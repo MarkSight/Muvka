@@ -8,16 +8,9 @@
  * 改措辞时不能写成某一种项目的专有说法——曾把「漫剧包」写给课程/广告项目，等于告诉模型它在做别的产品。
  */
 
-import {
-  assets,
-  chapters,
-  novels,
-  projects,
-  scriptEpisodes,
-  scriptWorkspaces,
-} from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
-import { scenarioSourceKind } from "@markartland/shared";
+import { assets, chapters, novels, projects, scriptEpisodes, scriptWorkspaces } from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
+import { scenarioSourceKind } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { resolveProjectScenario } from "./scenarios";
 
@@ -26,7 +19,7 @@ import { resolveProjectScenario } from "./scenarios";
  * 源小说只取第一行（项目与源小说是 1:1），素材只统计数量、不列清单，避免提示词随素材增长。
  * 模型一行写「每类一个全局默认、不按项目区分」，与 `docs/fixlog/20260622-模型解析折叠为单一全局默认.md` 的口径一致。
  */
-export function buildProjectTurnContext(db: MarkArtLandDb, projectId: string): string {
+export function buildProjectTurnContext(db: MuvkaDb, projectId: string): string {
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
   if (!project) return "";
   const scenario = resolveProjectScenario(db, project.projectType);

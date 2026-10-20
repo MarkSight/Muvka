@@ -9,7 +9,7 @@
  * 被 `ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现调用形态的表写入。
  */
 
-import { type MarkArtLandDb, mediaAssetVersions, soundLibraryEntries } from "@markartland/db";
+import { type MuvkaDb, mediaAssetVersions, soundLibraryEntries } from "@muvka/db";
 import {
   type SoundLibraryLayer,
   type SoundLibrarySource,
@@ -18,7 +18,7 @@ import {
   type SoundModelInfo,
   newId,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -51,7 +51,7 @@ export type SoundEntryInput = {
   qaReport?: Record<string, unknown> | null;
 };
 
-function inProject(db: MarkArtLandDb, projectId: string, id: string) {
+function inProject(db: MuvkaDb, projectId: string, id: string) {
   return db
     .select()
     .from(soundLibraryEntries)
@@ -65,11 +65,7 @@ function inProject(db: MarkArtLandDb, projectId: string, id: string) {
  * 媒体版本不是库里的 audio 版本 → `invalid_relation`；授权不合规（含 NC / ND / 未知 / 缺署名）→
  * `invalid_input`。同配方同版本已登记时返回既有行且 `reused: true`。新条目默认未听审。
  */
-export function registerSoundEntry(
-  db: MarkArtLandDb,
-  context: OperationContext,
-  input: SoundEntryInput,
-) {
+export function registerSoundEntry(db: MuvkaDb, context: OperationContext, input: SoundEntryInput) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const license = SoundLicenseSchema.safeParse(input.license);
@@ -133,7 +129,7 @@ export function registerSoundEntry(
 }
 
 /** 读一条素材；不属于当前项目 → `not_found`。 */
-export function getSoundEntry(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function getSoundEntry(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = inProject(db, projectId, id);
@@ -142,7 +138,7 @@ export function getSoundEntry(db: MarkArtLandDb, context: OperationContext, id: 
 
 /** 列出项目内素材，可按层、类别、状态过滤，按创建时间与 id 稳定排序；缺 projectId 返回空数组。 */
 export function listSoundEntries(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   filter: { layer?: SoundLibraryLayer; category?: string; state?: "active" | "retired" } = {},
 ) {
@@ -162,7 +158,7 @@ export function listSoundEntries(
 
 /** 记录人工听审结论；结论不变时 `reused: true`。 */
 export function setListeningReview(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   review: SoundListeningReview,
@@ -180,7 +176,7 @@ export function setListeningReview(
 }
 
 /** 停用素材（不可再被新混音选中，字节回收交给媒体版本 GC）；已停用时 `reused: true`。 */
-export function retireSoundEntry(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function retireSoundEntry(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = inProject(db, projectId, id);

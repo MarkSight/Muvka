@@ -15,9 +15,9 @@
  */
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { dataPath, providerConfigs } from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { dataPath, providerConfigs } from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 
 /** 密钥引用的前缀，后接 `<configId>/<key>`；判定「这个值是不是引用」也用它。 */
@@ -221,7 +221,7 @@ export function hydrateProviderConfig<T extends { inputValues: Record<string, st
  * 幂等：值已是引用的行会被过滤掉，重复运行返回 0。`defs` 之外的 providerId 无法判断哪些键是密码，
  * 整行跳过。
  */
-export function migrateProviderSecrets(db: MarkArtLandDb, defs: readonly ProviderDef[]): number {
+export function migrateProviderSecrets(db: MuvkaDb, defs: readonly ProviderDef[]): number {
   const byId = new Map(defs.map((def) => [def.id, def]));
   let migrated = 0;
   for (const config of db.select().from(providerConfigs).all()) {

@@ -23,7 +23,7 @@ import { requireProject } from "@/lib/server/guard";
 import { discardStoredFile, storeBytes } from "@/lib/server/storage";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { assets } from "@markartland/db";
+import { assets } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

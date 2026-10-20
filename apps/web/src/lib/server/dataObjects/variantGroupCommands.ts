@@ -18,13 +18,13 @@
  */
 
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryGateResults,
   deliveryGateRuns,
   deliveryVariantGroups,
   deliveryVariantMembers,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { auditOwner } from "../audit/auditOwner";
 import {
@@ -38,7 +38,7 @@ import {
 const DELIVERY_DIMENSIONS = new Set(["aspect", "aspect_ratio", "locale", "language"]);
 
 /** 只用到读与两个写方法，方便在测试里注入受限的数据库口。 */
-type VariantGroupDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+type VariantGroupDb = Pick<MuvkaDb, "select" | "insert" | "update">;
 type TransactionalVariantGroupDb = VariantGroupDb & {
   transaction<T>(callback: (tx: VariantGroupDb) => T): T;
 };

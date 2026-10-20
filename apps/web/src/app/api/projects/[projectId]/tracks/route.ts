@@ -18,8 +18,8 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { newId } from "@markartland/shared";
+} from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

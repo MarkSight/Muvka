@@ -21,7 +21,7 @@ function task(id: string, state: TaskRow["state"], endTime: number | null): Task
 
 describe("queue resume recap logic", () => {
   it("names last-seen storage per project and treats a first visit as empty", () => {
-    expect(lastSeenAtKey("project-1")).toBe("markartland.queueLastSeenAt.project-1");
+    expect(lastSeenAtKey("project-1")).toBe("muvka.queueLastSeenAt.project-1");
     expect(computeRecap([task("done", "succeeded", 20)], null)).toEqual({
       items: [],
       overflow: 0,

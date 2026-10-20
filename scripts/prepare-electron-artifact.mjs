@@ -54,8 +54,7 @@ const { extract } = await import(
 const checksums = electronRequire("./checksums.json");
 // 镜像可改（内网/加速场景），但版本、文件名与校验和来自本地 pin，不走远端清单。
 const mirror =
-  process.env.MARKARTLAND_ELECTRON_MIRROR ||
-  "https://github.com/electron/electron/releases/download/";
+  process.env.MUVKA_ELECTRON_MIRROR || "https://github.com/electron/electron/releases/download/";
 console.log(`Preparing Electron ${ELECTRON_VERSION} once from ${mirror}`);
 let lastProgress = 0;
 const zip = await downloadArtifact({

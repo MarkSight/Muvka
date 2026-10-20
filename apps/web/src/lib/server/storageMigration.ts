@@ -14,7 +14,7 @@
  */
 import { isAbsolute } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentSessions,
   assets,
   derivedAssets,
@@ -24,7 +24,7 @@ import {
   storyboards,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type StorageCategory, storeRemoteAsset } from "./storage";
@@ -191,7 +191,7 @@ function isRemoteMedia(value: unknown): value is string {
  *
  * Legacy: 只为升级旧库时补本地副本保留；等旧库升级窗口关闭后随本模块一起删除。
  */
-export async function migrateRemoteMediaToStorage(db: MarkArtLandDb): Promise<MigrationResult> {
+export async function migrateRemoteMediaToStorage(db: MuvkaDb): Promise<MigrationResult> {
   let migrated = 0;
   let failed = 0;
 
@@ -242,7 +242,7 @@ function normalizePersistedSkillPath(value: unknown): string | null {
 }
 
 /**
- * 把旧版写入的宿主绝对路径（含 Windows 形状、旧 `.markartland` 前缀）改成 data-root 相对 ref。
+ * 把旧版写入的宿主绝对路径（含 Windows 形状、旧 `.muvka` 前缀）改成 data-root 相对 ref。
  *
  * 覆盖范围：`STORED_REF_FIELDS` 的 11 个标量列，加上 `image_flows.reference_image_paths`
  * （数组元素）、`agent_sessions.chunks[].path`（归档块）与 `skill_registry.path`。
@@ -250,7 +250,7 @@ function normalizePersistedSkillPath(value: unknown): string | null {
  * 单行异常计入 `failed` 并继续；已在 Data Root 内的相对 ref 不产生写入，因此重复运行开销很小。
  * 逐表 `.all()` 全量读入内存，按维护期一次性任务设计。
  */
-export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationResult {
+export function migrateStoredFileRefsToDataRoot(db: MuvkaDb): MigrationResult {
   let migrated = 0;
   let failed = 0;
   let quarantined = 0;

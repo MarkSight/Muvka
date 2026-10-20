@@ -13,8 +13,8 @@
  */
 
 import { deflateSync } from "node:zlib";
-import type { MarkArtLandDb } from "@markartland/db";
-import type { PopulatedStoryboardBlocking } from "@markartland/shared";
+import type { MuvkaDb } from "@muvka/db";
+import type { PopulatedStoryboardBlocking } from "@muvka/shared";
 import { type StorageCategory, storeBytes } from "./storage";
 
 /** 画布长边像素上限；短边按舞台宽深比等比缩放并按需取整。 */
@@ -174,7 +174,7 @@ export function renderBlockingLayout(blocking: PopulatedStoryboardBlocking): Uin
  * 默认归类 `images`；`category` 决定落盘目录，调用方传别的值时需自行确认后续能取回。
  */
 export function renderAndStoreBlockingLayout(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   blocking: PopulatedStoryboardBlocking,
   category: StorageCategory = "images",
 ): string {

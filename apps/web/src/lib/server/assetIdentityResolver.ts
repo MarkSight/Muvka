@@ -9,11 +9,7 @@
  *   2. 命中多个候选时返回 ambiguous，绝不自动挑一个。
  */
 
-import {
-  type AssetStructured,
-  type AssetVisualSpec,
-  readAssetVisualSpec,
-} from "@markartland/shared";
+import { type AssetStructured, type AssetVisualSpec, readAssetVisualSpec } from "@muvka/shared";
 
 /** 参与身份判定的资产类型，取值来自 visualSpec 的 kind。 */
 export type VisualAssetType = AssetVisualSpec["kind"];

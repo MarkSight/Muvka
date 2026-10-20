@@ -19,19 +19,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { AgentProviderOptions } from "@markartland/agent";
+import type { AgentProviderOptions } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   materializeForProvider,
   providerFileReferences,
   providerSkillReferences,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   providerReferenceCapabilities,
   resolveProviderReferenceUploadApis,
-} from "@markartland/providers";
-import { newId } from "@markartland/shared";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+} from "@muvka/providers";
+import { newId } from "@muvka/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { type ProviderReference, uploadFile, uploadSkill } from "ai";
 import { and, eq } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
@@ -75,7 +75,7 @@ export type ProviderSkillReferenceResult =
 
 /** 解析文件引用要的全部上下文；`providerDef`/`providerConfig` 必须同属一个 owner。 */
 export interface ResolveProviderFileReferenceInput {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   providerDef: ProviderDef;
   providerConfig: ProviderConfig;
   modelName: string;
@@ -108,7 +108,7 @@ export interface ProviderSkillSourceForUpload {
 
 /** 解析技能引用要的全部上下文；归属要求同 `ResolveProviderFileReferenceInput`。 */
 export interface ResolveProviderSkillReferenceInput {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   providerDef: ProviderDef;
   providerConfig: ProviderConfig;
   modelName: string;
@@ -737,7 +737,7 @@ export function anthropicSkillProviderOptions(
 
 /** 把文件引用行置为 `failed` 并记下错误码/原因；下次解析会重新上传。 */
 function markProviderFileReferenceFailed(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
   errorCode: string,
   errorReason?: string,
@@ -749,7 +749,7 @@ function markProviderFileReferenceFailed(
 }
 
 /** 接管前把上一次没跑完的上传记为 `interrupted`，保留它为什么没有结果。 */
-function markProviderFileReferenceInterrupted(db: MarkArtLandDb, id: string): void {
+function markProviderFileReferenceInterrupted(db: MuvkaDb, id: string): void {
   db.update(providerFileReferences)
     .set({
       state: "interrupted",
@@ -763,7 +763,7 @@ function markProviderFileReferenceInterrupted(db: MarkArtLandDb, id: string): vo
 
 /** 把技能引用行置为 `failed`；语义同 `markProviderFileReferenceFailed`。 */
 function markProviderSkillReferenceFailed(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
   errorCode: string,
   errorReason?: string,
@@ -775,7 +775,7 @@ function markProviderSkillReferenceFailed(
 }
 
 /** 接管前把上一次没跑完的技能上传记为 `interrupted`。 */
-function markProviderSkillReferenceInterrupted(db: MarkArtLandDb, id: string): void {
+function markProviderSkillReferenceInterrupted(db: MuvkaDb, id: string): void {
   db.update(providerSkillReferences)
     .set({
       state: "interrupted",

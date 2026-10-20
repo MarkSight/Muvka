@@ -8,7 +8,7 @@
  * 明确 4xx（408 除外）按拒绝处理，仅 429 允许既有任务策略重试；网络中断、5xx、408、
  * 读响应失败和不可用成功响应都返回 `submission_unknown`，查明远端结果前不得重新提交。
  */
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { AsyncJobSubmissionUnknownError } from "./asyncJob.js";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 

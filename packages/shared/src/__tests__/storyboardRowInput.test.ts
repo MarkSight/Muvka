@@ -646,3 +646,15 @@ describe("storyboardRowInputToWriteRow structured refs", () => {
     expect((writeRow.videoDesc as Record<string, unknown>).continuityState).toBeUndefined();
   });
 });
+
+// 对应 docs/fixlog/2026-10-20-已有分镜自动修订.md。
+it("regression: 原镜头ID必须穿过专用工具schema与写入投影（2026-10-20）", () => {
+  const row = StoryboardRowInputSchema.parse({
+    ...SHOT_BASICS,
+    id: "shot-existing",
+    sceneNo: 1,
+    order: 0,
+    visualPrompt: "人物走向入口",
+  });
+  expect(storyboardRowInputToWriteRow(row)).toHaveProperty("id", "shot-existing");
+});

@@ -2,7 +2,7 @@
  * 启动与预热阶段的耗时采样：包住一段同步或异步逻辑，把 `名称=毫秒数` 交给回调或按开关打到控制台。
  *
  * 边界：只观测不干预——`measured*` 原样返回/抛出被包裹函数的结果与异常，`onMeasure` 抛错会覆盖原异常，
- * 所以回调也必须自己吞错。默认只在 `MARKARTLAND_PERF_LOG=1` 时打印。
+ * 所以回调也必须自己吞错。默认只在 `MUVKA_PERF_LOG=1` 时打印。
  */
 
 /** 一条采样记录；`durationMs` 单位毫秒，可能带小数（`performance.now()` 的精度）。 */
@@ -23,9 +23,9 @@ interface MeasureOptions {
 /** 默认时钟用 `performance.now()`（单调，不受系统时间调整影响）。 */
 const defaultNow = () => performance.now();
 
-/** 是否输出到控制台：由 `MARKARTLAND_PERF_LOG` 环境变量控制，缺省静默。 */
+/** 是否输出到控制台：由 `MUVKA_PERF_LOG` 环境变量控制，缺省静默。 */
 function shouldLogPerf(): boolean {
-  return process.env.MARKARTLAND_PERF_LOG === "1";
+  return process.env.MUVKA_PERF_LOG === "1";
 }
 
 /** 把若干记录拼成一行 `name=12ms name2=340ms`；毫秒数四舍五入到整数。 */

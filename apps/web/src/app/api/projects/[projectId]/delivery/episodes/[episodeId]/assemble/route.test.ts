@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +18,7 @@ vi.mock("@/lib/server/deliveryAssemblyReadiness", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/server/deliveryAssemblyReadiness")>();
   return {
     ...original,
-    deliveryAssemblyReadiness: (db: MarkArtLandDb, input: never) =>
+    deliveryAssemblyReadiness: (db: MuvkaDb, input: never) =>
       original.deliveryAssemblyReadiness(db, input, mocks.deps.current as never),
   };
 });
@@ -47,7 +47,7 @@ const post = (body: unknown, projectId = "p", episodeId = KIT_EPISODE_ID) =>
     ctx(projectId, episodeId),
   );
 const base = { aspect: "9:16", locale: "zh-CN" };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 describe("POST delivery/episodes/[episodeId]/assemble", () => {
   beforeEach(() => {

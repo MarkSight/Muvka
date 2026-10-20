@@ -8,20 +8,13 @@
  * off 档与 ack 无关；审计不可用时 ack 拒写。
  */
 import { join } from "node:path";
-import {
-  type MarkArtLandDb,
-  createDb,
-  projects,
-  runMigrations,
-  scriptEpisodes,
-  users,
-} from "@markartland/db";
+import { type MuvkaDb, createDb, projects, runMigrations, scriptEpisodes, users } from "@muvka/db";
 import type {
   ContinuityAck,
   ContinuityAuditItem,
   ContinuityAuditResult,
   ContinuityEnforcement,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** 当前审计夹具；每个用例自行设置，mock 把它原样返回。 */
@@ -68,7 +61,7 @@ function audit(items: ContinuityAuditItem[]): ContinuityAuditResult {
   return { episodeId: "episode", status: "warning", items };
 }
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -93,11 +86,7 @@ function context(projectId = "project") {
 }
 
 /** 与夹具指纹对应的 ack 行内容；直接写库模拟「上次会话已确认」。 */
-function seedAck(
-  db: MarkArtLandDb,
-  fingerprint: string,
-  enforcement: ContinuityEnforcement = "warn",
-) {
+function seedAck(db: MuvkaDb, fingerprint: string, enforcement: ContinuityEnforcement = "warn") {
   db.update(scriptEpisodes)
     .set({
       continuityEnforcement: enforcement,
@@ -107,7 +96,7 @@ function seedAck(
 }
 
 describe("连贯性确认记忆闭环", () => {
-  let db: MarkArtLandDb;
+  let db: MuvkaDb;
   beforeEach(() => {
     db = makeDb();
     db.update(scriptEpisodes).set({ continuityEnforcement: "warn" }).run();

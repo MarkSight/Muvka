@@ -5,8 +5,8 @@
  * 引用；未声明的遗留 key 不进掩码结果；重复提交空串或掩码值时保留原密文，只有显式 `clearKeys` 才清除；
  * 旧库里的明文由 `migrateProviderSecrets` 幂等迁移。
  */
-import { createDb, providerConfigs, runMigrations } from "@markartland/db";
-import type { ProviderDef } from "@markartland/shared";
+import { createDb, providerConfigs, runMigrations } from "@muvka/db";
+import type { ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   hydrateProviderConfig,

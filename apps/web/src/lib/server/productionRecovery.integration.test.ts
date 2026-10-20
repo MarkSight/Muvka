@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createDb, productionEvents, productionRuns, runMigrations } from "@markartland/db";
+import { createDb, productionEvents, productionRuns, runMigrations } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   completeProductionOperation,

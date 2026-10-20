@@ -29,7 +29,7 @@
  * worker 显式标注。`retryCount` 计的是本行的重试次数，业务侧的「重试 = 新 attempt 新任务」不走这里。
  */
 
-import { type MarkArtLandDb, and, eq, inArray, isNull, tasks } from "@markartland/db";
+import { type MuvkaDb, and, eq, inArray, isNull, tasks } from "@muvka/db";
 import {
   HOST_RECOVERY_MAX_ATTEMPTS,
   HOST_RECOVERY_PAYLOAD_KEY,
@@ -41,7 +41,7 @@ import {
   newId,
   now,
   readHostRecoveryMarker,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** `tasks` 表的一行（drizzle 推导），调用方拿到的任务对象就是它。 */
 export type TaskRow = typeof tasks.$inferSelect;
@@ -197,7 +197,7 @@ export class TaskCenter {
    * 保持加调度器之前的行为。
    */
   constructor(
-    private readonly db: MarkArtLandDb,
+    private readonly db: MuvkaDb,
     private readonly options: TaskCenterOptions = {},
   ) {
     this.maxConcurrency = options.maxConcurrency ?? options.concurrency ?? 16;
@@ -1018,7 +1018,7 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
  * 避免旧任务快照覆盖已经保存的回执。不改状态列；目标不存在或项目不匹配时不写入。
  */
 export function recordTaskOutputDiagnostic(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   key: string,
   value: unknown,

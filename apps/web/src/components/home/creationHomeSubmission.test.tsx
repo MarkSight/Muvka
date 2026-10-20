@@ -7,8 +7,8 @@ import {
   COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
   resolveGenerationProfile,
-} from "@markartland/providers";
-import type { GenerationRecipe } from "@markartland/shared";
+} from "@muvka/providers";
+import type { GenerationRecipe } from "@muvka/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

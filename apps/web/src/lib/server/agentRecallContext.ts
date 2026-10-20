@@ -8,8 +8,8 @@
  * 隔离：`operation.projectId` 必须与 `input.projectId` 一致，归档结果也必须属于同一项目（D-024）。
  */
 
-import { type AgentMessage, estimateTokens } from "@markartland/agent";
-import type { MarkArtLandDb } from "@markartland/db";
+import { type AgentMessage, estimateTokens } from "@muvka/agent";
+import type { MuvkaDb } from "@muvka/db";
 import type { AgentArchiveReadResult, AgentArchiveSearchMatch } from "./agentArchive";
 import { type ContextPinView, listContextPins } from "./dataObjects/contextPinCommands";
 import {
@@ -288,7 +288,7 @@ function emptyCounts(): Record<AgentRecallSource, AgentRecallSourceCounts> {
  * 然后继续试后面的条目——即预算紧时先保决策，不会出现「一条放不下后面全丢」。
  */
 export function buildAgentRecallContext(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   operation: OperationContext,
   input: BuildAgentRecallContextInput,
 ): DomainResult<AgentRecallContext> {

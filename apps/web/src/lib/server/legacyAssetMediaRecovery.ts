@@ -13,15 +13,10 @@
  * 回归：`legacyAssetMediaRecovery.test.ts`（用真实旧表形状的历史行验证恢复与不重复恢复）。
  */
 import { existsSync } from "node:fs";
-import {
-  type MarkArtLandDb,
-  agentSessions,
-  assets,
-  dataPath,
-  normalizeStoredRef,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
+import { type MuvkaDb, agentSessions, assets, dataPath, normalizeStoredRef } from "@muvka/db";
+import { now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
+import { hasExplicitAssetImageDeletion } from "./mediaCandidates";
 
 /** 从会话快照里抽出的恢复证据：三个 id/路径字段一一对应当时的资产行。 */
 interface LegacyAssetSnapshot {
@@ -40,7 +35,7 @@ interface LegacyAssetSnapshot {
  * 写入时同时把生成状态置为 `succeeded`、清空 `errorReason`——路径存在即证明那次生成成功（设计 D14）。
  * 数据库异常直接抛出；本函数不做文件名或语义匹配，缺证据的资产保持原样。
  */
-export function recoverLegacyAssetMediaFromSessionSnapshots(db: MarkArtLandDb): number {
+export function recoverLegacyAssetMediaFromSessionSnapshots(db: MuvkaDb): number {
   const snapshots = new Map<string, LegacyAssetSnapshot>();
   for (const session of db.select({ messages: agentSessions.messages }).from(agentSessions).all()) {
     collectSnapshots(session.messages, snapshots);
@@ -53,7 +48,8 @@ export function recoverLegacyAssetMediaFromSessionSnapshots(db: MarkArtLandDb): 
       .from(assets)
       .where(and(eq(assets.id, snapshot.id), eq(assets.projectId, snapshot.projectId)))
       .get();
-    if (!asset || asset.generatedImagePath) continue;
+    if (!asset || asset.generatedImagePath || hasExplicitAssetImageDeletion(asset.structured))
+      continue;
 
     const path = normalizeSnapshotPath(snapshot.generatedImagePath);
     if (!path || !existsSync(dataPath(...path.split("/")))) continue;

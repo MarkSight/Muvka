@@ -33,9 +33,9 @@ const {
   providerConfigs,
   tasks,
   users,
-} = await import("@markartland/db");
+} = await import("@muvka/db");
 const db = createDb(":memory:");
-const { TaskCenter } = await import("@markartland/tasks");
+const { TaskCenter } = await import("@muvka/tasks");
 const taskCenter = new TaskCenter(db);
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db, taskCenter }) }));
 
@@ -53,7 +53,7 @@ const {
 } = await import("@/lib/server/dataObjects/mediaVersionCommands");
 const { resolveCreationScope } = await import("@/lib/server/dataObjects/creationThreadCommands");
 const { registerWorkers } = await import("@/lib/server/workers");
-const { TaskType } = await import("@markartland/shared");
+const { TaskType } = await import("@muvka/shared");
 
 // lib/server → server → lib → src → web → apps → 仓库根：5 层。
 const DRIZZLE_DIR = fileURLToPath(new URL("../../../../../packages/db/drizzle", import.meta.url));
@@ -87,7 +87,7 @@ db.insert(providerConfigs)
 
 // D-004：提交会冻结 comfy workflow 绑定，被钉住的行必须存在，画像才能解析
 // （相当于一次已登记的部署）。
-const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@muvka/providers");
 db.insert(comfyApiFiles)
   .values(
     (

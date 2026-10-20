@@ -18,8 +18,8 @@ import {
   storyboards,
   tasks,
   videoTracks,
-} from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
+} from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   type WORKFLOW_ANCHOR_OBJECT_KINDS,
   WORKFLOW_SEARCH_GROUP_LIMIT,
@@ -34,7 +34,7 @@ import {
   type WorkflowTodoKind,
   type WorkflowTodoResult,
   type WorkflowTrackMode,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, like, or } from "drizzle-orm";
 
 /** `settings` 表里工作流会话的键前缀；完整键是前缀加项目 ID，一个项目占一行。 */
@@ -54,7 +54,7 @@ export function workflowSessionKey(projectId: string): string {
  * 行不存在、`value` 不是合法 JSON 或 schema 不通过时一律返回空会话，不抛错：工作流引导
  * 是辅助功能，读不到就当用户还没定位过，界面不因此报错。损坏的值也不会被这里清掉。
  */
-export function readWorkflowSession(db: MarkArtLandDb, projectId: string): WorkflowSession {
+export function readWorkflowSession(db: MuvkaDb, projectId: string): WorkflowSession {
   const row = db
     .select({ value: settings.value })
     .from(settings)
@@ -77,7 +77,7 @@ export function readWorkflowSession(db: MarkArtLandDb, projectId: string): Workf
  * 写入前比对 `updatedAt`，比已存锚点更旧的锚点被丢弃、改回已存值，防止乱序到达的写覆盖新位置。
  */
 export function writeWorkflowSession(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   patch: Partial<WorkflowSession>,
 ): WorkflowSession {
@@ -154,7 +154,7 @@ function todoItem(
  * `count - suppressedCount` 显示可见待办数。
  */
 export function computeWorkflowTodo(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackModeByEpisode: Record<string, WorkflowTrackMode> = {},
 ): WorkflowTodoResult {
@@ -330,7 +330,7 @@ function searchGroup(
  * 转义字符的入口。每组查询都带 `projectId`，只搜本项目；没有命中的分组不出现在结果里。
  */
 export function searchWorkflowObjects(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   query: string,
 ): WorkflowSearchResult[] {
@@ -492,7 +492,7 @@ export function searchWorkflowObjects(
  * 「继续上次」横幅切成「内容已不可用」并给回项目总览的入口，不自动跳转到已删除的对象。
  */
 export function workflowAnchorTargetExists(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   anchor: WorkflowAnchor,
 ): boolean {
@@ -559,7 +559,7 @@ export function workflowAnchorTargetExists(
  * 对象不存在时退回 `${objectKind} · ${objectId}`。
  */
 export function workflowAnchorDescription(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   anchor: WorkflowAnchor,
 ): string {

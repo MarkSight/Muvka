@@ -8,7 +8,7 @@
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, storyboards } from "@markartland/db";
+import { assets, storyboards } from "@muvka/db";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

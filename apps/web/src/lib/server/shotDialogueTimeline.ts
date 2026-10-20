@@ -5,7 +5,7 @@
  * 版本化；`media_candidates` 没有专用列，也不为此加表，指纹本来就是「这条结果由什么输入决定」的稳定串。
  * 边界：只读写 `media_candidates` 的音频候选行（`targetKind = storyboard`），不碰分镜本体。
  */
-import { type MarkArtLandDb, mediaCandidates } from "@markartland/db";
+import { type MuvkaDb, mediaCandidates } from "@muvka/db";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 
 /** 指纹前缀；同一分镜的整镜预混候选没有这个前缀，靠它与逐句候选区分。 */
@@ -78,7 +78,7 @@ function decodeTtsLineFingerprint(fingerprint: string): ShotDialogueLineFact | n
  * 没有可核实的预混关联就返回空数组，不用最近生成的半批推测旧音频内容。
  */
 export function loadShotDialogueLines(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   storyboardId: string,
   taskId?: string,

@@ -14,15 +14,9 @@
  * `promoBatchRuns` 的写 owner 之一，注释里不得出现调用形态的表写入。
  */
 
-import { type MarkArtLandDb, creativeMemory, promoBatchRuns } from "@markartland/db";
-import {
-  type CreativeTags,
-  CreativeTagsSchema,
-  newId,
-  now,
-  projectChange,
-} from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+import { type MuvkaDb, creativeMemory, promoBatchRuns } from "@muvka/db";
+import { type CreativeTags, CreativeTagsSchema, newId, now, projectChange } from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { auditOwner } from "../audit/auditOwner";
 import { admitEpisodeContinuity } from "../continuityAdmission";
@@ -372,7 +366,7 @@ function taskEpisodeId(task: PromoBatchTask): string | null {
  * 调用方拿到的是逐集证据，而不是只看第一处失败。
  */
 export function admitPromoBatchContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episodeIds: readonly string[],
   confirmed = false,
@@ -568,7 +562,7 @@ function parseOutcomeRecord(content: string): PromoOutcomeRecord | null {
 }
 
 /** 本项目全部效果记录；先按 `kind` 过滤再逐行解析，解析失败的行静默跳过。 */
-function storedOutcomeRecords(db: MarkArtLandDb, projectId: string): PromoOutcomeRecord[] {
+function storedOutcomeRecords(db: MuvkaDb, projectId: string): PromoOutcomeRecord[] {
   return db
     .select({ kind: creativeMemory.kind, content: creativeMemory.content })
     .from(creativeMemory)
@@ -633,7 +627,7 @@ export function isLegacyBatch(batch: typeof promoBatchRuns.$inferSelect): boolea
  * 成功后记一条 `state_write` 审计并返回 `promo_batches` 的项目变更。
  */
 export function createPromoBatchRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: {
     id?: string;
@@ -700,7 +694,7 @@ export function createPromoBatchRun(
  * 事务，聚合写失败会留下没有聚合的记录，下次录入会重算覆盖。
  */
 export function recordOutcome(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: PromoOutcomeInput,
 ): DomainResult<PromoOutcomeSummary> {
@@ -802,7 +796,7 @@ export function recordOutcome(
  * `taskCenter` 可省（只翻批次行，不碰任务），路由会传。
  */
 export function stopBatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   batchId: string,
   taskCenter?: PromoBatchTaskCenter,
@@ -837,7 +831,7 @@ export function stopBatch(
 
 /** 向后兼容入口：只持有数据库、没有任务中心的调用方走这条，等价于不带任务中心地请求停止。 */
 export function requestPromoBatchStop(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   batchId: string,
 ): DomainResult<typeof promoBatchRuns.$inferSelect> {
@@ -854,7 +848,7 @@ export function requestPromoBatchStop(
  * 每排一个任务前再单独过一次该片段的准入，避免一个片段的拒绝拖住整批。
  */
 export function resumeBatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   batchId: string,
   taskCenter?: PromoBatchTaskCenter,
@@ -921,7 +915,7 @@ export function resumeBatch(
  * —— 终态不可改写，避免两次收尾把「有失败」覆盖成「全成功」。
  */
 export function finalizePromoBatchRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   batchId: string,
   state: PromoBatchTerminalState,

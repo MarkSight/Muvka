@@ -28,7 +28,7 @@
 import { projectEntryHref } from "@/lib/client/projects";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import type { CreationScopeSelection } from "@markartland/shared";
+import type { CreationScopeSelection } from "@muvka/shared";
 import { ArrowRight, Lock } from "lucide-react";
 import Link from "next/link";
 import {

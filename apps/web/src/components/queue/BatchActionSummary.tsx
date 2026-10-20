@@ -16,7 +16,7 @@ import { api } from "@/lib/api";
 import { type BatchCostQuote, getBatchCostQuote } from "@/lib/client/costQuoteBridge";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TaskDurationEstimate } from "@/lib/server/taskDurationEstimate";
-import type { TaskType } from "@markartland/shared";
+import type { TaskType } from "@muvka/shared";
 import { useEffect, useMemo, useState } from "react";
 
 /** 确认消息用到的全部文案；由调用方传入本地化版本。 */

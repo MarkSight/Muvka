@@ -1,7 +1,7 @@
 ---
 name: course-outline
 description: Build the course outline workspace for a video-course project from the project brief: positioning, learning objectives, knowledge map, and the per-lesson overview table.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

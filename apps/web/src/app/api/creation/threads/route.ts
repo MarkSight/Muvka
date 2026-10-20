@@ -16,7 +16,7 @@ import {
 } from "@/lib/server/dataObjects/creationThreadCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { CreationScopeSelectionSchema } from "@markartland/shared";
+import { CreationScopeSelectionSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

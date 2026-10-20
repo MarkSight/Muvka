@@ -5,7 +5,7 @@ name: promo-world-bible
 description: Build a reusable game-promotion world bible with a complete world premise, factions, visual anchors, forbidden elements, and signature moments.
 metadata:
   budget: one world bible per invocation
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

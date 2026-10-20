@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   eq,
   providerConfigs,
@@ -11,9 +11,9 @@ import {
   runMigrations,
   toDataRef,
   users,
-} from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import type { ProviderConfig } from "@markartland/shared";
+} from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { auditOwner } from "./audit/auditOwner";
 import {
@@ -29,7 +29,7 @@ const compatible = BUILTIN_PROVIDERS.find((provider) => provider.id === "openai-
 /** 建空的 :memory: 库并跑迁移；Data Root 指向临时目录，文件引用都落在它下面。 */
 function makeDb() {
   const root = mkdtempSync(join(tmpdir(), "mal-provider-refs-"));
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   return { db, root };
@@ -38,7 +38,7 @@ function makeDb() {
 // provider_file_references/provider_skill_references 上的 `configId` 是真外键，所以每个
 // fixture ProviderConfig 都得有对应的真实行；同一 providerId 在一个测试文件里可能被填多次
 // （每个测试换一个 :memory: 库，但不是每次调用都换），因此插入写成幂等的。
-function config(db: MarkArtLandDb, providerId: string): ProviderConfig {
+function config(db: MuvkaDb, providerId: string): ProviderConfig {
   const row: ProviderConfig = {
     id: `cfg_${providerId}`,
     providerId,

@@ -9,7 +9,7 @@
  */
 
 import { stat } from "node:fs/promises";
-import { type MarkArtLandDb, productionOperations } from "@markartland/db";
+import { type MuvkaDb, productionOperations } from "@muvka/db";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
@@ -27,7 +27,7 @@ import {
   type QualityEvidence,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { getProductionOperationOutputs, productionRuns } from "./dataObjects/productionRunCommands";
 import type { PlannedTimeline } from "./productionTimeline";
@@ -147,7 +147,7 @@ function planRefFromParts(parts: OperationKeyParts, snapshot: ProductionExecutio
 
 /** 某个上游阶段「最近一次成功尝试」的类型化产出；没有成功记录时返回 `null`。 */
 function succeededUpstreamOutputs(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   parts: OperationKeyParts,
   upstreamType: string,
 ): Record<string, unknown> | null {
@@ -185,7 +185,7 @@ function succeededUpstreamOutputs(
  * `assess_quality` 两者；`deliver_artifact` 要成功的 `compose_timeline`。
  */
 export function composeExecutionSnapshotFromUpstream(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   operation: {
     runId: string;
     projectId: string;

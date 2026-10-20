@@ -13,7 +13,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { storyboards, toDataRef, videoTrackStoryboards, videoTracks } from "@markartland/db";
+import { storyboards, toDataRef, videoTrackStoryboards, videoTracks } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -29,13 +29,13 @@ import { recordMediaCandidate } from "./mediaCandidates";
 import { encodeTtsLineFingerprint } from "./shotDialogueTimeline";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "delivery-audio-mix-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 

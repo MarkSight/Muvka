@@ -8,7 +8,7 @@
  * 「无族」逐个列出。已退役的 Config A 文生图单独标注 legacy：2026-10-06 起网关缺
  * `MiniMaxH3HybridLoader` 节点，新提交一律 400，不应再作为新任务的候选暴露。
  */
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 
 /** studio 图片五档（t2i / ref1 / ref2 / compose1 / compose2）共同的族 id。 */
 export const COMFY_IMAGE_FAMILY_STUDIO = "qwen-image-studio";

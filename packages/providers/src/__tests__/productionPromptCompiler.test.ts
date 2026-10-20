@@ -22,7 +22,7 @@ import {
   type MaterialRef,
   type PlanSlice,
   computeSnapshotCanonicalHash,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type ContinuityCarrierPlan,

@@ -11,7 +11,7 @@ import {
   storyboardAssets,
   storyboards,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   bootstrapEpisodeCharacterBinding,

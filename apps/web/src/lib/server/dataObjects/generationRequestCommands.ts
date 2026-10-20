@@ -17,7 +17,7 @@
  * 本文件是 creation 聚合（请求/输入/尝试/输出/事件）的命令 owner，注释里不得出现调用形态的表写入。
  */
 import { createHash } from "node:crypto";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   comfyApiFiles,
   creationScopes,
@@ -30,15 +30,15 @@ import {
   mediaAssetMemberships,
   mediaAssetVersions,
   tasks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type GenerationProfileResolution,
   type GenerationProviderAvailabilityInput,
   resolveGenerationProfile,
-} from "@markartland/providers";
-import type { GenerationCapabilityProfile, GenerationRecipe } from "@markartland/shared";
-import { canonicalGenerationRecipe, newId, normalizeGenerationRecipe } from "@markartland/shared";
-import type { CreateTaskInput, TaskCenter, TaskRow } from "@markartland/tasks";
+} from "@muvka/providers";
+import type { GenerationCapabilityProfile, GenerationRecipe } from "@muvka/shared";
+import { canonicalGenerationRecipe, newId, normalizeGenerationRecipe } from "@muvka/shared";
+import type { CreateTaskInput, TaskCenter, TaskRow } from "@muvka/tasks";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { type CreationThreadDto, touchThreadOnSubmission } from "./creationThreadCommands.js";
 
@@ -110,7 +110,7 @@ export interface CreateGenerationRequestInput {
 }
 
 /** 外层 db 与事务客户端共用的最小写入面：能读、能追加事件。 */
-type EventWriter = Pick<MarkArtLandDb, "select" | "insert">;
+type EventWriter = Pick<MuvkaDb, "select" | "insert">;
 
 /**
  * 追加一条事件，序号按请求单调递增（D-025：`seq` 从 1 开始，靠 `max(seq) + 1` 递增）。
@@ -143,10 +143,7 @@ export function appendGenerationEvent(
  * 值 `undefined` 表示版本不存在或没有时长——能力解析按「未知」处理，不要当成 0。
  * 同一 mediaVersionId 只查一次。
  */
-function loadInputFacts(
-  db: MarkArtLandDb,
-  recipe: GenerationRecipe,
-): Map<string, number | undefined> {
+function loadInputFacts(db: MuvkaDb, recipe: GenerationRecipe): Map<string, number | undefined> {
   const facts = new Map<string, number | undefined>();
   for (const input of recipe.inputs) {
     if (facts.has(input.mediaVersionId)) continue;
@@ -175,7 +172,7 @@ function loadInputFacts(
  * 副作用：写请求、输入、首尝试与输出占位行，追加 `accepted` 事件；提交成功后更新线程最近提交时间。
  */
 export function createGenerationRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CreateGenerationRequestInput,
 ): GenerationRequestOutcome | GenerationRequestFailure {
   const thread = db
@@ -527,7 +524,7 @@ export function pinnedComfyWorkflowId(modelName: string): string | null {
 }
 
 /** 模型名钉住的 workflow 行现在是否还在库里；无绑定的画像恒为 true。 */
-export function comfyWorkflowRowExists(db: MarkArtLandDb, modelName: string): boolean {
+export function comfyWorkflowRowExists(db: MuvkaDb, modelName: string): boolean {
   const workflowId = pinnedComfyWorkflowId(modelName);
   if (!workflowId) return true;
   return Boolean(
@@ -546,7 +543,7 @@ export function comfyWorkflowRowExists(db: MarkArtLandDb, modelName: string): bo
  * 提交绝不静默改绑别的 workflow。
  */
 function freezeWorkflowBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   chosenModelName: string,
 ):
   | { ok: true; workflowId: string | null; workflowHash: string | null }
@@ -572,7 +569,7 @@ function freezeWorkflowBinding(
 export type DeriveOperation = "variant" | "extend" | "regenerate";
 
 /** 按请求 id 找已建的 `creation_generation` 任务；找不到返回 `undefined`。 */
-function findCreationGenerationTask(db: MarkArtLandDb, requestId: string): TaskRow | undefined {
+function findCreationGenerationTask(db: MuvkaDb, requestId: string): TaskRow | undefined {
   return db
     .select()
     .from(tasks)
@@ -595,7 +592,7 @@ function findCreationGenerationTask(db: MarkArtLandDb, requestId: string): TaskR
  * 普通提交与派生请求都走这一个 owner，没有第二条派发路径。
  */
 export function ensureCreationGenerationTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   requestId: string,
   taskInput: CreateTaskInput,
@@ -683,7 +680,7 @@ export interface GenerationRequestReadModel {
 
 /** 带归属校验的请求读取；他人的请求一律按 `thread_not_found` 返回。 */
 export function getGenerationRequestForUser(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   requestId: string,
 ): GenerationRequestReadModel | GenerationRequestFailure {
@@ -736,7 +733,7 @@ export interface GenerationEventRow {
 
 /** 事件投影，支持 `Last-Event-ID` 续传：只返回 `seq` 严格大于 `afterSeq` 的行；`limit` 夹在 1～500。 */
 export function listGenerationEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   requestId: string,
   afterSeq = 0,
@@ -832,7 +829,7 @@ export interface GenerationRequestListPage {
  * 不必每个输出再请求一次。
  */
 function outputsByRequestId(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   requestIds: readonly string[],
 ): Map<string, GenerationRequestOutputDto[]> {
   const byRequest = new Map<string, GenerationRequestOutputDto[]>();
@@ -890,7 +887,7 @@ function decodeRequestCursor(cursor: string): { createdAt: number; id: string } 
  * 避免同一毫秒多行时漏掉或重复。
  */
 export function listGenerationRequestsForThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   input: { cursor?: string; limit?: number } = {},
@@ -956,7 +953,7 @@ export function listGenerationRequestsForThread(
  * 任一条件不满足都返回 `thread_not_found`（不区分「不存在」与「无权」，避免探测他人会话）。
  */
 function getGenerationThreadAccess(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
 ): { ok: true } | GenerationRequestFailure {
@@ -1008,7 +1005,7 @@ export interface GenerationRecordPage {
  * 没有私有范围时按空页返回（不是错误）。
  */
 export function listPrivateGenerationRecords(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   input: { status?: GenerationRecordStatus; query?: string; cursor?: string; limit?: number } = {},
 ): { ok: true; page: GenerationRecordPage } | GenerationRequestFailure {

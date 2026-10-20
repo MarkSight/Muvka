@@ -22,7 +22,7 @@ import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import type { GenerationInputRole } from "@markartland/shared";
+import type { GenerationInputRole } from "@muvka/shared";
 import { Film, Image as ImageIcon, Music, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {

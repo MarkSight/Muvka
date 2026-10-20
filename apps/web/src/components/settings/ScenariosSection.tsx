@@ -29,7 +29,7 @@ import {
   summaryDisplay,
 } from "@/lib/scenarios/display";
 import { STAGE_ICONS, stageIcon } from "@/lib/scenarios/icons";
-import type { ScenarioConfigUpdate, ScenarioStageConfig } from "@markartland/shared/scenario";
+import type { ScenarioConfigUpdate, ScenarioStageConfig } from "@muvka/shared/scenario";
 import {
   CREATIVE_OBJECT_ACTIONS,
   CREATIVE_OBJECT_CAPABILITIES,
@@ -48,7 +48,7 @@ import {
   findBrokenStageEdges,
   findBrokenStageObjectReferences,
   findUnknownObjectIds,
-} from "@markartland/shared/workflowObject";
+} from "@muvka/shared/workflowObject";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";

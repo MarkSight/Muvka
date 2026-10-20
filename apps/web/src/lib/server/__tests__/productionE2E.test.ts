@@ -17,8 +17,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { validateCreativePlan } from "@markartland/shared";
+} from "@muvka/db";
+import { validateCreativePlan } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   adSeriesPlan,

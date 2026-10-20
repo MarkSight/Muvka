@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MarkArtLandDb, mediaAssetVersions, soundLibraryEntries } from "@markartland/db";
+import { type MuvkaDb, mediaAssetVersions, soundLibraryEntries } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -62,13 +62,13 @@ function form(overrides: Record<string, string | File | null> = {}) {
 }
 const post = (projectId: string, body: FormData) =>
   POST(new Request("http://x", { method: "POST", body }), ctx(projectId));
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 const entries = () => db.select().from(soundLibraryEntries).all();
 
 describe("POST sound-library/upload", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

@@ -12,7 +12,7 @@
 
 import type { z } from "zod";
 import type { Skill } from "./skills.js";
-import type { WorkflowRoute } from "./workflowPolicy.js";
+import type { ResolveWorkflowIntentInput, WorkflowRoute } from "./workflowPolicy.js";
 
 /**
  * 运行时内部的消息格式。会话历史、压缩、流式事件都用它；构造 API 载荷时才翻译成
@@ -300,6 +300,10 @@ export interface ToolContext {
   invocationStack?: string[];
   /** 本轮 workflow route，运行时技能/任务策略据此放行或拒绝。 */
   workflowRoute?: WorkflowRoute;
+  /** 明确对象操作按同一场景重判阶段；仅宿主提供，不改变整轮路由或审批上下文。 */
+  resolveObjectWorkflowRoute?: (
+    input: Pick<ResolveWorkflowIntentInput, "target" | "taskType">,
+  ) => WorkflowRoute;
   /** 可选：技能动态上下文占位符（shell 代码块）的执行器，缺省时替换为「已禁用」提示。 */
   runSkillShellCommand?: (
     command: string,

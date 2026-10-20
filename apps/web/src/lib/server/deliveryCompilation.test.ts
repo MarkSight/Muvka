@@ -10,7 +10,7 @@ import {
   runMigrations,
   scriptEpisodes,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

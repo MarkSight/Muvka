@@ -28,8 +28,8 @@ import {
   findUnknownObjectIds,
   scenarioSourceKind,
   taskCapability,
-} from "@markartland/shared";
-import { ScenarioConfigSchema } from "@markartland/shared";
+} from "@muvka/shared";
+import { ScenarioConfigSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { isKnownStageId } from "./catalog";
 import {

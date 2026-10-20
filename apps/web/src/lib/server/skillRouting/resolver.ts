@@ -14,7 +14,7 @@
  * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：`SkillRouteError("…")` 的四个码会经
  * `creativeDocumentTasks` 透传成 409 进界面，必须登记三语白话。
  */
-import { type DbTransaction, type MarkArtLandDb, skillRoutes } from "@markartland/db";
+import { type DbTransaction, type MuvkaDb, skillRoutes } from "@muvka/db";
 import {
   SKILL_ROUTE_DIMENSIONS,
   type SkillRouteConditions,
@@ -22,7 +22,7 @@ import {
   type SkillRouteExplain,
   type SkillRouteRow,
   type SkillRouteSlot,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { auditOwner } from "../audit/auditOwner";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { SKILL_ROUTE_SLOT_DECLARATIONS, routeValuesEqual } from "./slots";
@@ -69,7 +69,7 @@ interface SkillLookup {
  * zod schema）保证，这里不做运行期校验。返回顺序由 Map 插入序决定：内置行按声明顺序，同 id 覆盖
  * 不改变位置，DB 自定义行追加在后；顺序不影响匹配（同级内按 priority 与 id 排序）。
  */
-export function effectiveSkillRoutes(db: MarkArtLandDb | DbTransaction): SkillRouteRow[] {
+export function effectiveSkillRoutes(db: MuvkaDb | DbTransaction): SkillRouteRow[] {
   const dbRows = db.select().from(skillRoutes).all() as SkillRouteRow[];
   const byId = new Map<string, SkillRouteRow>();
   for (const builtin of BUILTIN_SKILL_ROUTES) byId.set(builtin.id, builtin);
@@ -91,7 +91,7 @@ export function effectiveSkillRoutes(db: MarkArtLandDb | DbTransaction): SkillRo
  * 「可选 slot 未命中」；其余失败（未命中且必需、歧义、技能不存在/被禁用）一律抛 {@link SkillRouteError}。
  */
 export function resolveSkillRoute(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: { slot: SkillRouteSlot; context: SkillRouteConditions; required?: boolean },
   skills: SkillLookup,
 ): ResolvedSkillRoute | null {

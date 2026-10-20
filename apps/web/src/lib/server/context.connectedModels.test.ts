@@ -4,24 +4,24 @@
  * 只打桩身份和后台适配，不调用真实模型，不使用正式库。
  */
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ db: undefined as unknown, userId: "usr_connected" }));
-vi.mock("@markartland/db", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@markartland/db")>();
+vi.mock("@muvka/db", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@muvka/db")>();
   return { ...original, createDb: () => fixture.db };
 });
 vi.mock("@/lib/server/auth", () => ({ currentUserId: async () => fixture.userId }));
 vi.mock("@/lib/server/adminGuard", () => ({ requireSystemAdmin: async () => ({ ok: true }) }));
 vi.mock("@/lib/server/comfyAdapt", () => ({ adaptComfyWorkflow: vi.fn(async () => undefined) }));
 
-const original = await vi.importActual<typeof import("@markartland/db")>("@markartland/db");
+const original = await vi.importActual<typeof import("@muvka/db")>("@muvka/db");
 const { comfyApiFiles, providerConfigs, users, eq, runMigrations } = original;
 const { serverContext } = await import("./context");
 const { GET } = await import("@/app/api/generations/catalog/route");
 const { PUT } = await import("@/app/api/providers/[providerId]/route");
-const globalRef = globalThis as unknown as { __markartland?: ReturnType<typeof serverContext> };
+const globalRef = globalThis as unknown as { __muvka?: ReturnType<typeof serverContext> };
 
 /** 旧版 studio ID 来自只读正式库诊断；它不等于当前 profile 钉住的 ID。 */
 function prepare(enabled: boolean, system: boolean) {
@@ -50,13 +50,13 @@ function prepare(enabled: boolean, system: boolean) {
     })
     .run();
   fixture.db = db;
-  delete globalRef.__markartland;
+  delete globalRef.__muvka;
   return db;
 }
 
 afterEach(() => {
-  globalRef.__markartland?.taskCenter.stop();
-  delete globalRef.__markartland;
+  globalRef.__muvka?.taskCenter.stop();
+  delete globalRef.__muvka;
   (fixture.db as ReturnType<typeof original.createDb>)?.$client.close();
 });
 

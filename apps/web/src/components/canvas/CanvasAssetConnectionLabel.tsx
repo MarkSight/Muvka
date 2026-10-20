@@ -7,7 +7,7 @@
  * 响应式：不分档，跟随父级文本样式换行。
  * 动画：无。
  */
-import type { AssetKind } from "@markartland/shared/assetMentions";
+import type { AssetKind } from "@muvka/shared/assetMentions";
 import React from "react";
 import type { Dict } from "../../lib/i18n/dictionaries";
 import { useI18n } from "../../lib/i18n/provider";

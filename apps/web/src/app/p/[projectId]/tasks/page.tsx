@@ -55,7 +55,7 @@ import {
   taskLiveStreamKey,
 } from "@/lib/client/taskStreamPreview";
 import { useI18n } from "@/lib/i18n/provider";
-import type { TaskType } from "@markartland/shared";
+import type { TaskType } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square, Trash2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";

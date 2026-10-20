@@ -2,14 +2,14 @@
  * 提示词里 `@` 资产提及的行内高亮。
  *
  * 数据通道：props 的 `text` 与 `catalog` 都由父页面给出（生产页把资产与衍生资产拼成目录），
- * 匹配与切分调用 `@markartland/shared/assetMentions` 的 `renderAssetMentionParts`，本组件不发请求。
+ * 匹配与切分调用 `@muvka/shared/assetMentions` 的 `renderAssetMentionParts`，本组件不发请求。
  * 边界：识别不了的 token 保持普通文本（不报错、不高亮）；提及目录的拼装归父页面。
  * 状态集合：没有 loading / empty / error 分支；无匹配时原样输出整段文本。
  * 响应式：无专有断点，行内排版随父级。动画：无。
  */
 
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
-import { renderAssetMentionParts } from "@markartland/shared/assetMentions";
+import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
+import { renderAssetMentionParts } from "@muvka/shared/assetMentions";
 import React from "react";
 
 /**

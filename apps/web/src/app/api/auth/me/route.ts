@@ -8,7 +8,7 @@ import { ADMIN_PREVIEW_COOKIE } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { isLocalEdition } from "@/lib/server/deployment";
-import { users } from "@markartland/db";
+import { users } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";

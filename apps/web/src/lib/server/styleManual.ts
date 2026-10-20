@@ -13,8 +13,8 @@
  * 出图背景不干净、视图数量漂移 → 已删除那五个章节；
  * 见 docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
  */
-import { type DbTransaction, type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
-import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
+import { type DbTransaction, type MuvkaDb, directorStyles, projects } from "@muvka/db";
+import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 import { eq } from "drizzle-orm";
 import { skillSource } from "./skills";
 
@@ -237,7 +237,7 @@ export function extractNamedStyleSection(pack: string, names: string[]): string 
  * 项目没有 artStyle 或没有包匹配时返回 `null`，调用方退回未经打磨的提示词。
  */
 export function styleManualForProject(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): string | null {
   const project = db
@@ -263,7 +263,7 @@ export function styleManualForProject(
  * （没有 artStyle、没有匹配的包，或包里抽不出该小节）。
  */
 export function artManualForProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   type: ArtManualAssetType,
   derivative = false,
@@ -277,7 +277,7 @@ export function artManualForProject(
  *
  * 空白值回退到产品默认 `DEFAULT_VIDEO_RATIO`，不让空串悄悄变成 provider 的 16:9 默认。
  */
-export function projectVideoRatio(db: MarkArtLandDb | DbTransaction, projectId: string): string {
+export function projectVideoRatio(db: MuvkaDb | DbTransaction, projectId: string): string {
   const project = db
     .select({ videoRatio: projects.videoRatio })
     .from(projects)
@@ -296,7 +296,7 @@ export function projectVideoRatio(db: MarkArtLandDb | DbTransaction, projectId: 
  * 包或小节缺失时返回 `null`；artStyle 为空时 `styleManualForProject` 已经回退到默认包。
  */
 export function artStyleVideoTags(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): { english: string | null; seedanceCn: string | null } {
   const pack = styleManualForProject(db, projectId);
@@ -363,7 +363,7 @@ export function parseArtStyleVideoTags(pack: string | null): {
  * 解析；包或对应小节缺失时返回 `null`。
  */
 export function artStyleAnchors(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): { positive: string | null; negative: string | null } {
   const pack = styleManualForProject(db, projectId);
@@ -437,7 +437,7 @@ function modeBDefaultPositive(lines: string[]): string | null {
  * 在不动各模型提示词格式的前提下把风格接回视频生成；没有绑定导演风格时返回 `null`。
  */
 export function directorStyleFragment(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): string | null {
   const project = db

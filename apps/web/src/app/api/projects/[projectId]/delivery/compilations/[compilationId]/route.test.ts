@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn(), holder: { db: null as unknown } }));
@@ -29,13 +29,13 @@ const owner = {
   source: "api" as const,
   operationId: "op",
 };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 const dataRoot = mkdtempSync(join(tmpdir(), "mal-compilation-"));
 let compilationId: string;
 
 describe("delivery/compilations/[compilationId]", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     const kit = makeCompilationDb();
     db = kit.db;
     mocks.holder.db = db;

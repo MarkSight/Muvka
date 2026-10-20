@@ -140,7 +140,7 @@ export function ConfirmDialog({
         className="relative z-10 w-full space-y-5 rounded-xl border border-line bg-raised p-5 shadow-modal"
         style={{ maxWidth: "min(400px, calc(100vw - 32px))" }}
       >
-        <div className="space-y-3">
+        <div className="max-h-[60vh] space-y-3 overflow-y-auto">
           {title && (
             <h2 id={titleId} className="text-18 font-medium text-fg-heading">
               {title}

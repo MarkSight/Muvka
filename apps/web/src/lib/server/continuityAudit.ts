@@ -19,7 +19,7 @@
  */
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   episodeCharacterBindings,
@@ -31,7 +31,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type ContinuityAuditCode,
   type ContinuityAuditDeterminism,
@@ -42,7 +42,7 @@ import {
   GENERATION_SNAPSHOT_KEYS,
   GenerationSnapshotSchema,
   SlotRole,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, inArray, or } from "drizzle-orm";
 import {
   type ContinuityReferenceFact,
@@ -200,7 +200,7 @@ const RULE_TEXT: Record<ContinuityAuditCode, { reason: string; remediation: stri
  * 不得当成通过（准入侧同样如此）。
  */
 export function auditEpisodeContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ContinuityAuditInput,
 ): ContinuityAuditResult {
   const episodeId = input.episodeId.trim() || "unknown";
@@ -912,7 +912,7 @@ type GateEvidenceTarget = {
  * 旧格式证据 → 不可验证。查询本身只读，不触发新的质检。
  */
 function emitGateFinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   add: AddFinding,
   addUnverifiable: AddFinding,
@@ -991,7 +991,7 @@ function emitGateEvidence(
  * 不能当成「新鲜」。
  */
 function emitStalenessFinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   add: AddFinding,
   addUnverifiable: AddFinding,

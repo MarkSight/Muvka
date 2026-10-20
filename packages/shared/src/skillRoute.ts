@@ -3,7 +3,7 @@
  *
  * 一行 = 「某个技能位（slot）在某组条件下选用哪个技能」。四个生成侧 slot 覆盖
  * 全部由代码消费的技能选择点；聊天面的阶段可见性不在本矩阵（owner：
- * packages/agent workflowPolicy + 技能 frontmatter markartland 元数据）。
+ * packages/agent workflowPolicy + 技能 frontmatter muvka 元数据）。
  *
  * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md（决策管线四件套）。
  */

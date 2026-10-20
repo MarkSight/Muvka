@@ -9,7 +9,7 @@ import {
   users,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { createAsset } from "./assetCommands";
 import type { OperationContext } from "./contracts";

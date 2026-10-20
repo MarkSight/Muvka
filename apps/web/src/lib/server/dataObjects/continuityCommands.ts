@@ -15,7 +15,7 @@
  */
 
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   episodeCharacterBindings,
@@ -23,7 +23,7 @@ import {
   scriptEpisodes,
   storyboardAssets,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type ContinuityAck,
   ContinuityAckSchema,
@@ -32,7 +32,7 @@ import {
   newId,
   now,
   projectChange,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { resolveAssetIdentity } from "../assetIdentityResolver";
@@ -181,7 +181,7 @@ function invalidInput(error: z.ZodError) {
 }
 
 /** 按项目 + 剧集 id 查剧集；项目条件即隔离边界，跨项目的 id 查不到。 */
-function findEpisode(db: MarkArtLandDb, projectId: string, scriptEpisodeId: string) {
+function findEpisode(db: MuvkaDb, projectId: string, scriptEpisodeId: string) {
   return db
     .select()
     .from(scriptEpisodes)
@@ -190,7 +190,7 @@ function findEpisode(db: MarkArtLandDb, projectId: string, scriptEpisodeId: stri
 }
 
 /** 按项目 + 资产 id 查角色资产；额外要求 `type = 'character'`，避免拿别的资产当角色。 */
-function findProjectCharacter(db: MarkArtLandDb, projectId: string, characterAssetId: string) {
+function findProjectCharacter(db: MuvkaDb, projectId: string, characterAssetId: string) {
   return db
     .select()
     .from(assets)
@@ -212,7 +212,7 @@ function findProjectCharacter(db: MarkArtLandDb, projectId: string, characterAss
  * 「拿不到可信哈希」；没登记过同样返回 null，调用方据此把 `contentAvailability` 标成
  * `image_only`。
  */
-function imageHash(db: MarkArtLandDb, imagePath: string): string | null {
+function imageHash(db: MuvkaDb, imagePath: string): string | null {
   const rows = db
     .select({ sha256: mediaAssetVersions.sha256 })
     .from(mediaAssetVersions)
@@ -227,7 +227,7 @@ function imageHash(db: MarkArtLandDb, imagePath: string): string | null {
  * `details` 带上角色、生效资产与来源层级，供调用方定位是哪一层缺图。
  */
 function effectiveBindingSuccess(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     scriptEpisodeId: string;
     characterAssetId: string;
@@ -273,7 +273,7 @@ function effectiveBindingSuccess(
  * 说明数据被写坏了，需要人工处理。
  */
 export function getEpisodeContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scriptEpisodeId: string,
 ): DomainResult<EpisodeContinuityView> {
@@ -319,7 +319,7 @@ export function getEpisodeContinuity(
  * `version_conflict`。
  */
 export function updateEpisodeContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: UpdateEpisodeContinuityInput,
 ): DomainResult<EpisodeContinuityView> {
@@ -388,7 +388,7 @@ export function updateEpisodeContinuity(
  * 不新增第二行。
  */
 export function upsertEpisodeCharacterBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: EpisodeCharacterBindingInput,
 ): DomainResult<typeof episodeCharacterBindings.$inferSelect> {
@@ -486,7 +486,7 @@ export function upsertEpisodeCharacterBinding(
  * `reference_unavailable` 表示前置条件不满足或目标层没有可用图片。
  */
 export function resolveEffectiveCharacterBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: z.input<typeof ResolveEffectiveCharacterBindingInputSchema>,
 ): EffectiveCharacterBindingResult {
@@ -638,7 +638,7 @@ export function resolveEffectiveCharacterBinding(
  * `reused: true` 表示原本就有绑定。
  */
 export function bootstrapEpisodeCharacterBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: z.input<typeof BootstrapEpisodeCharacterBindingInputSchema>,
 ): EffectiveCharacterBindingResult {
@@ -738,7 +738,7 @@ export const WriteEpisodeContinuityAckInputSchema = z
  * `ack.enforcement` 失配，准入侧据此放行或要求重新确认。
  */
 export function writeEpisodeContinuityAck(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: z.input<typeof WriteEpisodeContinuityAckInputSchema>,
 ): DomainResult<ContinuityAck> {
@@ -778,7 +778,7 @@ export function writeEpisodeContinuityAck(
  * 删不到行时 `count: 0` 且不做变更通知。
  */
 export function deleteEpisodeCharacterBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: Pick<EpisodeCharacterBindingInput, "scriptEpisodeId" | "characterAssetId">,
 ): DomainResult<{ count: number }> {

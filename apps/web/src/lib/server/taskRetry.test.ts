@@ -7,8 +7,8 @@ import {
   runMigrations,
   tasks,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { deleteTaskBatch, retryFailedBatch, retryTaskWithCurrentModel } from "./taskRetry";
 

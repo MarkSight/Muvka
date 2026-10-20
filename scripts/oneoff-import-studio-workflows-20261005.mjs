@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const Database = require("better-sqlite3");
 
-const DB_PATH = `${process.env.USERPROFILE}\\.markartland\\markartland.sqlite`;
+const DB_PATH = `${process.env.USERPROFILE}\\.muvka\\muvka.sqlite`;
 const WORKFLOW_DIR = new URL("../packages/providers/comfy-workflows/", import.meta.url);
 
 const WORKFLOWS = [

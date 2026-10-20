@@ -11,8 +11,8 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type MarkArtLandDb, toDataRef } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { type MuvkaDb, toDataRef } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import type { OperationContext } from "../dataObjects/contracts";
 import { materializeMediaVersion } from "../dataObjects/mediaVersionCommands";
 import { listSoundEntries, registerSoundEntry } from "../dataObjects/soundLibraryCommands";
@@ -48,7 +48,7 @@ export interface RecipeInstallResult {
  * `ownerUserId` 是媒体版本的归属用户，也是授权声明人。
  */
 export async function installBuiltinRecipes(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: { recipeIds?: readonly string[]; ownerUserId: string; signal?: AbortSignal },
   deps: RecipeInstallerDeps = {},

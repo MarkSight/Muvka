@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDb } from "@markartland/db";
+import { createDb } from "@muvka/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storageStats, storeBytes, validateDataRootCandidate } from "./storage";
 
@@ -11,13 +11,13 @@ describe("local object storage", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mal-storage-root-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = root;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = root;
   });
 
   afterEach(() => {
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -45,10 +45,14 @@ describe("local object storage", () => {
   it("accepts complete or empty Data Root candidates and rejects storage-only folders", () => {
     const complete = join(root, "complete");
     mkdirSync(join(complete, "storage"), { recursive: true });
-    writeFileSync(join(complete, "markartland.sqlite"), "");
+    writeFileSync(join(complete, "muvka.sqlite"), "");
 
     const empty = join(root, "empty");
     mkdirSync(empty);
+
+    const legacy = join(root, "legacy");
+    mkdirSync(join(legacy, "storage"), { recursive: true });
+    writeFileSync(join(legacy, "markartland.sqlite"), "");
 
     const storageOnly = join(root, "storage-only");
     mkdirSync(join(storageOnly, "images"), { recursive: true });
@@ -56,6 +60,11 @@ describe("local object storage", () => {
     expect(validateDataRootCandidate(complete)).toEqual({
       ok: true,
       root: complete,
+      kind: "complete",
+    });
+    expect(validateDataRootCandidate(legacy)).toEqual({
+      ok: true,
+      root: legacy,
       kind: "complete",
     });
     expect(validateDataRootCandidate(empty)).toEqual({

@@ -18,8 +18,8 @@ import {
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
-import { BUILTIN_PROVIDERS, discoverProviderModels } from "@markartland/providers";
-import { ModelKind } from "@markartland/shared";
+import { BUILTIN_PROVIDERS, discoverProviderModels } from "@muvka/providers";
+import { ModelKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

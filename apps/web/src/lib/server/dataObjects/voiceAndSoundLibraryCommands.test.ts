@@ -8,7 +8,7 @@ import {
   soundLibraryEntries,
   users,
   voiceProfiles,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   clearProjectSoundChoice,

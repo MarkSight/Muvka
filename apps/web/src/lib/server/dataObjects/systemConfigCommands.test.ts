@@ -16,13 +16,10 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import {
-  COMFYUI_LOCAL_GENERATION_PROFILES,
-  COMFYUI_LOCAL_WORKFLOW_IDS,
-} from "@markartland/providers";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_GENERATION_PROFILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import { TaskCenter } from "@muvka/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateProviderConfig } from "../secrets";
 import { creationGenerationTaskInput } from "../taskSubmission";
@@ -201,7 +198,7 @@ describe("system config commands", () => {
     const hadVitestEnv = process.env.VITEST;
     delete process.env.VITEST;
     const dataDir = mkdtempSync(join(tmpdir(), "seal-order-"));
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    process.env.MUVKA_DATA_DIR = dataDir;
     try {
       expect(() =>
         upsertProviderConfig(db, provider, {
@@ -222,7 +219,7 @@ describe("system config commands", () => {
       expect(Object.values(stored)).not.toContain("orphan-secret");
     } finally {
       if (hadVitestEnv !== undefined) process.env.VITEST = hadVitestEnv;
-      delete process.env.MARKARTLAND_DATA_DIR;
+      delete process.env.MUVKA_DATA_DIR;
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
@@ -424,7 +421,7 @@ describe("D-004 冻结工作流身份绑定", () => {
     beforeEach(() => {
       db = makeDb();
       dataDir = mkdtempSync(join(tmpdir(), "d004-freeze-"));
-      process.env.MARKARTLAND_DATA_DIR = dataDir;
+      process.env.MUVKA_DATA_DIR = dataDir;
       submissions = { count: 0 };
       db.insert(users).values({ id: "usr_1", name: "User", passwordHash: "h", createdAt: 1 }).run();
       db.insert(providerConfigs)
@@ -468,7 +465,7 @@ describe("D-004 冻结工作流身份绑定", () => {
     afterEach(() => {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
-      delete process.env.MARKARTLAND_DATA_DIR;
+      delete process.env.MUVKA_DATA_DIR;
       rmSync(dataDir, { recursive: true, force: true });
     });
 

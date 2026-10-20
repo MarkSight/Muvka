@@ -11,7 +11,7 @@
  * `buildAgentToolRegistry(source).catalog()`），本模块不 import 任何 registry。
  */
 
-import type { ToolCatalogEntry } from "@markartland/agent";
+import type { ToolCatalogEntry } from "@muvka/agent";
 import type { LoadedSkill, SkillDiagnostic } from "./loader.js";
 
 /**

@@ -12,7 +12,7 @@
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, sep } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentContextPins,
   agentDecisionCandidates,
   agentSessions,
@@ -60,10 +60,11 @@ import {
   videoTracks,
   voiceProfiles,
   worldbuilding,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { now } from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
+import { purgeProjectContinuityGenerationAcks } from "./dataObjects/continuityGenerationAckCommands";
 import {
   cancelProjectProductionRuns,
   purgeProjectProductionRuns,
@@ -74,8 +75,8 @@ import { allowedMediaRoots } from "./storage";
 export type ProjectMediaKind = "image" | "video" | "audio";
 /** `trash` = 已进回收站、数据还在（可恢复）；`purge` = 待彻底清除或已清除。 */
 export type DeleteMode = "trash" | "purge";
-type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
-type ProjectDeletionDb = MarkArtLandDb | DbTransaction;
+type DbTransaction = Parameters<Parameters<MuvkaDb["transaction"]>[0]>[0];
+type ProjectDeletionDb = MuvkaDb | DbTransaction;
 
 /** 删除预览：模式、软删除时间与三类媒体的统计。 */
 export interface ProjectDeletionPreview {
@@ -116,10 +117,7 @@ const MEDIA_KINDS: ProjectMediaKind[] = ["image", "video", "audio"];
  *
  * 项目行不存在时返回 mode `purge`、`deletedAt` 0、全 0 的媒体统计（调用方通常已先做过归属校验）。
  */
-export function previewProjectDeletion(
-  db: MarkArtLandDb,
-  projectId: string,
-): ProjectDeletionPreview {
+export function previewProjectDeletion(db: MuvkaDb, projectId: string): ProjectDeletionPreview {
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
   const media = emptySummary();
   if (!project) return { projectId, mode: "purge", deletedAt: 0, media };
@@ -144,7 +142,7 @@ export function previewProjectDeletion(
  * 「以后要清哪几类媒体」，purge 不带参数时按它执行。返回删除后的预览。
  */
 export function moveProjectToTrash(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   purgeMediaKinds: ProjectMediaKind[],
@@ -167,7 +165,7 @@ export function moveProjectToTrash(
 }
 
 /** 恢复：清掉 `deletedAt` 与记录的 `purgeMediaKinds`；不校验归属，也不恢复已删的文件。 */
-export function restoreProject(db: MarkArtLandDb, projectId: string): { ok: true } {
+export function restoreProject(db: MuvkaDb, projectId: string): { ok: true } {
   db.update(projects)
     .set({ deletedAt: 0, purgeMediaKinds: [], updatedAt: now() })
     .where(eq(projects.id, projectId))
@@ -184,7 +182,7 @@ export function restoreProject(db: MarkArtLandDb, projectId: string): { ok: true
  * 重复调用是空操作（行与文件都不在），仍返回 `ok: true`。
  */
 export function purgeProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   selectedMediaKinds?: ProjectMediaKind[],
@@ -221,7 +219,7 @@ export function purgeProject(
  * 汇总项目内全部媒体引用（assets、derivedAssets、imageFlows、storyboards、videoTracks、
  * videoCandidates、mediaCandidates），按 `kind:path` 去重；不判断文件是否存在。
  */
-export function collectProjectMediaRefs(db: MarkArtLandDb, projectId: string): MediaRef[] {
+export function collectProjectMediaRefs(db: MuvkaDb, projectId: string): MediaRef[] {
   const refs: MediaRef[] = [];
   for (const row of db.select().from(assets).where(eq(assets.projectId, projectId)).all()) {
     addRef(refs, "image", row.referenceImagePath);
@@ -276,7 +274,7 @@ export function collectProjectMediaRefs(db: MarkArtLandDb, projectId: string): M
 }
 
 /** Agent 会话的 chunk 文件：不在业务表的路径列里，但存在磁盘上，purge 时要一起删。 */
-function collectProjectAuxiliaryFileRefs(db: MarkArtLandDb, projectId: string): string[] {
+function collectProjectAuxiliaryFileRefs(db: MuvkaDb, projectId: string): string[] {
   return [
     ...db
       .select()
@@ -346,6 +344,7 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(promoBatchRuns).where(eq(promoBatchRuns.projectId, projectId)).run();
   db.delete(usageRecords).where(eq(usageRecords.projectId, projectId)).run();
   db.delete(modelBindings).where(eq(modelBindings.projectId, projectId)).run();
+  purgeProjectContinuityGenerationAcks(db, projectId);
   db.delete(settings)
     .where(eq(settings.key, `agent.activeSession.${projectId}`))
     .run();
@@ -358,7 +357,7 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
  * 远端 URL 与不存在的路径跳过；逐个文件独立容错，一个失败不影响其余文件。
  */
 function deleteLocalFiles(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   paths: string[],
 ): {
   releasedBytes: number;
@@ -420,7 +419,7 @@ function deleteLocalFiles(
  * 路径解析失败按「不存在」处理——`exists: false` 让调用方直接跳过，`safe` 在这种情况不会被用到。
  */
 function inspectLocalFile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   path: string,
 ): { remote: boolean; safe: boolean; exists: boolean; bytes: number; fullPath?: string } {
   if (/^(https?:|data:|blob:)/i.test(path)) {

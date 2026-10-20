@@ -17,7 +17,7 @@ import type {
   ProviderConfig,
   ProviderDef,
   SnapshotReference,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 

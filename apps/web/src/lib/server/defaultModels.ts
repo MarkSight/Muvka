@@ -11,14 +11,14 @@
  * 边界：`projectId` 参与两件事——项目覆盖行的定位与 owner 推导（决定用个人连接还是系统连接）；
  *   没有项目的调用方（直呼 {@link defaultModelRefForOwner}）自然跳过项目层。
  */
-import { type DbTransaction, type MarkArtLandDb, modelBindings } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { type DbTransaction, type MuvkaDb, modelBindings } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
   type ModelKind,
   type ProviderConfig,
   type ProviderDef,
   modelKindForTask,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { defaultTextModelName, encodeModelRef } from "./llm";
 import { ownerDefaultModelSource } from "./personalModels";
@@ -95,7 +95,7 @@ function firstEnabledModelForKind(
  * 只看系统层（`ownerId=null`）——全局绑定是所有人的兜底，有效性不能依赖某个用户的个人连接，
  * 也不允许指向个人定义（那是一个用户私有、别人看不见的行）。
  */
-export function repairInvalidDefaultModelBindings(db: MarkArtLandDb | DbTransaction): void {
+export function repairInvalidDefaultModelBindings(db: MuvkaDb | DbTransaction): void {
   // 全局默认绑定只对系统层校验：它是所有人的兜底，有效性不能依赖任何单个用户的个人连接
   // （ownerId=null 强制按系统层取）。同理，目标只能是被内置定义声明的模型——全局绑定
   // 不得指向某个用户私有的定义。
@@ -136,7 +136,7 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb | DbTransact
  * `connection_unavailable` 硬失败；入队路由（如章节事件提取）另有提交前预检。
  */
 export function defaultModelRefForKind(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): string | null {
@@ -151,7 +151,7 @@ export function defaultModelRefForKind(
  * 只有 provider 配置层需要 owner 才能决定。
  */
 export function defaultModelRefForOwner(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
   // 只透传给 `defaultTextModelName` 的项目级补充回退（审计/skill 接线用）；没有项目的调用方不传。
@@ -195,7 +195,7 @@ export function defaultModelRefForOwner(
  * 推不出 kind 的任务返回 null（表示这类任务不需要模型）。
  */
 export function defaultModelRefForTaskType(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   type: string,
   explicitModel?: string | null,

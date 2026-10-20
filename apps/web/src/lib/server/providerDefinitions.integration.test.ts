@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   modelBindings,
   personalProviderDefinitions,
@@ -11,12 +11,12 @@ import {
   settings,
   tasks,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type PersonalProviderDefinitionInput,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * 结果是 STUB 结果。
  */
 const state: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   fetchCalls: { url: string; headers: Record<string, string> }[];
 } = {
   db: undefined as never,

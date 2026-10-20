@@ -13,7 +13,7 @@
  * 本文件只写 `mediaAssetMemberships`（经 `ensureScopeMembership`），注释里不得出现调用形态的表写入。
  * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-008/D-014/D-023）
  */
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   creationScopes,
   generationRequestInputs,
@@ -21,7 +21,7 @@ import {
   generationRequests,
   mediaAssetMemberships,
   mediaAssetVersions,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ensureScopeMembership } from "./mediaVersionCommands.js";
 
@@ -101,7 +101,7 @@ const PAGE_LIMIT_DEFAULT = 40;
 
 /** 私人标签页：当前用户私有范围里的 active membership，按创建时间倒序。 */
 export function listPrivateMediaVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { userId: string; cursor?: string; limit?: number; mediaKind?: string },
 ): MediaVersionPage {
   const limit = Math.min(Math.max(input.limit ?? PAGE_LIMIT_DEFAULT, 1), 100);
@@ -121,7 +121,7 @@ export function listPrivateMediaVersions(
 
 /** 项目标签页：某个已授权项目范围里的 active membership；`projectId` 的鉴权由调用方完成。 */
 export function listProjectMediaVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; cursor?: string; limit?: number; mediaKind?: string },
 ): MediaVersionPage {
   const limit = Math.min(Math.max(input.limit ?? PAGE_LIMIT_DEFAULT, 1), 100);
@@ -146,7 +146,7 @@ export function listProjectMediaVersions(
  * （左连，可能为 null）。游标解不开时忽略游标，返回第一页。
  */
 export function listThreadMediaVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { threadId: string; cursor?: string; limit?: number; mediaKind?: string },
 ): MediaVersionPage {
   const limit = Math.min(Math.max(input.limit ?? PAGE_LIMIT_DEFAULT, 1), 100);
@@ -206,7 +206,7 @@ export function listThreadMediaVersions(
  * 游标解不开时返回空页（与私人/项目入口的返回值一致）；`limit + 1` 用于判断是否还有下一页。
  */
 function listScopeMediaVersionsPage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { scopeId: string; cursor?: string; limit: number; mediaKind?: string },
 ): MediaVersionPage {
   const conditions = [
@@ -261,7 +261,7 @@ export interface ArchivePreview {
 
 /** 归档检查器预览步骤的只读计划；版本或项目范围不存在分别返回对应错误。 */
 export function previewArchiveToProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { mediaVersionId: string; targetProjectId: string; includeLineage: boolean },
 ):
   | { ok: true; preview: ArchivePreview }
@@ -311,7 +311,7 @@ export function previewArchiveToProject(
  *
  * 只查一层——即与它同请求的兄弟输入，不递归上溯。
  */
-function listLineageVersionIds(db: MarkArtLandDb, mediaVersionId: string): string[] {
+function listLineageVersionIds(db: MuvkaDb, mediaVersionId: string): string[] {
   // 拿本版本当输入的请求 → 这些请求的其他输入就是血缘。
   const consumedBy = db
     .select({ requestId: generationRequestInputs.requestId })
@@ -348,7 +348,7 @@ export interface ArchiveCommitResult {
  * 血缘里单条建立失败不影响主版本的结果，也不计入 `lineageCommitted`。
  */
 export function commitArchiveToProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { mediaVersionId: string; targetProjectId: string; includeLineage: boolean },
 ):
   | { ok: true; commit: ArchiveCommitResult }

@@ -20,7 +20,7 @@
  */
 
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   scriptEpisodes,
@@ -28,18 +28,24 @@ import {
   storyboards,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   StoryboardBlockingSchema,
   newId,
   now,
   projectChange,
   projectStoryboardRowAssociatedAssetIds,
-} from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq, inArray } from "drizzle-orm";
 import { deleteStoryboardRows } from "../mediaMutations";
-import { collectStoryboardPlanFindings } from "../storyboardPlanFindings";
+import {
+  collectCandidateStoryboardPlanFindings,
+  collectStoryboardPlanFindings,
+  storyboardPlanRepairHints,
+} from "../storyboardPlanFindings";
+import type { StoryboardPlanFinding } from "../storyboardPlanValidator";
+import { validateStoryboardRepairRows } from "../storyboardRepairContract";
 import {
   type StoryboardEditPatch,
   applyStoryboardEdit,
@@ -51,7 +57,7 @@ import {
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
 type Ref = { assetId: string; assetKind: "asset" | "derived_asset" };
-type RelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type RelationDb = Pick<MuvkaDb, "select" | "insert" | "update" | "delete">;
 type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };
@@ -506,18 +512,20 @@ export function unlinkStoryboardAsset(
  *
  * 校验与写入委托给 `writeEpisodeStoryboardRows`，并且把结构化引用校验按事务句柄传进去；
  * 校验失败返回 `invalid_relation` 并附上第一条原因。`replace` 决定是整集替换还是追加。
- * 成功结果带 `planFindings`：写库后对本集现算的规划警示（`storyboardPlanFindings`，只读，不阻断写入）。
+ * Agent 候选在删旧内容前做整集规划检查；失败携带证据回模型修订。手工编辑仍只读返回警示。
  */
 export function writeStoryboards(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   episode: { id: string; episode: number },
   rows: Record<string, unknown>[],
   replace: boolean,
   taskCenter?: TaskCenter,
+  repair?: { sourceFingerprint: string },
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  let planFindings: StoryboardPlanFinding[] = [];
   const result = writeEpisodeStoryboardRows(
     db,
     projectId,
@@ -525,12 +533,41 @@ export function writeStoryboards(
     rows,
     {
       replace,
-      validateRows: (tx, candidateRows) =>
-        validateStructuredStoryboardRows(tx, projectId, candidateRows),
+      snapshot: Boolean(repair),
+      validateRows: (tx, candidateRows) => {
+        if (repair) {
+          if (replace) return "Repair cannot replace the episode storyboard set.";
+          const conflict = validateStoryboardRepairRows(
+            tx,
+            projectId,
+            episode.id,
+            candidateRows,
+            repair.sourceFingerprint,
+          );
+          if (conflict) return conflict;
+        }
+        const invalid = validateStructuredStoryboardRows(tx, projectId, candidateRows);
+        if (invalid) return invalid;
+        if (context.actor !== "agent") return null;
+        planFindings = collectCandidateStoryboardPlanFindings(
+          tx,
+          projectId,
+          episode.id,
+          candidateRows,
+          replace,
+        );
+        return planFindings.length > 0 ? "Storyboard plan needs revision before saving" : null;
+      },
     },
     taskCenter,
   );
-  if ("error" in result) return domainFailure("invalid_relation", result.error);
+  if ("error" in result) {
+    if (planFindings.length > 0)
+      return domainFailure("invalid_input", result.error, {
+        details: { planFindings, repairHints: storyboardPlanRepairHints(planFindings) },
+      });
+    return domainFailure("invalid_relation", result.error);
+  }
   // D-319：写库后现算本集的规划警示随结果带出（只读、不落库、不阻断写入）。
   return domainSuccess(
     { ...result, planFindings: collectStoryboardPlanFindings(db, projectId, episode.id) },
@@ -540,7 +577,7 @@ export function writeStoryboards(
 
 /** 编辑一个故事板的显式字段（提示词、台词、时长等）；故事板不在本项目时返回 `not_found`。 */
 export function editStoryboard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   storyboardId: string,
   patch: StoryboardEditPatch,
@@ -559,7 +596,7 @@ export function editStoryboard(
  * 任务并清理媒体。这里只做项目范围收窄与结果包装，返回删除条数。
  */
 export function deleteStoryboards(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   ids: string[],
   taskCenter?: TaskCenter,

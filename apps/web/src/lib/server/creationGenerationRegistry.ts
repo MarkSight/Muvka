@@ -17,7 +17,7 @@ import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationReque
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
 import { visibleProviderDefinitionEntries } from "@/lib/server/providerDefinitions";
-import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
+import { type MuvkaDb, comfyApiFiles } from "@muvka/db";
 import {
   COMFYUI_LEGACY_GENERATION_PROFILES,
   COMFYUI_LOCAL_GENERATION_PROFILES,
@@ -25,7 +25,7 @@ import {
   type GenerationProviderAvailabilityInput,
   KLING_GENERATION_PROFILES,
   MINIMAX_GENERATION_PROFILES,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   type GenerationCapabilityProfile,
   GenerationCapabilityProfileSchema,
@@ -33,13 +33,13 @@ import {
   projectGenerationCapabilityForUi,
   resolutionShortEdge,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 
 /**
  * 云端 profile 的追加点，默认空数组。
  *
- * 厂商 profile 已经在 `@markartland/providers` 里，创作 worker 也有对应传输
+ * 厂商 profile 已经在 `@muvka/providers` 里，创作 worker 也有对应传输
  * （`workers.ts` 的 `CREATION_VIDEO_TRANSPORT_BY_PROVIDER`：hailuo-minimax → minimax_video、
  * seedance-volcengine → seedance_ark、vidu → vidu_video、wan-dashscope → dashscope_video、
  * kling → kling_video）。
@@ -148,7 +148,7 @@ function derivedOpenAiImageMode(
  * 需另行设计（设计文档 §4 债务）。
  */
 export function deriveOpenAiImageCreationProfiles(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
 ): GenerationCapabilityProfile[] {
   const enabledByProvider = new Map(
@@ -217,7 +217,7 @@ export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapability
  * 即已启用连接，这里统一走 `enabled.has` 判定，派生 provider 自然落成 connected。
  */
 export function resolveCreationAvailability(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
 ): GenerationProviderAvailabilityInput[] {
   const enabled = new Set(
@@ -248,7 +248,7 @@ export function resolveCreationAvailability(
  * 的自成一族分支（`提供方名 · 模型名`，rank 99，云端徽标）。
  */
 export function buildCreationModelCatalog(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
 ): CreationModelCatalogEntry[] {
   const availability = new Map(

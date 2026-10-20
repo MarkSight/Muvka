@@ -96,7 +96,7 @@ describe("Qwen OpenAI-compatible compatibility", () => {
   });
 
   it("allows native Qwen tool choice when the runtime advertises parser support", () => {
-    vi.stubEnv("MARKARTLAND_QWEN_NATIVE_TOOLS", "true");
+    vi.stubEnv("MUVKA_QWEN_NATIVE_TOOLS", "true");
     try {
       const options = qwenCompatibilityOptions(baseLifecycleInput({ model: "Qwen3.8-27B-FP8" }));
 

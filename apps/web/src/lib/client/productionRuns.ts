@@ -11,7 +11,7 @@
  * 登录跳转（`client/unauthorizedRedirect`），错误仍原样返回给调用方。
  */
 
-import type { PlanPatch, RunView } from "@markartland/shared";
+import type { PlanPatch, RunView } from "@muvka/shared";
 import { activityKindForRequest, beginActivity } from "./activity";
 import { redirectToLogin } from "./unauthorizedRedirect";
 
@@ -44,7 +44,7 @@ export interface RunSummary {
   updatedAtMs: number;
 }
 
-/** 运行视图：字段定义在 `@markartland/shared` 的 `RunView`，这里只做本地别名。 */
+/** 运行视图：字段定义在 `@muvka/shared` 的 `RunView`，这里只做本地别名。 */
 export type RunViewData = RunView;
 
 /** 计划摘要：交付物清单、缺镜头的缺口与各集合计数。 */

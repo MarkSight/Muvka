@@ -20,20 +20,15 @@ import {
   type ToolApprovalContext,
   type ToolApprovalCredential,
   createToolApprovalCredential,
-} from "@markartland/agent";
-import {
-  type MarkArtLandDb,
-  aggregateApprovalEvents,
-  approvalEvents,
-  dataPath,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/agent";
+import { type MuvkaDb, aggregateApprovalEvents, approvalEvents, dataPath } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 
 /** 审批请求有效期，单位毫秒；超过后决策会被拒绝并记为过期。 */
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
 /** 事件表最小依赖：只需要读和插入事件行（决策事务里用事务对象传入）。 */
-type ApprovalEventDb = Pick<MarkArtLandDb, "select" | "insert">;
+type ApprovalEventDb = Pick<MuvkaDb, "select" | "insert">;
 
 /** 审批决策失败的稳定 code + HTTP 状态；`code` 同时是响应体里的错误标识。 */
 export class ApprovalDecisionError extends Error {
@@ -55,7 +50,7 @@ export class ApprovalDecisionError extends Error {
  * 免得静默换新密钥让历史凭证全部失效。写盘走「临时文件 + rename」保证不出现半截密钥文件。
  */
 export function getApprovalSigningSecret(): string {
-  if (process.env.VITEST) return "markartland-test-approval-signing-secret";
+  if (process.env.VITEST) return "muvka-test-approval-signing-secret";
   const path = dataPath("security", "approval-signing.key");
   try {
     const existing = readFileSync(path, "utf8").trim();
@@ -76,7 +71,7 @@ export function getApprovalSigningSecret(): string {
 }
 
 /** 组装交给 agent 的审批上下文：签名密钥 + 请求落库回调。 */
-export function createApprovalContext(db: MarkArtLandDb): ToolApprovalContext {
+export function createApprovalContext(db: MuvkaDb): ToolApprovalContext {
   return {
     hmacSecret: getApprovalSigningSecret(),
     request: async (input) => createApprovalRequest(db, input),
@@ -89,7 +84,7 @@ export function createApprovalContext(db: MarkArtLandDb): ToolApprovalContext {
  * 只签它的哈希（`toolArgsHash`）。
  */
 function createApprovalRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: Parameters<NonNullable<ToolApprovalContext["request"]>>[0],
 ): ApprovalSessionEvent {
   const existing = db
@@ -150,7 +145,7 @@ function createApprovalRequest(
  * 已经是终态（approved/denied/expired/invalidated）抛 `approval_<status>` 409。
  */
 export function decideApproval(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   requestId: string,
   projectId: string,
   decision: "approved" | "denied",
@@ -216,7 +211,7 @@ export function decideApproval(
  * 标记凭证已被消费（该次工具调用已执行），防止重放。
  * 请求不存在时静默返回；已有终态时靠主键冲突跳过，不覆盖既有决策。
  */
-export function consumeApproval(db: MarkArtLandDb, credential: ToolApprovalCredential): void {
+export function consumeApproval(db: MuvkaDb, credential: ToolApprovalCredential): void {
   const requested = db
     .select()
     .from(approvalEvents)

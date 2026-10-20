@@ -9,7 +9,7 @@
  * 单位：时间入口是 ms（`inMs`/`outMs`/`durationMs`），XML 里一律换成有理数秒。
  */
 
-import { type MarkArtLandDb, materializeForProvider, mediaCandidates } from "@markartland/db";
+import { type MuvkaDb, materializeForProvider, mediaCandidates } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import type { DeliveryTimelineItem, DeliveryTimelineSnapshot } from "./deliveryTimeline";
 import { isMissingLocalFile } from "./storage";
@@ -208,7 +208,7 @@ export function buildEditingProject(
 ${resourcesXml}
   </resources>
   <library>
-    <event name="MarkArtLand Export">
+    <event name="Muvka Export">
       <project name="${escapeXmlText(timelineSnapshot.timeline.timelineKey)}">
         <sequence format="r1" duration="${msToRationalSeconds(cursorMs)}">
           <spine>
@@ -229,7 +229,7 @@ ${spineXml}
  * 候选行不存在、未被选中，或 `filePath` 已被自愈标记为文件缺失（C-D2）都返回 `ok: false`，
  * 此时调用方不得写文件。成功时返回宿主文件系统路径，供写入 XML 的 `src` 属性。
  */
-export function createLocalMediaResolver(db: MarkArtLandDb): MediaResolver {
+export function createLocalMediaResolver(db: MuvkaDb): MediaResolver {
   return (item: DeliveryTimelineItem): MediaResolution => {
     const candidate = db
       .select({ filePath: mediaCandidates.filePath, selected: mediaCandidates.selected })

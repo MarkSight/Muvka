@@ -15,7 +15,7 @@ import {
   type ProductionResult,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { ThreeViewPoseName } from "./assetPrompt";
 import { buildThreeViewPosePrompt } from "./assetPrompt";
 

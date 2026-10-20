@@ -71,10 +71,10 @@ import {
   type SessionEvent,
   type WorkflowSurface,
   normalizeSdkErrorCode,
-} from "@markartland/agent";
-import { dataPath, toDataRef } from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
-import { MAX_AGENT_ATTACHMENTS, MAX_AGENT_ATTACHMENT_BYTES } from "@markartland/shared";
+} from "@muvka/agent";
+import { dataPath, toDataRef } from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
+import { MAX_AGENT_ATTACHMENTS, MAX_AGENT_ATTACHMENT_BYTES } from "@muvka/shared";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -687,7 +687,7 @@ function isAbortError(err: unknown): boolean {
  * 不能让一轮已完成的对话变成失败。
  */
 function triggerDecisionCandidateExtraction(input: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   projectId: string;
   sessionId: string;
   turnId: string;
@@ -763,7 +763,7 @@ function messageAttachments(parts: { type: string }[]): z.infer<typeof Attachmen
  * `agentFiles` 是真正发给模型的 provider 引用或内联数据。
  */
 async function buildAgentMessage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   content: string,
   attachments: z.infer<typeof Attachment>[],
@@ -841,7 +841,7 @@ async function buildAgentMessage(
  * `lastTestAt`/`lastTestOk` 补成 null 只是为了拼出目标函数需要的形状，附件解析不看连接测试状态。
  */
 function resolveProviderReferenceModel(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   ownerId: string | null,
   modelRef: string | undefined,
 ) {
@@ -860,7 +860,7 @@ function resolveProviderReferenceModel(
  * 单个附件解析不出来只丢它自己，不让整轮失败。
  */
 async function resolveAgentAttachmentFile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   localRef: string,
   filename: string,
   mediaType: string,

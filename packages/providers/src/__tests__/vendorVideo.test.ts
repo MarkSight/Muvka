@@ -10,7 +10,7 @@
  * fixture 的 `data:img1`、`https://video.test` 等是占位值，全程不触网。
  * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-020）
  */
-import type { ProviderConfig } from "@markartland/shared";
+import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {

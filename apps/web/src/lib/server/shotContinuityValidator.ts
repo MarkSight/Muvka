@@ -26,7 +26,7 @@ import {
   StoryboardBlockingSchema,
   isEmptyBlocking,
   readShotContinuityState,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 一次序列校验的输入：一行分镜的排序键 + 待校验的连续性事实。 */
 export interface ShotContinuityValidationInput {

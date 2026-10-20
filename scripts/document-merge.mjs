@@ -2,7 +2,7 @@
  * Markdown 的确定性三方合并：输入基线、main 侧、提交侧三份文本，输出无冲突标记的合并结果。
  *
  * 调用方：Git 合并驱动 `scripts/document-merge-driver.mjs`、启动器提交/rebase 流程
- * （`scripts/markartland.mjs` 的 `resolveDocumentPath()`）以及 `scripts/document-merge.test.mjs`。
+ * （`scripts/muvka.mjs` 的 `resolveDocumentPath()`）以及 `scripts/document-merge.test.mjs`。
  * 只处理托管路径（`CHANGELOG.md` 与 `docs/**` 下的 `.md`），见 {@link isManagedDocumentPath}。
  * 不变量：
  *   1. 确定性：同一组输入必得同一结果；对结果再合并一次不变（幂等，有测试覆盖）。

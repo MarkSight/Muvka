@@ -24,7 +24,7 @@ import {
   type ScenarioProductionModule,
   type SourceCatalog,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 把错误列表包成失败的 `PlanValidation`；`warnings` 恒为空。 */
 function fail(errors: PlanValidationIssue[]): PlanValidation {

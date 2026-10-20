@@ -1,4 +1,5 @@
-import type { SessionEvent } from "@markartland/agent";
+import type { SessionEvent } from "@muvka/agent";
+import { uiMessageChunkSchema } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   closeOpenStreamBlocks,
@@ -441,7 +442,7 @@ describe("agent stream writer POST/GET same-event contract", () => {
     expect(resumeState.callNames).toEqual(postState.callNames);
   });
 
-  it("tool_result with error object emits truncated output with isError flag and data-tool_error chunk (B2)", () => {
+  it("tool_result with error object emits SDK error chunk and data-tool_error chunk (B2)", () => {
     const { writer, chunks } = captureWriter();
     const state = createAgentStreamWriterState();
     state.callNames.set("call_err", "read_project_state");
@@ -459,11 +460,10 @@ describe("agent stream writer POST/GET same-event contract", () => {
 
     expect(chunks).toEqual([
       {
-        type: "tool-output-available",
+        type: "tool-output-error",
         toolCallId: "call_err",
-        output: { error: { code: "not_found", message: "asset missing" } },
+        errorText: "asset missing",
         dynamic: true,
-        isError: true,
       },
       {
         type: "data-tool_error",
@@ -579,5 +579,33 @@ describe("agent stream writer POST/GET same-event contract", () => {
     });
 
     expect(chunks).toEqual([]);
+  });
+});
+
+// 回归来源：docs/fixlog/2026-10-20-分镜自检反馈与工具错误协议.md；失败反馈必须可被 SDK 消费。
+describe("分镜生成修订反馈的 SDK 流式契约", () => {
+  it.each([
+    { error: "invalid_input", message: "Revise rows[0]", repairHints: ["Split dialogue"] },
+    { error: { code: "invalid_input", message: "Revise rows[0]" } },
+  ])("regression: 工具失败导致智能体格式报错（2026-10-20）", async (result) => {
+    const live = captureWriter();
+    const replay = captureWriter();
+    for (const capture of [live, replay]) {
+      writeAgentStreamEvent(
+        capture.writer as never,
+        { type: "tool_result", callId: "review", result },
+        createAgentStreamWriterState(),
+        { projectId: "p1", sessionId: "s1" },
+      );
+    }
+    expect(live.chunks).toEqual(replay.chunks);
+    const schema = uiMessageChunkSchema();
+    if (!schema.validate) throw new Error("SDK schema has no validator");
+    for (const chunk of live.chunks) expect((await schema.validate(chunk)).success).toBe(true);
+    expect(live.chunks[0]).toMatchObject({
+      type: "tool-output-error",
+      toolCallId: "review",
+      errorText: expect.stringContaining("Revise rows[0]"),
+    });
   });
 });

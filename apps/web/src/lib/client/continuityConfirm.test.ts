@@ -1,3 +1,4 @@
+import type { TaskSubmissionFailure } from "@/lib/client/taskSubmission";
 /**
  * 生成提交的连贯性确认编排（`lib/client/continuityConfirm.ts`）的单元测试。
  *
@@ -9,19 +10,25 @@
  * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md（资产生成入口原先没有确认流程，
  * 只会把 409 的码显示成一句错误文案，生成永远发不出去）。
  */
-import type { TaskSubmissionFailure } from "@/lib/client/taskSubmission";
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: mocks.api }));
 
 import {
+  type ContinuityConfirmText,
   acknowledgeEpisodeContinuity,
   continuityConfirmationEpisodeIds,
+  continuityConfirmationText,
   submitWithContinuityConfirmation,
 } from "@/lib/client/continuityConfirm";
 
-const TEXT = { message: "check the continuity warnings", confirmLabel: "Confirm and generate" };
+const TEXT = {
+  message: "check the continuity warnings",
+  confirmLabel: "Confirm and generate",
+  dictionary: DICTIONARIES.en,
+};
 
 /** 一条「需要连贯性确认」的失败项；准入结果把分集 id 放在 `details.episodeId`。 */
 function needsConfirmation(episodeId: string): TaskSubmissionFailure {
@@ -56,7 +63,7 @@ describe("submitWithContinuityConfirmation", () => {
 
   it("没有需要确认的失败项时只提交一次，不弹框", async () => {
     const submit = vi.fn().mockResolvedValue([{ code: "continuity_blocked" }]);
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_text: ContinuityConfirmText) => true);
     const acknowledge = vi.fn();
 
     await expect(
@@ -73,13 +80,15 @@ describe("submitWithContinuityConfirmation", () => {
       .fn()
       .mockResolvedValueOnce([needsConfirmation("episode-b"), needsConfirmation("episode-a")])
       .mockResolvedValueOnce([]);
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_text: ContinuityConfirmText) => true);
     const acknowledge = vi.fn();
 
     await expect(
       submitWithContinuityConfirmation(submit, confirm, TEXT, acknowledge),
     ).resolves.toEqual({ failures: [], retried: true });
-    expect(confirm).toHaveBeenCalledWith(TEXT);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmLabel: TEXT.confirmLabel }),
+    );
     expect(submit).toHaveBeenNthCalledWith(1, false);
     expect(submit).toHaveBeenNthCalledWith(2, true);
     expect(submit).toHaveBeenCalledTimes(2);
@@ -93,13 +102,15 @@ describe("submitWithContinuityConfirmation", () => {
         { code: "continuity_confirmation_required", details: { episodeId: null } },
       ])
       .mockResolvedValueOnce([]);
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_text: ContinuityConfirmText) => true);
     const acknowledge = vi.fn();
 
     await expect(
       submitWithContinuityConfirmation(submit, confirm, TEXT, acknowledge),
     ).resolves.toEqual({ failures: [], retried: true });
-    expect(confirm).toHaveBeenCalledWith(TEXT);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmLabel: TEXT.confirmLabel }),
+    );
     expect(submit).toHaveBeenNthCalledWith(1, false);
     expect(submit).toHaveBeenNthCalledWith(2, true);
     expect(submit).toHaveBeenCalledTimes(2);
@@ -123,7 +134,7 @@ describe("submitWithContinuityConfirmation", () => {
       .fn()
       .mockResolvedValueOnce([needsConfirmation("episode-a")])
       .mockResolvedValueOnce([{ code: "continuity_blocked" }]);
-    const confirm = vi.fn(async () => true);
+    const confirm = vi.fn(async (_text: ContinuityConfirmText) => true);
     const acknowledge = vi.fn();
 
     await expect(
@@ -148,4 +159,99 @@ describe("acknowledgeEpisodeContinuity", () => {
     mocks.api.mockRejectedValue(new Error("boom"));
     await expect(acknowledgeEpisodeContinuity("project-a", "episode-a")).resolves.toBeUndefined();
   });
+});
+
+// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
+describe("regression: 弹框说明具体警告（2026-10-20）", () => {
+  it.each(["en", "zh", "ja"] as const)(
+    "%s 显示全部本地化原因及资产名，不暴露机器码",
+    async (locale) => {
+      const t = DICTIONARIES[locale];
+      const submit = vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            code: "continuity_confirmation_required",
+            name: "Alice",
+            details: {
+              confirmationWarnings: [
+                {
+                  code: "unverifiable_legacy",
+                  details: { identityPolicyFailure: "visual_spec_unavailable" },
+                },
+                { code: "continuity_clothing_unverifiable" },
+                { code: "continuity_weather_unverifiable" },
+              ],
+            },
+          },
+        ])
+        .mockResolvedValueOnce([]);
+      const confirm = vi.fn(async (_text: ContinuityConfirmText) => true);
+      await submitWithContinuityConfirmation(
+        submit,
+        confirm,
+        {
+          message: t.continuityConfirmBody,
+          confirmLabel: t.continuityConfirmGenerate,
+          dictionary: t,
+        },
+        vi.fn(),
+      );
+      const message = confirm.mock.calls[0]?.[0]?.message;
+      expect(message).toContain("Alice");
+      expect(message).toContain(t.diagnosticCode_visual_spec_unavailable);
+      expect(message).toContain(t.ui_continuity_clothing_unverifiable);
+      expect(message).toContain(t.ui_continuity_weather_unverifiable);
+      expect(message).not.toContain("unverifiable_legacy");
+      expect(message).not.toContain("visual_spec_unavailable");
+    },
+  );
+});
+
+it("轨道嵌套 admission 展示无法检查的原因，不误称检查发现冲突", () => {
+  const t = DICTIONARIES.zh;
+  const result = continuityConfirmationText(
+    [
+      {
+        code: "continuity_confirmation_required",
+        admission: {
+          details: {
+            confirmationWarnings: [
+              { code: "visual_gate_confirmation_required", details: { gateStatus: "unavailable" } },
+            ],
+          },
+        },
+      },
+    ],
+    { ...TEXT, dictionary: t },
+  );
+  expect(result.message).toContain(t.continuityConfirmGateUnavailable);
+  expect(result.message).not.toContain(t.continuityConfirmGateWarning);
+});
+
+it.each(["en", "zh", "ja"] as const)("%s 身份替换与基准变化展示具体原因", (locale) => {
+  const t = DICTIONARIES[locale];
+  const result = continuityConfirmationText(
+    [
+      {
+        code: "continuity_confirmation_required",
+        details: {
+          confirmationWarnings: [
+            {
+              code: "visual_gate_confirmation_required",
+              details: { identityPolicyFailure: "replace_confirmation_required" },
+            },
+            {
+              code: "visual_gate_confirmation_required",
+              details: { identityPolicyFailure: "selected_candidate_changed" },
+            },
+          ],
+        },
+      },
+    ],
+    { message: t.continuityConfirmBody, confirmLabel: t.continuityConfirmGenerate, dictionary: t },
+  );
+  expect(result.message).toContain(t.continuityError_replace_confirmation_required);
+  expect(result.message).toContain(t.continuityError_selected_candidate_changed);
+  expect(result.message).not.toContain(t.uiContinuityUnknown);
 });

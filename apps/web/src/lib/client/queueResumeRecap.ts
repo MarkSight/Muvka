@@ -11,7 +11,7 @@ import type { TaskRow } from "./taskQueueStore";
 
 /** 横幅一次最多列出的条数；多出来的只报条数，避免一次回顾把页面撑长。 */
 export const RESUME_RECAP_CAP = 20;
-const LAST_SEEN_AT_PREFIX = "markartland.queueLastSeenAt.";
+const LAST_SEEN_AT_PREFIX = "muvka.queueLastSeenAt.";
 
 /** 某项目「上次看过」时间戳的存储键；按项目隔离是这里的唯一理由。 */
 export function lastSeenAtKey(projectId: string): string {

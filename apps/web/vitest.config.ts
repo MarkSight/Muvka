@@ -40,27 +40,15 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": join(dirname(fileURLToPath(import.meta.url)), "src"),
-      "@markartland/agent": join(
-        dirname(fileURLToPath(import.meta.url)),
-        "../../packages/agent/src",
-      ),
-      "@markartland/db": join(dirname(fileURLToPath(import.meta.url)), "../../packages/db/src"),
-      "@markartland/providers": join(
+      "@muvka/agent": join(dirname(fileURLToPath(import.meta.url)), "../../packages/agent/src"),
+      "@muvka/db": join(dirname(fileURLToPath(import.meta.url)), "../../packages/db/src"),
+      "@muvka/providers": join(
         dirname(fileURLToPath(import.meta.url)),
         "../../packages/providers/src",
       ),
-      "@markartland/shared": join(
-        dirname(fileURLToPath(import.meta.url)),
-        "../../packages/shared/src",
-      ),
-      "@markartland/skills": join(
-        dirname(fileURLToPath(import.meta.url)),
-        "../../packages/skills/src",
-      ),
-      "@markartland/tasks": join(
-        dirname(fileURLToPath(import.meta.url)),
-        "../../packages/tasks/src",
-      ),
+      "@muvka/shared": join(dirname(fileURLToPath(import.meta.url)), "../../packages/shared/src"),
+      "@muvka/skills": join(dirname(fileURLToPath(import.meta.url)), "../../packages/skills/src"),
+      "@muvka/tasks": join(dirname(fileURLToPath(import.meta.url)), "../../packages/tasks/src"),
     },
   },
   test: {

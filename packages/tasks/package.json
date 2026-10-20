@@ -1,6 +1,6 @@
 {
-  "name": "@markartland/tasks",
-  "version": "0.2.121",
+  "name": "@muvka/tasks",
+  "version": "0.2.122",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -17,8 +17,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@markartland/db": "workspace:*",
-    "@markartland/shared": "workspace:*"
+    "@muvka/db": "workspace:*",
+    "@muvka/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   derivedAssets,
@@ -15,7 +15,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 
 /**
  * Stable two-episode novel fixture used by the visual-continuity contract.
@@ -120,7 +120,7 @@ export interface VisualContinuityNovelFixtureOptions {
  * `scene_station_day` is `sha256-3` — the value the fixture's other readers
  * already assume.
  */
-export function registerVisualContinuityFixtureMedia(db: MarkArtLandDb): void {
+export function registerVisualContinuityFixtureMedia(db: MuvkaDb): void {
   db.insert(mediaAssetVersions)
     .values(
       Object.values(VISUAL_CONTINUITY_FIXTURE.images).map((dataRef, index) => ({
@@ -139,7 +139,7 @@ export function registerVisualContinuityFixtureMedia(db: MarkArtLandDb): void {
 
 export function createVisualContinuityNovelFixture(
   options: VisualContinuityNovelFixtureOptions = {},
-): MarkArtLandDb {
+): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
 

@@ -1,7 +1,7 @@
 ---
 name: ad-campaign-blueprint
 description: Build the campaign blueprint workspace for an ad-series project from the project brief: product, audience, selling points, proposition, and the per-spot overview table.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

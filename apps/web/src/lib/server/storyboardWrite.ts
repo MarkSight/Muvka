@@ -12,13 +12,7 @@
  */
 
 import { createHash } from "node:crypto";
-import {
-  type MarkArtLandDb,
-  assets,
-  derivedAssets,
-  storyboardAssets,
-  storyboards,
-} from "@markartland/db";
+import { type MuvkaDb, assets, derivedAssets, storyboardAssets, storyboards } from "@muvka/db";
 import {
   type AssetMentionCatalogItem,
   type CameraMovement,
@@ -32,8 +26,8 @@ import {
   normalizeStoryboardInput,
   now,
   resolveStoryboardAssetRefs,
-} from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { orderForStoryboardWrite } from "../storyboardVisualReferences";
 import {
@@ -47,7 +41,7 @@ import { buildEpisodeTracks } from "./trackBuild";
 /** 资产引用：`assetKind` 决定去 `assets` 还是 `derivedAssets` 找。 */
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
 /** 写入函数需要的查询表面；事务与根连接都能满足。 */
-type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type StoryboardRelationDb = Pick<MuvkaDb, "select" | "insert" | "update" | "delete">;
 /** 额外带 `transaction` 的形态；判过类型后走嵌套事务。 */
 type TransactionalStoryboardRelationDb = StoryboardRelationDb & {
   transaction<T>(callback: (tx: StoryboardRelationDb) => T): T;
@@ -301,12 +295,14 @@ function samePreparedStoryboardSet(
  * 返回的 `storyboardIds` 与入参行同序。
  */
 export function writeEpisodeStoryboardRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episode: { id: string; episode: number },
   rows: Record<string, unknown>[],
   opts: {
     replace: boolean;
+    /** 已有分镜修订保留旧ID，但同样需要事务内的可恢复快照。 */
+    snapshot?: boolean;
     expectedVersion?: number;
     validateRows?: (
       db: StoryboardRelationDb,
@@ -373,6 +369,8 @@ export function writeEpisodeStoryboardRows(
         if (!checked.ok) return { error: checked.message };
         return { ok: true, scriptEpisodeId: episode.id, storyboardIds: unchangedIds };
       }
+    }
+    if (opts.replace || opts.snapshot) {
       // 有变化才打 bulk_edit 快照；快照与下面的删改同事务，失败一起回滚。
       const revision = snapshotEpisodeBeforeMutation(tx, projectId, episode.id, {
         reason: "bulk_edit",
@@ -462,7 +460,7 @@ export interface StoryboardEditPatch {
  * 传了 `visualPrompt` 时把 `promptStatus` 重置为 `unauthored`。
  */
 export function applyStoryboardEdit(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string,
   patch: StoryboardEditPatch,

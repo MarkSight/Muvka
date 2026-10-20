@@ -14,13 +14,13 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   COMFYUI_LOCAL_WORKFLOW_IDS,
   MINIMAX_GENERATION_PROFILES,
-} from "@markartland/providers";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/providers";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCreationThread } from "./dataObjects/creationThreadCommands";
@@ -124,7 +124,7 @@ describe("私人生成验收补证 TU01", () => {
   let dataDir: string;
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "private-audit-receipt-"));
-    vi.stubEnv("MARKARTLAND_DATA_DIR", dataDir);
+    vi.stubEnv("MUVKA_DATA_DIR", dataDir);
   });
   afterEach(() => {
     vi.useRealTimers();

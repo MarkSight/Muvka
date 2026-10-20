@@ -1,4 +1,4 @@
-import type { PromptDependencyManifest } from "@markartland/shared";
+import type { PromptDependencyManifest } from "@muvka/shared";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";

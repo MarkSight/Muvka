@@ -8,7 +8,7 @@
  */
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 
 const execFile = promisify(execFileCallback);
 

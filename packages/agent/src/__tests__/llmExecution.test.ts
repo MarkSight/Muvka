@@ -1,4 +1,4 @@
-import { TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
+import { TEXT_GENERATION_TOKEN_LIMIT } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LLM_POLICIES,

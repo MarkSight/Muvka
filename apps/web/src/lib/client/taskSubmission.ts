@@ -38,6 +38,9 @@ export interface TaskSubmissionResponse {
 /** 一条批量失败：用 `id` / `targetId` 定位对象，`message` / `code` / `error` 里第一个有值的当原因。 */
 export interface TaskSubmissionFailure {
   id?: string;
+  /** 生成对象的展示名与轨道入口的完整准入事实。 */
+  name?: string;
+  admission?: { details?: Record<string, unknown> };
   targetId?: string;
   message?: string;
   code?: string;

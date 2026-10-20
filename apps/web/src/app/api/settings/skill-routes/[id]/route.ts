@@ -11,7 +11,7 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { deleteSkillRoute, saveSkillRoute } from "@/lib/server/skillRouting";
-import { SkillRouteUpsertSchema } from "@markartland/shared";
+import { SkillRouteUpsertSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 type Params = { params: Promise<{ id: string }> };

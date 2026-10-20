@@ -1,7 +1,7 @@
 ---
 name: game-branch-assembly
 description: Assemble the branch video tree for a game video project: generate jump instructions, validate completeness, and export the interactive structure.
-markartland:
+muvka:
   stage: production
   roles: [executor]
   skillKind: executor

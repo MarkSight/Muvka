@@ -24,6 +24,7 @@ import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 /** 可生成的创作文档类型；与 worker 的 `payload.target` 取值一一对应。 */
 export type CreativeDocumentTarget =
@@ -51,12 +52,14 @@ export function CreativeDocumentGenerateButton({
   target,
   episodeId,
   label,
+  mode,
   variant = "secondary",
 }: {
   projectId: string;
   target: CreativeDocumentTarget;
   episodeId?: string;
   label?: string;
+  mode?: "repair";
   variant?: CreativeDocumentButtonVariant;
 }) {
   const { t } = useI18n();
@@ -75,7 +78,7 @@ export function CreativeDocumentGenerateButton({
     mutationFn: () =>
       api(`/api/projects/${projectId}/creative-documents/generate`, {
         method: "POST",
-        json: { target, ...(episodeId ? { episodeId } : {}) },
+        json: { target, ...(episodeId ? { episodeId } : {}), ...(mode ? { mode } : {}) },
       }),
     onSuccess: () => {
       invalidateTasksQuery(queryClient, projectId);
@@ -83,9 +86,19 @@ export function CreativeDocumentGenerateButton({
   });
   const taskRows = tasks.data?.tasks ?? [];
   const active = isCreativeDocumentTaskActive(taskRows, target, episodeId);
+  const previousActive = useRef(false);
+  useEffect(() => {
+    if (mode === "repair" && previousActive.current && !active) {
+      void queryClient.invalidateQueries({
+        queryKey: ["episode-storyboard-table", projectId, episodeId],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
+    }
+    previousActive.current = active;
+  }, [active, mode, projectId, episodeId, queryClient]);
   const state = taskButtonState({
-    label: label ?? t.generateCurrentContent,
-    activeLabel: t.generating,
+    label: label ?? (mode === "repair" ? t.autoRepairStoryboard : t.generateCurrentContent),
+    activeLabel: mode === "repair" ? t.repairingStoryboard : t.generating,
     submittingLabel: t.generating,
     active,
     submitting: submit.isPending,

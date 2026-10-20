@@ -14,12 +14,7 @@
  */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type MarkArtLandDb,
-  materializeForProvider,
-  mediaAssetVersions,
-  storyboards,
-} from "@markartland/db";
+import { type MuvkaDb, materializeForProvider, mediaAssetVersions, storyboards } from "@muvka/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { listSoundEntries } from "./dataObjects/soundLibraryCommands";
 import { type DeliveryAudioWarning, layoutItemShots } from "./deliveryAudioPlan";
@@ -89,7 +84,7 @@ function frozenWarnings(audio: Record<string, unknown>): DeliveryAudioWarning[] 
  * 构建一次交付合成需要的分层 stem、字幕与署名。`totalMs` 是成片总长；`workDir` 是已存在的临时目录。
  */
 export async function buildDeliveryMix(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   items: readonly DeliveryMixItem[],
   totalMs: number,

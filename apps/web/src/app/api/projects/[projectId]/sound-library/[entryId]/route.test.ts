@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -23,7 +23,7 @@ const dataRoot = mkdtempSync(join(tmpdir(), "mal-sound-delete-"));
 const ctx = (projectId: string, entryId: string) => ({
   params: Promise.resolve({ projectId, entryId }),
 });
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function register(projectId: string) {
   const result = registerSoundEntry(db, projectContext(projectId), {
@@ -39,7 +39,7 @@ function register(projectId: string) {
 
 describe("DELETE sound-library/[entryId]", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

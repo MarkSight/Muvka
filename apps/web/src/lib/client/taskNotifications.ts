@@ -16,13 +16,13 @@
 
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import type { TaskState } from "@markartland/shared";
+import type { TaskState } from "@muvka/shared";
 import { useEffect, useRef, useState } from "react";
 import { useTaskQueue } from "./taskQueueStore";
 
 /** sessionStorage 键：值为 `"1"` 表示本会话已经向用户要过通知权限。 */
 export const TASK_NOTIFICATION_PERMISSION_SESSION_KEY =
-  "markartland.taskNotifications.permissionRequested";
+  "muvka.taskNotifications.permissionRequested";
 
 type NotificationLabels = Pick<
   Dict,

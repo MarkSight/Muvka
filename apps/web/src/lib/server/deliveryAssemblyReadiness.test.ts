@@ -1,4 +1,4 @@
-import { storyboards, videoTracks } from "@markartland/db";
+import { storyboards, videoTracks } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, describe, expect, it } from "vitest";
-import { type MarkArtLandDb, createDb, runMigrations } from "../index.js";
+import { type MuvkaDb, createDb, runMigrations } from "../index.js";
 import { ensurePersonalProviderSchema } from "../migrations.js";
 
 /**
@@ -32,7 +32,7 @@ function journal(): Journal {
 
 /** 拼出「本功能发布前」那个版本的迁移目录（只留 idx ≤ 9 的条目）。 */
 function preFeatureReleaseMigrations(): string {
-  const folder = mkdtempSync(join(tmpdir(), "markartland-personal-provider-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-personal-provider-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   const legacyEntries = journal().entries.filter((entry) => entry.idx <= 9);
@@ -46,13 +46,13 @@ function preFeatureReleaseMigrations(): string {
   return folder;
 }
 
-function columnNames(db: MarkArtLandDb, table: string): string[] {
+function columnNames(db: MuvkaDb, table: string): string[] {
   return (db.$client.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
     (column) => column.name,
   );
 }
 
-function tableExists(db: MarkArtLandDb, table: string): boolean {
+function tableExists(db: MuvkaDb, table: string): boolean {
   return Boolean(
     db.$client
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
@@ -68,7 +68,7 @@ interface InsertInput {
   revision?: number;
 }
 
-function insertDefinition(db: MarkArtLandDb, input: InsertInput): void {
+function insertDefinition(db: MuvkaDb, input: InsertInput): void {
   db.$client
     .prepare(
       `INSERT INTO personal_provider_definitions
@@ -87,7 +87,7 @@ function insertDefinition(db: MarkArtLandDb, input: InsertInput): void {
     );
 }
 
-function countDefinitions(db: MarkArtLandDb): number {
+function countDefinitions(db: MuvkaDb): number {
   return (
     db.$client.prepare("SELECT COUNT(*) AS count FROM personal_provider_definitions").get() as {
       count: number;
@@ -99,7 +99,7 @@ function countDefinitions(db: MarkArtLandDb): number {
  * 把库建成上一个发布版本的形状：只跑随包发布的 SQL 迁移，不带本次的兼容钩子。
  * 即 D-010 要求的 fixture（「用真实旧表 fixture 升级并重复启动验证」）。
  */
-function runMigrationsToLegacyShape(db: MarkArtLandDb, folder: string): void {
+function runMigrationsToLegacyShape(db: MuvkaDb, folder: string): void {
   migrate(db, { migrationsFolder: folder });
 }
 

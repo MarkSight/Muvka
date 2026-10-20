@@ -8,8 +8,8 @@
  *   2. 活跃指针失效（被删或不属于本项目）时回退到最近一条会话，而不是把指针当成事实。
  */
 
-import { agentSessions, settings } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { agentSessions, settings } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import {
   type AgentTranscriptSnapshot,

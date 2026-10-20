@@ -10,7 +10,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

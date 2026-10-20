@@ -11,7 +11,7 @@ import {
   scriptEpisodes,
   storyboards,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -38,12 +38,12 @@ import {
 
 type Db = ReturnType<typeof makeDb>;
 
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 const testDataDir = mkdtempSync(join(tmpdir(), "media-candidates-data-"));
-process.env.MARKARTLAND_DATA_DIR = testDataDir;
+process.env.MUVKA_DATA_DIR = testDataDir;
 afterAll(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
   rmSync(testDataDir, { recursive: true, force: true });
 });
 

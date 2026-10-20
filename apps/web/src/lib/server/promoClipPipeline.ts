@@ -13,9 +13,9 @@
  *   4. 阶段只能由任务成功事件推进；重复与过期的成功/失败事件都是幂等空操作。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
-import { ClipBriefSchema, type CreativeTags } from "@markartland/shared";
-import type { CreateTaskResult, TaskCenter } from "@markartland/tasks";
+import type { MuvkaDb } from "@muvka/db";
+import { ClipBriefSchema, type CreativeTags } from "@muvka/shared";
+import type { CreateTaskResult, TaskCenter } from "@muvka/tasks";
 import { admitEpisodeContinuity } from "./continuityAdmission";
 import { type OperationContext, domainFailure } from "./dataObjects/contracts";
 import {
@@ -120,7 +120,7 @@ export interface PromoClipTaskCreationInput {
 
 /** 连续性准入所需的上下文：库句柄、剧集 id 与批次级确认。 */
 export interface PromoContinuityContext {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   episodeId: string;
   /** 批次的连续性确认；只有显式 true 才当已确认。 */
   confirmed?: boolean;
@@ -738,7 +738,7 @@ export interface PromoHookVariantLineageMember {
 
 /** 血缘操作的公共作用域：库、上下文、批次与片段的共享 body 身份。 */
 export interface PromoHookVariantLineageScope {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   context: OperationContext;
   batchId: string;
   clipId: string;
@@ -1160,7 +1160,7 @@ function promoBatchEndpoint(tasks: readonly PromoBatchTask[]): LocalEndpointKind
 export function createPromoBatchPipeline(input: {
   clips: readonly PromoBatchClipInput[];
   projectId?: string;
-  continuityDb?: MarkArtLandDb;
+  continuityDb?: MuvkaDb;
   confirmed?: boolean;
   providerFor?: (task: PromoBatchTaskDescriptor) => PromoBatchTaskBinding;
   runTask: (task: PromoBatchTask) => Promise<void> | void;

@@ -11,7 +11,7 @@
  * fixture 的 URL 与 prompt 都是固定字面量，全程不触网。
  * @see docs/fixlog/2026-10-03-generation-kling-video.md（20261003 视频接入可灵）
  */
-import type { ProviderConfig } from "@markartland/shared";
+import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {

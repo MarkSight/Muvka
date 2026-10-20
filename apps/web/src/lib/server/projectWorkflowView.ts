@@ -12,8 +12,8 @@
  * 断言本模块把场景图原样带出、并保留 `workflowNodeId`、`workflowReviewGateId`、`unboundTasks` 这些字段，
  * 改动时不要把这几处判据只留在注释里。
  */
-import { type MarkArtLandDb, eq, projects, tasks } from "@markartland/db";
-import { resolveCreativeObjectId } from "@markartland/shared";
+import { type MuvkaDb, eq, projects, tasks } from "@muvka/db";
+import { resolveCreativeObjectId } from "@muvka/shared";
 import { desc } from "drizzle-orm";
 import { resolveProjectScenario } from "./scenarios";
 
@@ -85,7 +85,7 @@ export interface ProjectWorkflowView {
  * 但 `workflowNodeId` 为空或指向一个不存在的节点。关联对象类型不在对象图里的任务（如旧的
  * `nonexistent_object`）不算 unbound，也不会出现在 `objects` 统计里。
  */
-export function readProjectWorkflowView(db: MarkArtLandDb, projectId: string): ProjectWorkflowView {
+export function readProjectWorkflowView(db: MuvkaDb, projectId: string): ProjectWorkflowView {
   const projectType =
     db
       .select({ projectType: projects.projectType })

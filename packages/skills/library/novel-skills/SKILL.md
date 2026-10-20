@@ -15,7 +15,7 @@ Any abbreviated examples later in this document describe intent only; issue the 
 
 # Novel Skills
 
-This package keeps MarkArtLand's novel-specific workflow skills together as child skills. They cover the full novel-to-script pipeline: story bible, chapter outline, chapter writing, event extraction, and short-text adaptation.
+This package keeps Muvka's novel-specific workflow skills together as child skills. They cover the full novel-to-script pipeline: story bible, chapter outline, chapter writing, event extraction, and short-text adaptation.
 
 ## Members (5)
 

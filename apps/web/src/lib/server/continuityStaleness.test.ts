@@ -10,7 +10,7 @@
  * 只改别名、文案或 `updatedAt` 不算。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   episodeCharacterBindings,
@@ -20,8 +20,8 @@ import {
   storyboards,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
+} from "@muvka/db";
+import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@muvka/shared";
 import { and, eq, inArray, not } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -45,7 +45,7 @@ const TRACK_ID = VISUAL_CONTINUITY_FIXTURE.trackId;
 const IMAGE_PROFILE = "image:generic-image:test-image-model";
 const IMAGE_WORKFLOW = "workflow:image:v1";
 
-function registerFixtureMedia(db: MarkArtLandDb): void {
+function registerFixtureMedia(db: MuvkaDb): void {
   db.insert(mediaAssetVersions)
     .values(
       Object.values(VISUAL_CONTINUITY_FIXTURE.images).map((dataRef, index) => ({
@@ -64,7 +64,7 @@ function registerFixtureMedia(db: MarkArtLandDb): void {
 
 /** 换掉资产图片与哈希，但不动 `updatedAt`：用来证明新鲜度只看内容哈希，不看时间戳。 */
 function replaceAssetImage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   target: { kind: "asset" | "derived_asset"; id: string },
   dataRef: string,
   sha256: string,
@@ -97,7 +97,7 @@ function replaceAssetImage(
 }
 
 /** 冻结图片编译器当时会发出的那份请求身份（手写 snapshot，字段与生产写入器一致）。 */
-function freezeStoryboardSnapshot(db: MarkArtLandDb, storyboardId: string): GenerationSnapshot {
+function freezeStoryboardSnapshot(db: MuvkaDb, storyboardId: string): GenerationSnapshot {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
     target: { kind: "storyboard", id: storyboardId },
@@ -136,7 +136,7 @@ function freezeStoryboardSnapshot(db: MarkArtLandDb, storyboardId: string): Gene
 }
 
 /** 用生产用的 freeze 助手冻结轨道快照，避免手写字段与真实写入器漂移。 */
-function freezeTrackSnapshot(db: MarkArtLandDb, trackId: string): string {
+function freezeTrackSnapshot(db: MuvkaDb, trackId: string): string {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
     target: { kind: "video_track", id: trackId },
@@ -180,7 +180,7 @@ function freezeTrackSnapshot(db: MarkArtLandDb, trackId: string): string {
 }
 
 function storeStoryboardCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     storyboardId: string;
@@ -215,7 +215,7 @@ function storeStoryboardCandidate(
 }
 
 function storeVideoCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { id: string; snapshotJson: string; state?: string; inputFingerprint?: string | null },
 ): void {
   db.insert(videoCandidates)
@@ -233,10 +233,8 @@ function storeVideoCandidate(
     .run();
 }
 
-function setup(
-  options: { candidateId?: string | null; prepare?: (db: MarkArtLandDb) => void } = {},
-): {
-  db: MarkArtLandDb;
+function setup(options: { candidateId?: string | null; prepare?: (db: MuvkaDb) => void } = {}): {
+  db: MuvkaDb;
   snapshot: GenerationSnapshot;
 } {
   const db = createVisualContinuityNovelFixture();
@@ -253,7 +251,7 @@ function setup(
   return { db, snapshot };
 }
 
-function storyboardResult(db: MarkArtLandDb, storyboardId = SHOT_ID) {
+function storyboardResult(db: MuvkaDb, storyboardId = SHOT_ID) {
   return resolveContinuityStaleness(db, {
     projectId: PROJECT_ID,
     target: { kind: "storyboard", storyboardId },
@@ -261,7 +259,7 @@ function storyboardResult(db: MarkArtLandDb, storyboardId = SHOT_ID) {
 }
 
 /** 当前闭包素材，直接取自编译器自己的 manifest，保证与生产派生同一口径。 */
-function compilerClosure(db: MarkArtLandDb, storyboardId: string): ContinuityCurrentMaterial[] {
+function compilerClosure(db: MuvkaDb, storyboardId: string): ContinuityCurrentMaterial[] {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
     target: { kind: "storyboard", id: storyboardId },
@@ -279,7 +277,7 @@ function compilerClosure(db: MarkArtLandDb, storyboardId: string): ContinuityCur
 }
 
 /** 经分镜行换图（分镜图是首帧来源）；同时补一行媒体版本记录。 */
-function replaceAssetImagePath(db: MarkArtLandDb, dataRef: string, sha256: string): void {
+function replaceAssetImagePath(db: MuvkaDb, dataRef: string, sha256: string): void {
   db.update(storyboards)
     .set({ imagePath: dataRef })
     .where(and(eq(storyboards.projectId, PROJECT_ID), eq(storyboards.id, SHOT_ID)))

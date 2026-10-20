@@ -29,12 +29,12 @@ import {
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   generationRequestOutputs,
   generationRequests,
   mediaAssetVersions,
-} from "@markartland/db";
-import type { GenerationRecipe } from "@markartland/shared";
+} from "@muvka/db";
+import type { GenerationRecipe } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -97,7 +97,7 @@ interface SourceCandidateData {
  * 先按输出行 id 找，找不到再按 `mediaVersionId` 反查。任一层（输出、请求）缺失都返回 `null`，
  * 调用方按 404 处理；`sourceVersion` 只在候选已物化时非空，`extend` 依赖它。
  */
-function lookupSourceCandidate(db: MarkArtLandDb, candidateId: string): SourceCandidateData | null {
+function lookupSourceCandidate(db: MuvkaDb, candidateId: string): SourceCandidateData | null {
   // 候选可能是 generation_request_outputs.id，也可能是媒体版本 id：先按前者试。
   const output = db
     .select({

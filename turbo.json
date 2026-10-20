@@ -4,13 +4,13 @@
     "build": {
       "dependsOn": ["^build"],
       "env": [
-        "MARKARTLAND_DEPLOYMENT",
-        "MARKARTLAND_NEXT_DIST_DIR",
-        "MARKARTLAND_PORT",
-        "MARKARTLAND_ALLOWED_HOSTS",
-        "NEXT_PUBLIC_MARKARTLAND_*"
+        "MUVKA_DEPLOYMENT",
+        "MUVKA_NEXT_DIST_DIR",
+        "MUVKA_PORT",
+        "MUVKA_ALLOWED_HOSTS",
+        "NEXT_PUBLIC_MUVKA_*"
       ],
-      "passThroughEnv": ["MARKARTLAND_DATA_DIR"],
+      "passThroughEnv": ["MUVKA_DATA_DIR"],
       "outputs": [
         "dist/**",
         ".next/**",
@@ -25,12 +25,12 @@
     "test": {
       "dependsOn": ["^build"]
     },
-    "@markartland/skills#test": {
+    "@muvka/skills#test": {
       "dependsOn": ["^build", "build"]
     },
     "dev": {
       "cache": false,
-      "passThroughEnv": ["MARKARTLAND_*", "NEXT_PUBLIC_MARKARTLAND_*"],
+      "passThroughEnv": ["MUVKA_*", "NEXT_PUBLIC_MUVKA_*"],
       "persistent": true
     }
   }

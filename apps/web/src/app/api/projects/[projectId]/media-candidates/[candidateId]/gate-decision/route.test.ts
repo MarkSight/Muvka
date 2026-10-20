@@ -9,11 +9,11 @@ import { afterAll, describe, expect, it, vi } from "vitest";
  */
 
 const dataDir = mkdtempSync(join(tmpdir(), "gate-decision-route-"));
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-process.env.MARKARTLAND_DATA_DIR = dataDir;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
+process.env.MUVKA_DATA_DIR = dataDir;
 afterAll(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
   rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 const { createDb, runMigrations, projects, storyboards, users, resolveDataPath } = await import(
-  "@markartland/db"
+  "@muvka/db"
 );
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));

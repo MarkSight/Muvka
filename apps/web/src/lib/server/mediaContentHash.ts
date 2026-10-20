@@ -9,10 +9,10 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { type MarkArtLandDb, materializeForProvider, mediaAssetVersions } from "@markartland/db";
+import { type MuvkaDb, materializeForProvider, mediaAssetVersions } from "@muvka/db";
 import { eq } from "drizzle-orm";
 
-export function contentHashForLocation(db: MarkArtLandDb, location: string | null): string | null {
+export function contentHashForLocation(db: MuvkaDb, location: string | null): string | null {
   if (!location) return null;
   const hashes = [
     ...new Set(

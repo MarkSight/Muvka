@@ -21,8 +21,8 @@ import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThrea
 import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import type { MarkArtLandDb } from "@markartland/db";
-import { resolveGenerationProfile } from "@markartland/providers";
+import type { MuvkaDb } from "@muvka/db";
+import { resolveGenerationProfile } from "@muvka/providers";
 import {
   CreationScopeSelectionSchema,
   type GenerationCapabilityConflict,
@@ -30,7 +30,7 @@ import {
   GenerationRecipeSchema,
   projectGenerationCapabilityForUi,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -50,7 +50,7 @@ const ValidateBodySchema = z
  * 否则 composer 会按预检结果钉一个提交必拒的自定义模型。
  */
 function generationProfileRegistryFor(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
 ): readonly GenerationCapabilityProfile[] {
   return [

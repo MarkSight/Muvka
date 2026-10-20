@@ -8,7 +8,7 @@
  * `styleManual` 取出拼进图像与视频提示词，不是只做展示的说明文字。
  */
 
-import type { DirectorStyle, GenreStrategy } from "@markartland/shared";
+import type { DirectorStyle, GenreStrategy } from "@muvka/shared";
 
 /** 内置导演风格库；入库时机见文件头。 */
 export const BUILTIN_DIRECTOR_STYLES: DirectorStyle[] = [

@@ -26,14 +26,14 @@ import { join } from "node:path";
 import { isAbsolute, relative, sep, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentSessions,
   dataPath,
   dataRoot,
   normalizeStoredRef,
   resolveDataPath,
   toDataRef,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, desc, eq } from "drizzle-orm";
 
 /** 未显式传 limit 时的页大小。 */
@@ -199,7 +199,7 @@ function normalizeStoredChunk(value: unknown): StoredChunk | null {
  * projectId 不是单路径段时直接返回空列表（元数据在库里也不允许出现这种 id）。
  * 没有 chunk 元数据的会话仍生成一项（`stored: null`），这样列表能显示会话标题而不是整条消失。
  */
-function archiveEntries(db: MarkArtLandDb, projectId: string): ArchiveEntry[] {
+function archiveEntries(db: MuvkaDb, projectId: string): ArchiveEntry[] {
   if (!isSinglePathSegment(projectId)) return [];
   const sessions = db
     .select({
@@ -446,7 +446,7 @@ function page<T>(items: T[], offset: number, limit: number): AgentArchivePage<T>
  * 这是为了让 `total` 与每项的 `availability` 在同一时刻一致，牺牲的是延迟。
  */
 export function listAgentArchiveChunks(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; offset?: number; limit?: number },
 ): AgentArchivePage<AgentArchiveChunkMetadata> {
   const { offset, limit } = pagination(input.offset, input.limit);
@@ -470,7 +470,7 @@ function excerpt(content: string, query: string): string {
  * 正文读不出来的条目只在其元数据命中时作为 unavailable 返回，避免噪声占满结果页。
  */
 export function searchAgentArchive(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; query: string; offset?: number; limit?: number },
 ): AgentArchivePage<AgentArchiveSearchMatch> {
   const { offset, limit } = pagination(input.offset, input.limit);
@@ -535,7 +535,7 @@ export function searchAgentArchive(
  * `maxChars` 非法时用 `DEFAULT_READ_CHARS`，再夹到 `MAX_READ_CHARS`；`truncated` 标记是否被截。
  */
 export function readAgentArchiveChunk(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId: string;
     sessionId: string;

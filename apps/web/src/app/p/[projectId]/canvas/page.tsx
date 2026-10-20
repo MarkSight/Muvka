@@ -30,7 +30,7 @@ import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import { isActiveGenerationState } from "@markartland/shared/enums";
+import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";

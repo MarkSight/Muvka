@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { createDb, runMigrations, scenarioConfigs } from "@markartland/db";
-import type { ScenarioConfig } from "@markartland/shared";
+import { createDb, runMigrations, scenarioConfigs } from "@muvka/db";
+import type { ScenarioConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   deleteScenarioConfig,

@@ -9,9 +9,9 @@
  * `script_workspaces` 的老行在转换后删除，`relatedScriptIds` 等 JSON 数组仍保留在业务行上，
  * 由 join 表逐步取代（见 `schema.ts` 的 `Legacy:` 说明）。
  */
-import { newId, now, parseScriptItems } from "@markartland/shared";
+import { newId, now, parseScriptItems } from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
-import type { MarkArtLandDb } from "./client.js";
+import type { MuvkaDb } from "./client.js";
 import {
   assets,
   scriptEpisodeAssets,
@@ -31,7 +31,7 @@ import {
  * 幂等；不删除业务行（只有 `script` 工作区在转换后被删）。
  * 后台预热用 `serverWarmup.runOnce` 包住，同一进程只执行一次。
  */
-export function migrateLegacyEpisodeData(db: MarkArtLandDb): void {
+export function migrateLegacyEpisodeData(db: MuvkaDb): void {
   convertScriptWorkspaces(db);
   backfillStoryboardEpisodes(db);
   backfillStoryboardAssets(db);
@@ -46,7 +46,7 @@ export function migrateLegacyEpisodeData(db: MarkArtLandDb): void {
  * 内容按 `<scriptItem>` 切分，没有标签时整篇作为 EP1、名字用 "EP01"（老文档的默认命名）。
  * 空内容的工作区不建剧集，但仍会被删除。
  */
-function convertScriptWorkspaces(db: MarkArtLandDb): void {
+function convertScriptWorkspaces(db: MuvkaDb): void {
   const legacyRows = db
     .select()
     .from(scriptWorkspaces)
@@ -98,7 +98,7 @@ function convertScriptWorkspaces(db: MarkArtLandDb): void {
  *
  * `episode` 只是展示序号，匹配不到时留 NULL，不猜测、不新建剧集。
  */
-function backfillStoryboardEpisodes(db: MarkArtLandDb): void {
+function backfillStoryboardEpisodes(db: MuvkaDb): void {
   const orphans = db
     .select({ id: storyboards.id, projectId: storyboards.projectId, episode: storyboards.episode })
     .from(storyboards)
@@ -133,7 +133,7 @@ function backfillStoryboardEpisodes(db: MarkArtLandDb): void {
  *
  * 数组为空或该分镜已经有 join 行时跳过，不重复补写。
  */
-function backfillStoryboardAssets(db: MarkArtLandDb): void {
+function backfillStoryboardAssets(db: MuvkaDb): void {
   const rows = db
     .select({
       id: storyboards.id,
@@ -176,7 +176,7 @@ function backfillStoryboardAssets(db: MarkArtLandDb): void {
  * `storyboardId` 是普通文本列（无外键），别处删除分镜后可能悬空，直接建行会撞 join 表外键。
  * 参考 join 行来自 `referenceAssetIds` / `audioAssetIds`，已有 join 行时整段跳过。
  */
-function backfillTrackEpisodesAndJoins(db: MarkArtLandDb): void {
+function backfillTrackEpisodesAndJoins(db: MuvkaDb): void {
   const tracks = db.select().from(videoTracks).all();
   for (const track of tracks) {
     db.$client
@@ -270,7 +270,7 @@ function backfillTrackEpisodesAndJoins(db: MarkArtLandDb): void {
  * 老数组里可能有早已不存在、或属于别的项目（重复/历史遗留）的 id；
  * 只登记能解析成本项目真实剧集的条目，其余静默跳过。
  */
-function backfillScriptEpisodeAssets(db: MarkArtLandDb): void {
+function backfillScriptEpisodeAssets(db: MuvkaDb): void {
   const rows = db
     .select({
       id: assets.id,

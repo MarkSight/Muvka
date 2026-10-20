@@ -1,7 +1,7 @@
 ---
 name: ad-channel-strategy
 description: Produce the channel and expression strategy workspace for an ad series: per-channel cuts, hook strategy, CTA placement, and variant rules.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

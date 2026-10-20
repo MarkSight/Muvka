@@ -1,4 +1,4 @@
-import { type ProjectChange, projectChange } from "@markartland/shared";
+import { type ProjectChange, projectChange } from "@muvka/shared";
 
 /**
  * 任务变更只是触发项目级查询失效的信号；具体刷新哪些活动项目查询由客户端失效所有者决定。

@@ -4,7 +4,7 @@
  * 数据通道：创作流程页与编排按钮 → 本路由 → `enqueueCreativeDocumentGeneration` →
  * `creative_document_generation` 任务 → 对应技能写工作区。
  * 边界：只入队；前置材料、目标是否已有内容、技能路由都在命令层判定。
- * 不变量：目标已有内容时不允许从这里重跑（返回 409），首批生成与重跑走不同入口。
+ * 不变量：首次生成仍拒绝覆盖；仅分镜表显式 mode=repair 可进入保留原镜头的修订流程。
  * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：这里 `{ error: "…" }` 的静态码会进界面，
  * 必须登记三语白话。
  */
@@ -24,10 +24,13 @@ import { z } from "zod";
  * 创作文档入队请求体。`target` 取 `CreativeDocumentTarget`（共享 schema）；
  * `episodeId` 是分集相关目标的目标集——`episode_script` 缺省时自动挑集，其他分集目标缺省会 404。
  */
-const Body = z.object({
-  target: CreativeDocumentTarget,
-  episodeId: z.string().min(1).optional(),
-});
+const Body = z
+  .object({
+    target: CreativeDocumentTarget,
+    episodeId: z.string().min(1).optional(),
+    mode: z.literal("repair").optional(),
+  })
+  .refine((body) => !body.mode || (body.target === "storyboard_table" && Boolean(body.episodeId)));
 
 /**
  * 入队一次创作文档生成。

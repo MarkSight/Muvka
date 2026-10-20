@@ -1,10 +1,10 @@
-# MarkArtLand ComfyUI 工作流
+# Muvka ComfyUI 工作流
 
 ## 2026-10-05：RTX 6000D studio 布局
 
-本机 MarkArtLand 连接 Tailscale 后使用以下 endpoint。服务器文件只读取回到本仓库，并通过 MarkArtLand 的 Comfy workflow 注册表导入。
+本机 Muvka 连接 Tailscale 后使用以下 endpoint。服务器文件只读取回到本仓库，并通过 Muvka 的 Comfy workflow 注册表导入。
 
-| 能力 | Endpoint | MarkArtLand 传输 | 默认并发 |
+| 能力 | Endpoint | Muvka 传输 | 默认并发 |
 |---|---|---|---:|
 | 文本 | `http://192.0.2.10:8400/v1` | OpenAI compatible，模型别名 `qwen` | 1 |
 | 图片 + 视频 | `http://192.0.2.10:8191` | `comfyui` | 2 |
@@ -14,7 +14,7 @@
 
 ### Studio 工作流
 
-模板源位于服务器 `/data/studio/workflows/`。按列出的文件名只读拉取到本目录，再由 Settings → ComfyUI 导入。JSON 保持服务器原文，MarkArtLand 通过节点图分析并注入提示词、尺寸、帧数、参考图、音频和种子。
+模板源位于服务器 `/data/studio/workflows/`。按列出的文件名只读拉取到本目录，再由 Settings → ComfyUI 导入。JSON 保持服务器原文，Muvka 通过节点图分析并注入提示词、尺寸、帧数、参考图、音频和种子。
 
 > **2026-10-05 provenance 说明**：本目录前 7 份 studio JSON 是 `scp root@192.0.2.10:/data/studio/workflows/*.json`
 > 只读取回的服务器原件（模板里的提示词、种子、图片名占位值原样保留，注入端在每次提交时覆盖执行期值）。

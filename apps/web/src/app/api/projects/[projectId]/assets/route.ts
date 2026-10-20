@@ -20,9 +20,9 @@ import {
   mediaCandidates,
   scriptEpisodeAssets,
   scriptEpisodes,
-} from "@markartland/db";
-import { newId } from "@markartland/shared";
-import { AssetType } from "@markartland/shared";
+} from "@muvka/db";
+import { newId } from "@muvka/shared";
+import { AssetType } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

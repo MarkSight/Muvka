@@ -10,12 +10,8 @@
  * `ownerId` 必须是内部可信身份（已鉴权用户，或任务所属项目的 owner），绝不能取自请求体。
  * ownerId 为 null 时只返回内置定义，等同于系统层的视角。
  */
-import {
-  type DbTransaction,
-  type MarkArtLandDb,
-  personalProviderDefinitions,
-} from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { type DbTransaction, type MuvkaDb, personalProviderDefinitions } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
   CONNECTION_KINDS,
   type ConnectionKind,
@@ -25,7 +21,7 @@ import {
   isPersonalProviderId,
   transportAllowsKind,
   withPersonalProviderEndpointDefaults,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 
 /** 定义来自哪里：内置，还是用户个人登记。 */
@@ -75,7 +71,7 @@ function parsePersonalRow(row: PersonalRow, ownerId: string): ProviderDef | null
  * 只包含能通过 schema 校验、且行 id 与定义内 id 一致的行。
  */
 export function personalProviderDefinitionRows(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string,
 ): VisibleProviderDefinition[] {
   const rows = db
@@ -110,7 +106,7 @@ export function personalProviderDefinitionRows(
  * 同一个 id 也不会出现两次。
  */
 export function visibleProviderDefinitions(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
 ): ProviderDef[] {
   return visibleProviderDefinitionEntries(db, ownerId).map((entry) => entry.def);
@@ -121,7 +117,7 @@ export function visibleProviderDefinitions(
  * （origin / revision / requestId）。
  */
 export function visibleProviderDefinitionEntries(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
 ): VisibleProviderDefinition[] {
   const entries: VisibleProviderDefinition[] = BUILTIN_PROVIDERS.map((def) => ({
@@ -148,7 +144,7 @@ export function visibleProviderDefinitionEntries(
  * 而不是悄悄跑在别人的连接上。
  */
 export function findVisibleProviderDefinition(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   ownerId: string | null,
   providerId: string,
 ): ProviderDef | null {
@@ -168,7 +164,7 @@ export function findVisibleProviderDefinition(
  * 改了定义的模型之后，不能再读到旧的发现清单。
  */
 export function providerDefinitionRevisionToken(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   providerId: string,
   ownerId: string | null,
 ): string {

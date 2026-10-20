@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 /*
  * 首页素材库 · 项目页签回归（2026-09-24）：一个从未在首页用过的项目也能列出它的
  * 生产图片（基础资产/派生资产），重复打开不重复导入，重新生成的图片替换旧条目。
- * Data Root 指向临时目录——测试绝不触碰真实 ~/.markartland。
+ * Data Root 指向临时目录——测试绝不触碰真实 ~/.muvka。
  */
 
 const dataDir = vi.hoisted(() => {
@@ -13,7 +13,7 @@ const dataDir = vi.hoisted(() => {
   const { tmpdir: tmp } = require("node:os") as typeof import("node:os");
   const { join: j } = require("node:path") as typeof import("node:path");
   const dir = mk(j(tmp(), "mal-project-media-"));
-  process.env.MARKARTLAND_DATA_DIR = dir;
+  process.env.MUVKA_DATA_DIR = dir;
   return dir;
 });
 
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 const { createDb, runMigrations, assets, derivedAssets, projects, users } = await import(
-  "@markartland/db"
+  "@muvka/db"
 );
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));

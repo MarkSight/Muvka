@@ -7,7 +7,7 @@
  * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-004 增强三态与候选交付）
  */
 
-import type { PromptTargetKind } from "@markartland/shared";
+import type { PromptTargetKind } from "@muvka/shared";
 
 /** 候选条数默认值；读取与写入都会夹到 [1, 16]，与界面输入框的上下限一致。 */
 export const DEFAULT_CANDIDATE_COUNT = 4;

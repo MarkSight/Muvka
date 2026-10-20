@@ -198,16 +198,25 @@ describe("validateStoryboardPlan", () => {
     ]);
   });
 
-  it("script_density：剧本字数相对时长或镜头数失衡时在集层面报一次", () => {
+  it("script_density：分镜有效总时长超过目标时返回实际时间证据", () => {
     const shots = Array.from({ length: 6 }, (_, i) =>
       shot(`s${i}`, i, { sceneKey: `k${i}`, shotSize: i % 2 ? "wide" : "close_up" }),
     );
-    const bad = run(shots, { episode: { scriptChars: 1839, durationSec: 30 } });
-    const f = bad.find((i) => i.code === "script_density");
-    expect(f?.shotIds).toEqual([]);
-    expect(f?.detail.scriptChars).toBe(1839);
-    const fine = run(shots, { episode: { scriptChars: 200, durationSec: 30 } });
-    expect(codes(fine)).not.toContain("script_density");
+    const bad = run(shots, { episode: { durationSec: 30 } });
+    expect(bad.find((finding) => finding.code === "script_density")).toMatchObject({
+      shotIds: [],
+      detail: { plannedDurationMs: 31200, durationSec: 30 },
+    });
+    expect(codes(run(shots, { episode: { durationSec: 32 } }))).not.toContain("script_density");
+  });
+
+  it("script_density：台词与停顿总需时超过目标，即使镜头标短也不能通过", () => {
+    const findings = run([shot("a", 0, { dialogue: [line("林晚", "a_lin", "字".repeat(100))] })], {
+      episode: { durationSec: 10 },
+    });
+    expect(
+      Number(findings.find((finding) => finding.code === "script_density")?.detail.dialogueNeedMs),
+    ).toBeGreaterThan(10000);
   });
 
   it("lighting_variant_missing：夜景分镜引用的场景没有对应时段变体", () => {

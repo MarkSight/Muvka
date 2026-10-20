@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn(), holder: { db: null as unknown } }));
@@ -18,7 +18,7 @@ const post = (body: unknown, projectId = "p") =>
     }),
     ctx(projectId),
   );
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 describe("delivery/compilations 集合入口", () => {
   beforeEach(() => {

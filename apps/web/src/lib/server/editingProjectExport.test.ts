@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDb, mediaCandidates, runMigrations } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { createDb, mediaCandidates, runMigrations } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DeliveryTimelineItem, DeliveryTimelineSnapshot } from "./deliveryTimeline";
 import {
@@ -192,14 +192,14 @@ describe("createLocalMediaResolver (C-D2, real media_candidates + object store)"
   let previousDataDir: string | undefined;
 
   beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), "markartland-editing-export-test-"));
-    previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    dataDir = mkdtempSync(join(tmpdir(), "muvka-editing-export-test-"));
+    previousDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = dataDir;
   });
 
   afterEach(() => {
-    if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+    if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = previousDataDir;
     rmSync(dataDir, { recursive: true, force: true });
   });
 

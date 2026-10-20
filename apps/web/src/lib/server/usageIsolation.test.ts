@@ -7,7 +7,7 @@
  * 路由依赖的 `serverContext`/`currentUserId`/`requireSystemAdmin` 被 mock 成注入内存库，不发真实请求。
  */
 import { join } from "node:path";
-import { createDb, projects, runMigrations, usageRecords, users } from "@markartland/db";
+import { createDb, projects, runMigrations, usageRecords, users } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { recordTextUsage, recordUnitUsage, usageSummary } from "./usage";
 

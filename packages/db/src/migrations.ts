@@ -5,17 +5,17 @@
  * 不重建、不改写既有行，可重复执行。列形状必须与 `schema.ts` 逐字一致——
  * 这里和 baseline 建出来的是同一个契约，改动要两边同时做。
  */
-import type { MarkArtLandDb } from "./client.js";
+import type { MuvkaDb } from "./client.js";
 
 /** 表上是否有该列；表不存在时返回 false。 */
-function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
+function columnExists(db: MuvkaDb, table: string, column: string): boolean {
   return (
     db.$client.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
   ).some((candidate) => candidate.name === column);
 }
 
 /** 列缺失时执行补列语句；已有列则跳过（幂等钩子的公共步骤）。 */
-function ensureColumn(db: MarkArtLandDb, table: string, column: string, statement: string): void {
+function ensureColumn(db: MuvkaDb, table: string, column: string, statement: string): void {
   if (!columnExists(db, table, column)) db.$client.exec(statement);
 }
 
@@ -26,7 +26,7 @@ function ensureColumn(db: MarkArtLandDb, table: string, column: string, statemen
  * 老库的兼容表可能用另一种名字约束了同一个键。以「被索引的列」为契约判断，
  * 启动修复就不会多加一个重复索引（重复索引会拖慢写入，也让唯一性来源变成两处）。
  */
-function hasUniqueIndexOn(db: MarkArtLandDb, table: string, columns: readonly string[]): boolean {
+function hasUniqueIndexOn(db: MuvkaDb, table: string, columns: readonly string[]): boolean {
   const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
     name: string;
     unique: number;
@@ -53,7 +53,7 @@ function hasUniqueIndexOn(db: MarkArtLandDb, table: string, columns: readonly st
  * `episode_revision_heads` 是每集修订号的 CAS 头，历史快照仍在 `version_snapshots`；
  * `review_annotations` 的目标是多态的，由评审命令 owner 负责校验后才写。
  */
-export function ensureRevisionReviewSchema(db: MarkArtLandDb): void {
+export function ensureRevisionReviewSchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     db.$client.exec(`
       CREATE TABLE IF NOT EXISTS episode_revision_heads (
@@ -97,7 +97,7 @@ export function ensureRevisionReviewSchema(db: MarkArtLandDb): void {
  * 末尾的 `production_operations.native_output_kind`、`media_candidates.has_native_audio`
  * 等补列也在这里：老库缺列时补上，已有则跳过。
  */
-export function ensureProductionRunSchema(db: MarkArtLandDb): void {
+export function ensureProductionRunSchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     db.$client.exec(`
       CREATE TABLE IF NOT EXISTS production_runs (
@@ -241,7 +241,7 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
  *
  * 列形状与 `schema.ts` 完全一致。
  */
-export function ensurePersonalProviderSchema(db: MarkArtLandDb): void {
+export function ensurePersonalProviderSchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     db.$client.exec(`
       CREATE TABLE IF NOT EXISTS personal_provider_definitions (
@@ -270,7 +270,7 @@ export function ensurePersonalProviderSchema(db: MarkArtLandDb): void {
  * 每条语句幂等，启动时收敛功能上线前建的库；末尾还负责给 receipt 表补上
  * 以列（project_id, request_id）为契约的唯一索引——老库可能只有行内 UNIQUE 自动索引。
  */
-export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
+export function ensureOperationNodeSchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     db.$client.exec(`
 		      CREATE TABLE IF NOT EXISTS operation_command_receipts (

@@ -30,8 +30,8 @@ import {
   type PersonalProviderDefinitionInput,
   TransportKind,
   transportAllowsKind,
-} from "@markartland/shared";
-import { resolveEffectiveConcurrency } from "@markartland/shared";
+} from "@muvka/shared";
+import { resolveEffectiveConcurrency } from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 
 /** GET 返回的一条连接定义，只列了分类视图会用的字段。 */

@@ -7,7 +7,7 @@
  * 接口只触达 `userId IS NULL` 的系统行，管理员没有触碰他人个人行的旁路。
  */
 
-import type { users } from "@markartland/db";
+import type { users } from "@muvka/db";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { currentUser } from "./auth";

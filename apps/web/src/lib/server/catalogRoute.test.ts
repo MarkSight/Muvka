@@ -9,8 +9,8 @@
 import { join } from "node:path";
 import { GET as getCatalog } from "@/app/api/me/catalog/route";
 import { DEFAULT_COMMERCE_CONFIG } from "@/lib/server/commerce";
-import { createDb, runMigrations, users } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { createDb, runMigrations, users } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const routeState: {
@@ -68,7 +68,7 @@ describe("GET /api/me/catalog", () => {
 
   it("lists enabled connections' models with official prices and never leaks credentials", async () => {
     const { db } = routeState;
-    const { providerConfigs, settings } = await import("@markartland/db");
+    const { providerConfigs, settings } = await import("@muvka/db");
     // 个人连接：平台不给个人调用定价。
     db.insert(providerConfigs)
       .values({
@@ -143,7 +143,7 @@ describe("GET /api/me/catalog", () => {
 
   it("surfaces provider discovery failures instead of silently hiding the provider", async () => {
     const { db } = routeState;
-    const { providerConfigs } = await import("@markartland/db");
+    const { providerConfigs } = await import("@muvka/db");
     db.insert(providerConfigs)
       .values({
         id: "pcf_system",

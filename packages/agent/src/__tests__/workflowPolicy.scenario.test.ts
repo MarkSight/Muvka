@@ -10,7 +10,7 @@
  *   3. `scenarioModel` 为 `null`/`undefined` 与完全不传的结果 `toEqual`；
  *   4. `availableState` 缺场景节点的输入对象时记进 `missingPrerequisites` 并禁止 agent 建任务。
  */
-import type { ScenarioWorkflowModel } from "@markartland/shared";
+import type { ScenarioWorkflowModel } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { assertSkillInvocable, resolveWorkflowIntent } from "../workflowPolicy.js";
 
@@ -139,7 +139,7 @@ describe("resolveWorkflowIntent with scenarioModel", () => {
       description: "Plan production",
       execution: "inject",
       instructions: "Plan production.",
-      markartland: { stage: "production", role: "executor", skillKind: "executor" },
+      muvka: { stage: "production", role: "executor", skillKind: "executor" },
       allowedTools: ["write_project_state"],
       enabled: true,
       version: 1,
@@ -298,5 +298,56 @@ describe("missingPrerequisites for scenario stages", () => {
     });
     expect(route.missingPrerequisites).toEqual([]);
     expect(route.taskCreatableByAgent).toBe(true);
+  });
+});
+
+describe("regression: 共享提示词任务按目标选择场景节点（2026-10-20）", () => {
+  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
+  const model: ScenarioWorkflowModel = {
+    ...VIDEO_COURSE_MODEL,
+    stageGraph: {
+      nodes: [
+        {
+          ...VIDEO_COURSE_MODEL.stageGraph.nodes[0]!,
+          id: "consumer",
+          inputObjects: ["asset"],
+          outputObjects: ["storyboard"],
+        },
+        {
+          ...VIDEO_COURSE_MODEL.stageGraph.nodes[0]!,
+          id: "producer",
+          inputObjects: [],
+          outputObjects: ["asset"],
+        },
+        {
+          ...VIDEO_COURSE_MODEL.stageGraph.nodes[0]!,
+          id: "video",
+          inputObjects: ["storyboard"],
+          outputObjects: ["video_track"],
+        },
+      ],
+      edges: [],
+    },
+    capabilityBindings: ["consumer", "producer", "video"].map((nodeId) => ({
+      nodeId,
+      skillSlots: [],
+      taskTypes: ["prompt_generation"],
+      providerKinds: ["text"],
+    })),
+  };
+  it.each([
+    ["asset", "producer"],
+    ["storyboard", "consumer"],
+    ["video_track", "video"],
+  ])("%s 优先取生产节点 %s", (kind, nodeId) => {
+    const route = resolveWorkflowIntent({
+      text: "",
+      target: { kind, id: "target" },
+      taskType: "prompt_generation",
+      scenarioModel: model,
+    });
+    expect(route.stage).toBe(`scn:${nodeId}`);
+    expect(route.evidence).toContain("task:prompt_generation");
+    expect(route.evidence).toContain("targetId:target");
   });
 });

@@ -6,9 +6,9 @@
  * 宁可让真正连不上的后端快速失败，也不要静默挂住。
  * 本地端点（LM Studio / ComfyUI）共用本机算力，由进程级的 `LocalEndpointLease` 串行化。
  */
-import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@markartland/db";
-import { type ProviderDef, resolveEffectiveConcurrency } from "@markartland/shared";
-import type { PoolPolicy, TaskRow } from "@markartland/tasks";
+import { type MuvkaDb, chapters, modelBindings, providerConfigs } from "@muvka/db";
+import { type ProviderDef, resolveEffectiveConcurrency } from "@muvka/shared";
+import type { PoolPolicy, TaskRow } from "@muvka/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   enabledProviderConfigsForOwner,
@@ -106,7 +106,7 @@ export type LocalEndpointLeaseOptions = {
 };
 
 /** `globalThis` 上的单例键；前缀式命名避免与其他全局状态相撞。 */
-const LOCAL_ENDPOINT_LEASE_GLOBAL_KEY = "__markartland_local_endpoint_lease__";
+const LOCAL_ENDPOINT_LEASE_GLOBAL_KEY = "__muvka_local_endpoint_lease__";
 
 /**
  * 本地端点互斥租约：同一时刻只允许一种本地端点持锁（可重入计数），换种类前先等
@@ -302,7 +302,7 @@ function decodePoolKey(poolKey: string): { providerId: string; configId: string 
  * @see docs/designs/2026-08-20-用户绑定LLM连接隔离.md（D-024）
  */
 function resolveProviderConfigForTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   kind: "image" | "video" | "tts" | "text",
   ownerId: string | null,
   modelRef?: string | null,
@@ -350,7 +350,7 @@ function resolveProviderConfigForTask(
 }
 
 /** 生效并发：连接配置覆盖 → provider 默认值 → 1（无配置时至少允许一个）。 */
-export function effectiveConcurrency(db: MarkArtLandDb, poolKey: string): number {
+export function effectiveConcurrency(db: MuvkaDb, poolKey: string): number {
   const { providerId, configId } = decodePoolKey(poolKey);
   // 池键里带着配置行 id，因此能从它推回所有者——个人定义只对自己的所有者可见。
   const cfg = configId
@@ -362,7 +362,7 @@ export function effectiveConcurrency(db: MarkArtLandDb, poolKey: string): number
 }
 
 /** 生效速率，单位 请求/分钟；0 表示不限速。 */
-export function effectiveRateLimit(db: MarkArtLandDb, poolKey: string): number {
+export function effectiveRateLimit(db: MuvkaDb, poolKey: string): number {
   const { providerId, configId } = decodePoolKey(poolKey);
   const cfg = configId
     ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
@@ -376,7 +376,7 @@ export function effectiveRateLimit(db: MarkArtLandDb, poolKey: string): number {
  * 作为所有者范围去解析个人定义——不用调用方传入的 id，避免越权看到别人的连接。
  */
 function connectionDefinitionForPool(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   providerId: string,
   ownerId: string | null,
 ): ProviderDef | undefined {
@@ -391,7 +391,7 @@ function connectionDefinitionForPool(
  * @param _db 未使用，保留以兼容调用点
  * @param _intervalMs 未使用
  */
-export function startHealthLoop(_db: MarkArtLandDb, _intervalMs = 15_000): () => void {
+export function startHealthLoop(_db: MuvkaDb, _intervalMs = 15_000): () => void {
   return () => {};
 }
 
@@ -399,7 +399,7 @@ export function startHealthLoop(_db: MarkArtLandDb, _intervalMs = 15_000): () =>
  * 装配调度策略。每个方法都是即时查询、没有缓存，因此配置改动在下一个调度 tick 生效。
  * 返回 `Partial<PoolPolicy>`，由任务中心与默认值合并。
  */
-export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
+export function buildPoolPolicy(db: MuvkaDb): Partial<PoolPolicy> {
   /** 池键 = provider 连接；解析不到连接时返回 null，进共享的本地池。 */
   const poolKey = (task: TaskRow): string | null => {
     if (task.type === "prompt_generation" && task.relatedObject?.kind === "video_track") {

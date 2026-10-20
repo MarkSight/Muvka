@@ -801,3 +801,114 @@ describe("ToolRegistry contextSchema minimization", () => {
     expect(typeof (ctx as ToolContext).enqueueInjection).toBe("function");
   });
 });
+
+describe("regression: 对象服务委托保留准入边界（2026-10-20）", () => {
+  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
+  it.each(["asset", "derived_asset", "storyboard", "video_track"])(
+    "明确 %s 目标可以从小说页委托标准服务",
+    async (kind) => {
+      const ctx = context();
+      ctx.workflowRoute = resolveWorkflowIntent({ text: "继续", surface: "novel" });
+      ctx.resolveObjectWorkflowRoute = (input) =>
+        resolveWorkflowIntent({ ...input, text: "生成提示词", surface: "novel" });
+      await expect(
+        buildAgentToolRegistry().execute(
+          "generate_object_prompt",
+          { target: { kind, id: "target-1" }, mode: "regenerate" },
+          ctx,
+        ),
+      ).resolves.toMatchObject({
+        taskId: "tsk_prompt",
+        input: { target: { kind, id: "target-1" } },
+      });
+      expect(ctx.workflowRoute.stage).toBe("novel");
+    },
+  );
+  it.each(["generate_object_prompt", "create_generation_task"])(
+    "%s 拒绝空白目标且不进入宿主",
+    async (tool) => {
+      let called = false;
+      const ctx = context();
+      ctx.resolveObjectWorkflowRoute = () => {
+        called = true;
+        return resolveWorkflowIntent({ text: "继续" });
+      };
+      ctx.state.generateObjectPrompt = async () => {
+        called = true;
+        return {};
+      };
+      ctx.state.createTask = async () => {
+        called = true;
+        return {};
+      };
+      const args =
+        tool === "generate_object_prompt"
+          ? { target: { kind: "asset", id: "  " } }
+          : { type: "asset_image_generation", relatedObject: { kind: "asset", id: "  " } };
+      await expect(buildAgentToolRegistry().execute(tool, args, ctx)).resolves.toMatchObject({
+        error: { code: "invalid_tool_arguments" },
+      });
+      expect(called).toBe(false);
+    },
+  );
+  it("没有目标不重路由，仍拒绝当前阶段不允许的媒体任务", async () => {
+    let called = false;
+    const ctx = context();
+    ctx.workflowRoute = resolveWorkflowIntent({ text: "继续", surface: "novel" });
+    ctx.resolveObjectWorkflowRoute = () => {
+      called = true;
+      return resolveWorkflowIntent({ text: "生成图片" });
+    };
+    await expect(
+      buildAgentToolRegistry().execute(
+        "create_generation_task",
+        { type: "asset_image_generation" },
+        ctx,
+      ),
+    ).resolves.toMatchObject({ error: { code: "workflow_task_wrong_stage" } });
+    expect(called).toBe(false);
+  });
+  it("缺文本模型继续拒绝，服务端失败原样回传", async () => {
+    let called = false;
+    const ctx = context();
+    ctx.resolveObjectWorkflowRoute = (input) =>
+      resolveWorkflowIntent({
+        ...input,
+        text: "生成提示词",
+        capabilities: { textModelAvailable: false },
+      });
+    ctx.state.generateObjectPrompt = async () => {
+      called = true;
+      return { error: "target_not_found" };
+    };
+    const args = { target: { kind: "asset", id: "missing" }, mode: "regenerate" };
+    await expect(
+      buildAgentToolRegistry().execute("generate_object_prompt", args, ctx),
+    ).resolves.toMatchObject({
+      error: { code: "workflow_prerequisite_missing", missing: ["text_model"] },
+    });
+    expect(called).toBe(false);
+    ctx.resolveObjectWorkflowRoute = (input) =>
+      resolveWorkflowIntent({ ...input, text: "生成提示词" });
+    await expect(
+      buildAgentToolRegistry().execute("generate_object_prompt", args, ctx),
+    ).resolves.toEqual({ error: "target_not_found" });
+  });
+  it("对象路由不能越过技能工具白名单", async () => {
+    let called = false;
+    const ctx = context();
+    ctx.resolveObjectWorkflowRoute = () => {
+      called = true;
+      return resolveWorkflowIntent({ text: "生成图片" });
+    };
+    await expect(
+      buildAgentToolRegistry().execute(
+        "generate_object_prompt",
+        { target: { kind: "asset", id: "a" } },
+        ctx,
+        { policy: { allowed: ["read_project_state"] } },
+      ),
+    ).resolves.toMatchObject({ error: { code: "forbidden_tool" } });
+    expect(called).toBe(false);
+  });
+});

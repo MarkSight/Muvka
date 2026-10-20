@@ -12,8 +12,8 @@
  * `reviewAnnotations` 的命令与查询 owner，注释里不得出现调用形态的表写入。
  */
 
-import { type MarkArtLandDb, reviewAnnotations, storyboards, videoTracks } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import { type MuvkaDb, reviewAnnotations, storyboards, videoTracks } from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -28,7 +28,7 @@ export type ReviewAnnotationTargetKind = (typeof REVIEW_ANNOTATION_TARGET_KINDS)
 export type ReviewAnnotationStatus = (typeof REVIEW_ANNOTATION_STATUSES)[number];
 
 /** 只用到读与两个写方法，方便在测试里注入受限的数据库口。 */
-type AnnotationDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+type AnnotationDb = Pick<MuvkaDb, "select" | "insert" | "update">;
 
 /** 列表过滤条件；`targetKind` 与 `targetId` 必须同时给或同时不给。 */
 export interface ReviewAnnotationFilter {

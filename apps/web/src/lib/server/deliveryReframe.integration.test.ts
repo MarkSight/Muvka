@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
+import { type MuvkaDb, createDb, projects, runMigrations, users } from "@muvka/db";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -49,7 +49,7 @@ const context = {
 };
 const noReviewGates = { blocked: false, targetObjectIds: [], gates: [] };
 
-function dbFixture(): MarkArtLandDb {
+function dbFixture(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationFolder);
   db.insert(users)

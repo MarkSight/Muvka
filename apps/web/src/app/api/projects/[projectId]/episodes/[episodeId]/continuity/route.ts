@@ -20,7 +20,7 @@ import { type OperationContext, createOperationContext } from "@/lib/server/data
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { ContinuityEnforcement, ContinuityPolicy } from "@markartland/shared";
+import { ContinuityEnforcement, ContinuityPolicy } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

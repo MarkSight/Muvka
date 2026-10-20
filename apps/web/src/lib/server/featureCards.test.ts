@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { assets, createDb, runMigrations } from "@markartland/db";
+import { assets, createDb, runMigrations } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { FeatureCardCacheKey } from "./featureCards";

@@ -11,8 +11,8 @@
  * 引用数超过容量会被适配层丢图——必须在入队前按镜头选档或明确拒绝；studio 之外的模型同样可能在
  * 定义里一个参考位都没有（个人连接的图片模型恒为文生图），不判就会建出注定失败的任务。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import type { MuvkaDb } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { MAX_STORYBOARD_VISUAL_REFERENCES } from "../storyboardVisualReferences";
 import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileImageGenerationRequest } from "./promptInjectionPolicy";
@@ -275,7 +275,7 @@ export function countAssetImageReferences(plan: AssetGenerationPlan): number {
  * 投影出的材料条数。非严格编译——连续性编译失败时降级到旧材料，失败本身由准入与 worker 负责报告。
  */
 export function countStoryboardImageReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string,
 ): number {

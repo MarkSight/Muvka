@@ -5,7 +5,7 @@
  * query 重新拉取。数据库仍是事实来源，这里只是让屏幕上的数据跟上。
  * 边界：只失效、不写库、不拉取；`QueryClientLike` 按结构声明，测试可以传一个只记录调用的假 client。
  */
-import type { ProjectChange } from "@markartland/shared";
+import type { ProjectChange } from "@muvka/shared";
 
 interface QueryLike {
   queryKey: readonly unknown[];

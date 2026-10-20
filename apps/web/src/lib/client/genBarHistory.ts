@@ -5,7 +5,7 @@
  * 并做相邻去重：与最新一条相同就不再写入。
  */
 
-import type { PromptTargetKind } from "@markartland/shared";
+import type { PromptTargetKind } from "@muvka/shared";
 
 /** 每个目标类型保留的历史条数上限，单位：条。 */
 export const PROMPT_HISTORY_WINDOW = 20;

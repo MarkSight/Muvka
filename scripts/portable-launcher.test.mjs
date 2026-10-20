@@ -22,7 +22,7 @@ const scriptsRoot = dirname(fileURLToPath(import.meta.url));
 
 /** 每个用例一份空的 Data Root 临时目录。 */
 function scratch() {
-  return mkdtempSync(join(tmpdir(), "markartland-trial-"));
+  return mkdtempSync(join(tmpdir(), "muvka-trial-"));
 }
 
 test("portable trial state is signed and advances monotonically", () => {

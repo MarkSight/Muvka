@@ -8,7 +8,7 @@
  *   否则探测会用引用串当 bearer token，把正常连接判成断开（见 `apps/web/src/app/api/status/connections/route.test.ts`）。
  */
 
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { joinProviderUrl, providerBaseUrl, providerModelListingUrl } from "./baseUrl.js";
 
 /**

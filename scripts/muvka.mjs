@@ -2,8 +2,8 @@
 /**
  * 一键启动器：双击入口与全部发布命令的统一实现（菜单 1～6）。
  *
- * 进程角色：launcher。调用方是 `markartland.cmd` / `markartland.command`（双击）或
- * `node scripts/markartland.mjs <command>`；`pnpm desktop` 走 `start-desktop`，
+ * 进程角色：launcher。调用方是 `muvka.cmd` / `muvka.command`（双击）或
+ * `node scripts/muvka.mjs <command>`；`pnpm desktop` 走 `start-desktop`，
  * `pnpm desktop:prepare` 走 electron-runtime 的准备入口。
  * 数据通道：本模块 → `runtime-host.mjs`（运行实例与本地服务）、`electron-runtime.mjs`
  * （固定 Electron 的校验与首次准备）、`document-merge.mjs`（文档冲突合并）、git/gh 子进程。
@@ -13,7 +13,7 @@
  * docs/DEVELOPMENT.md 的 Cross-machine workflow，本文件只标注分支判断与安全约束。
  * 平台差异：Windows 上命令 shim 走 `cmd /d /s /c`，杀进程树用 `taskkill /T /F`，`next` 类
  * `.cmd` 需要 shell；macOS/Linux 直接执行、按进程组发信号，退出清理额外挂 SIGHUP。
- * 被 `scripts/markartland.test.mjs`、`scripts/runtime-dependency-policy.test.mjs` 等按源码文本
+ * 被 `scripts/muvka.test.mjs`、`scripts/runtime-dependency-policy.test.mjs` 等按源码文本
  * 扫描：启动路径不得出现安装/下载/更新入口，函数名与关键调用串保持原样。
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -54,8 +54,8 @@ import { bumpPackageVersions } from "./version.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
-/** 默认端口，可用 `MARKARTLAND_PORT` 覆盖；运行实例的端口预留见 runtime-host。 */
-const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
+/** 默认端口，可用 `MUVKA_PORT` 覆盖；运行实例的端口预留见 runtime-host。 */
+const DEFAULT_PORT = process.env.MUVKA_PORT ?? "4520";
 /** better-sqlite3 预编译二进制的下载镜像（npm 源以外单独指定）。 */
 const SQLITE_PREBUILD_MIRROR = "https://npmmirror.com/mirrors/better-sqlite3";
 /** 依赖缓存准备的镜像顺序：先官方源，失败再依次试国内镜像（只在 fetch 阶段重试）。 */
@@ -91,7 +91,7 @@ const MENU = [
 
 /** 打印一键菜单；`--menu-text` 也复用它输出标签（launcher 契约测试按这些标签断言）。 */
 function printMenu() {
-  console.log("MarkArtLand");
+  console.log("幕咔（Muvka）");
   console.log("");
   for (const [key, label] of MENU) {
     console.log(`${key}. ${label}`);
@@ -100,7 +100,7 @@ function printMenu() {
 
 /** 打印命令与选项说明；`--help` / `-h` 与未知命令都走它。 */
 function usage() {
-  console.log(`Usage: node scripts/markartland.mjs [command]
+  console.log(`Usage: node scripts/muvka.mjs [command]
 
 Commands:
   menu                 Show the interactive double-click menu
@@ -204,8 +204,8 @@ const WINDOWS_GH_INSTALL_PATHS = [
 /**
  * 返回 gh 的候选启动方式，顺序即优先级。
  *
- * Windows：PATH 上的 `gh` → `cmd /c gh`（命令 shim）→ `MARKARTLAND_GH_PATH` 显式路径 →
- * 三个标准安装目录。非 Windows 只有 PATH 上的 `gh`。`MARKARTLAND_GH_PATH` 排在后两个之前，
+ * Windows：PATH 上的 `gh` → `cmd /c gh`（命令 shim）→ `MUVKA_GH_PATH` 显式路径 →
+ * 三个标准安装目录。非 Windows 只有 PATH 上的 `gh`。`MUVKA_GH_PATH` 排在后两个之前，
  * 因为它是用户明确指定的路径。
  */
 function ghCommandCandidates(platform = process.platform, env = process.env) {
@@ -219,8 +219,8 @@ function ghCommandCandidates(platform = process.platform, env = process.env) {
       shell: false,
     },
   ];
-  if (env.MARKARTLAND_GH_PATH?.trim()) {
-    candidates.push({ command: env.MARKARTLAND_GH_PATH.trim(), argsPrefix: [], shell: false });
+  if (env.MUVKA_GH_PATH?.trim()) {
+    candidates.push({ command: env.MUVKA_GH_PATH.trim(), argsPrefix: [], shell: false });
   }
   for (const [envKey, ...pathParts] of WINDOWS_GH_INSTALL_PATHS) {
     if (env[envKey])
@@ -237,7 +237,7 @@ function ghCommandCandidates(platform = process.platform, env = process.env) {
  * 解析出可用的 gh 调用方式，返回 `[command, args, { shell }]`。
  *
  * 逐个探测 {@link ghCommandCandidates} 的候选；全部不可用时抛错，并提示安装地址或
- * `MARKARTLAND_GH_PATH`。`commandWorks` 可注入，测试靠它模拟各平台环境。
+ * `MUVKA_GH_PATH`。`commandWorks` 可注入，测试靠它模拟各平台环境。
  */
 export function resolveGhCommand(
   args,
@@ -254,7 +254,7 @@ export function resolveGhCommand(
     }
   }
   throw new Error(
-    "GitHub CLI (gh) is required. Install it from https://cli.github.com/ or set MARKARTLAND_GH_PATH to gh.exe.",
+    "GitHub CLI (gh) is required. Install it from https://cli.github.com/ or set MUVKA_GH_PATH to gh.exe.",
   );
 }
 
@@ -409,7 +409,7 @@ export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
 /**
  * 判断现有生产构建能否直接复用（新鲜度）。
  *
- * 有 `markartland-build.json` 时：标记版本必须是 1；能读到 Git 身份就比 HEAD，HEAD 相同且两侧
+ * 有 `muvka-build.json` 时：标记版本必须是 1；能读到 Git 身份就比 HEAD，HEAD 相同且两侧
  * 都干净才算可复用；工作区脏（构建时脏、现在脏或都脏）时改按源码 mtime 判断。
  * 没有标记文件时只有一种情况可复用：没有 `.git` 且没有源码树（随包发出的便携运行时，
  * 它本来就无从重建）。
@@ -417,7 +417,7 @@ export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
 export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (!hasRuntimeWebBuild({ rootDir })) return false;
 
-  const metadataPath = join(rootDir, "apps", "web", ".next", "markartland-build.json");
+  const metadataPath = join(rootDir, "apps", "web", ".next", "muvka-build.json");
   if (!existsSync(metadataPath))
     return !existsSync(join(rootDir, ".git")) && !hasWebSourceTree({ rootDir });
 
@@ -471,7 +471,7 @@ const BUILD_INPUT_IGNORED_DIRS = new Set([
   ".codex-bin",
   ".codex-manual-cache",
   ".git",
-  ".markartland",
+  ".muvka",
   ".markgate",
   ".next",
   ".next-dev",
@@ -590,7 +590,7 @@ function hasRuntimeWebDependency({ rootDir = ROOT_DIR } = {}) {
  * 必须连共享包一起编译，否则共享包改动后 Next 会复用到旧的 dist 声明，在类型检查阶段失败。
  */
 export function runtimeWebBuildArgs() {
-  return ["--filter", "@markartland/web", "build"];
+  return ["--filter", "@muvka/web", "build"];
 }
 
 /**
@@ -617,14 +617,7 @@ export function ensureRuntimeWebBuild({ rootDir = ROOT_DIR, runBuild = pnpm } = 
   }
   // 只缓存传递依赖：Web 的新鲜度由上面的判断负责，不能恢复其他 HEAD 的 Web 元数据。
   // Turbo 同时保持依赖拓扑顺序，shared/db 等改动仍会先构建出最新 dist。
-  runBuild([
-    "exec",
-    "turbo",
-    "run",
-    "build",
-    "--filter=@markartland/web...",
-    "--filter=!@markartland/web",
-  ]);
+  runBuild(["exec", "turbo", "run", "build", "--filter=@muvka/web...", "--filter=!@muvka/web"]);
   runBuild(runtimeWebBuildArgs());
 }
 
@@ -1015,7 +1008,7 @@ async function installWorkspace() {
   console.log("Preparing the pinned desktop runtime on its first installation only.");
   await prepareElectronOnce();
   await installSqlitePrebuild();
-  pnpm(["--filter", "@markartland/db", "generate"]);
+  pnpm(["--filter", "@muvka/db", "generate"]);
   pnpm(["build"]);
 }
 
@@ -1029,7 +1022,7 @@ async function startWeb() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
   // 走生产服务器，未改动的构建不重建；需要热重载的开发者可以直接跑
-  // `pnpm --filter @markartland/web dev`。
+  // `pnpm --filter @muvka/web dev`。
   const runtime = await launchRuntime();
   console.log(`Web app is ready at ${runtime.origin}`);
   openSystemBrowser(runtime.origin);
@@ -1067,7 +1060,7 @@ async function startDesktop() {
   if (reusable) reportReuse(reusable, console.log);
   else ensureRuntimeWebBuild();
   // 注入独立 Node 的运行路径；清掉 ELECTRON_RUN_AS_NODE，让 Electron 以 GUI 形态启动。
-  const env = { ...process.env, MARKARTLAND_RUNTIME_NODE: process.execPath };
+  const env = { ...process.env, MUVKA_RUNTIME_NODE: process.execPath };
   Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
   const child = spawn(executable, [join(ROOT_DIR, "scripts", "desktop-main.mjs")], {
     cwd: ROOT_DIR,
@@ -1120,14 +1113,14 @@ async function startWebDesktop() {
 }
 
 /** 等待另一个启动进程释放运行实例时的提示文案（多处复用，保持同一句话）。 */
-const WAITING_FOR_OTHER_LAUNCH = "Another MarkArtLand launch is starting; waiting to reuse it…";
+const WAITING_FOR_OTHER_LAUNCH = "Another Muvka launch is starting; waiting to reuse it…";
 
 /**
  * 打印「已在运行、直接复用」；实例版本较旧时补一句提示——要继续用上新版本得先停掉它。
  * `log` 供测试注入。
  */
 function reportReuse(instance, log) {
-  log(`MarkArtLand is already running; reusing it at http://127.0.0.1:${instance.port}.`);
+  log(`Muvka is already running; reusing it at http://127.0.0.1:${instance.port}.`);
   if (instance.stale) {
     log(
       "The running service is an older version — stop it and launch again to pick up the update.",
@@ -1295,14 +1288,14 @@ Resolve the conflicted files, then run:
   git rebase --continue
 
 After the rebase finishes, choose option 5 again or run:
-  node scripts/markartland.mjs submit-merge
+  node scripts/muvka.mjs submit-merge
 
 To abandon this submit attempt and return to the pre-rebase branch state:
   git rebase --abort${conflictList}`);
 }
 
 /**
- * 返回给 git 的 `-c` 配置数组，把 `markartland-document` 合并驱动指向本仓的
+ * 返回给 git 的 `-c` 配置数组，把 `muvka-document` 合并驱动指向本仓的
  * `scripts/document-merge-driver.mjs`，参数用 Git 的 `%O %A %B %P` 占位符。
  *
  * 用 `process.execPath` 而不是裸 `node`，保证和当前启动器是同一个 Node；
@@ -1313,9 +1306,9 @@ export function documentMergeGitConfig() {
   const driver = `"${process.execPath}" "${driverPath}" "%O" "%A" "%B" "%P"`;
   return [
     "-c",
-    "merge.markartland-document.name=MarkArtLand document merge",
+    "merge.muvka-document.name=Muvka document merge",
     "-c",
-    `merge.markartland-document.driver=${driver}`,
+    `merge.muvka-document.driver=${driver}`,
   ];
 }
 
@@ -1737,7 +1730,7 @@ function verifyReleaseBuild(rootDir, head) {
   try {
     if (!readFileSync(join(directory, "BUILD_ID"), "utf8").trim())
       throw new Error("missing build ID");
-    metadata = JSON.parse(readFileSync(join(directory, "markartland-build.json"), "utf8"));
+    metadata = JSON.parse(readFileSync(join(directory, "muvka-build.json"), "utf8"));
   } catch {
     throw new Error(
       "Release build metadata is missing or invalid; rebuild this main before tagging.",

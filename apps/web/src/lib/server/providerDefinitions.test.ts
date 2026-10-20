@@ -1,17 +1,17 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   personalProviderDefinitions,
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+} from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -36,7 +36,7 @@ import {
 
 const DRIZZLE_DIR = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function makeDefinition(input: Parameters<typeof buildPersonalProviderDefinition>[0], id: string) {
   return buildPersonalProviderDefinition(input, id);

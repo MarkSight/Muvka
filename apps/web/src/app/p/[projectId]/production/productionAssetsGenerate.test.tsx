@@ -146,7 +146,14 @@ describe("production asset panel image generation", () => {
             code: "continuity_confirmation_required",
             targetId: "a1",
             // 基础资产是项目级的，准入结果里 `episodeId` 为 null：没有分集记忆可写，但确认框与重提照旧。
-            details: { episodeId: null },
+            name: "Alice",
+            details: {
+              episodeId: null,
+              confirmationWarnings: [
+                { code: "continuity_clothing_unverifiable" },
+                { code: "continuity_weather_unverifiable" },
+              ],
+            },
           },
         ],
       },
@@ -155,7 +162,10 @@ describe("production asset panel image generation", () => {
     await submitBatchGeneration();
 
     const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
-    expect(dialog).toHaveTextContent("Generate anyway?");
+    expect(dialog).toHaveTextContent("Review these continuity warnings before generating:");
+    expect(dialog).toHaveTextContent("Alice");
+    expect(dialog).toHaveTextContent("Clothing continuity needs manual review before generation.");
+    expect(dialog).toHaveTextContent("Weather continuity needs manual review before generation.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm and generate" }));
 
     await waitFor(() => expect(generatePosts()).toHaveLength(2));

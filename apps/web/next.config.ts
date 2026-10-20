@@ -3,26 +3,25 @@ import { securityHeadersConfig } from "../../scripts/security-headers.mjs";
 
 // Remote dev access (e.g. iterating directly on a deployment server over a
 // private network) needs its origin allow-listed for `next dev`'s CSRF check.
-// Opt-in only, mirrors MARKARTLAND_ALLOWED_HOSTS in requestSecurity.ts — see
+// Opt-in only, mirrors MUVKA_ALLOWED_HOSTS in requestSecurity.ts — see
 // that file's comment for why this must never default to permissive.
-const extraDevOrigins = (process.env.MARKARTLAND_ALLOWED_HOSTS ?? "")
+const extraDevOrigins = (process.env.MUVKA_ALLOWED_HOSTS ?? "")
   .split(",")
   .map((host) => host.trim())
   .filter(Boolean)
-  .map((host) => `${host}:${process.env.MARKARTLAND_PORT || "4520"}`);
+  .map((host) => `${host}:${process.env.MUVKA_PORT || "4520"}`);
 
-// A dev server can build into its own directory (MARKARTLAND_NEXT_DIST_DIR,
+// A dev server can build into its own directory (MUVKA_NEXT_DIST_DIR,
 // e.g. ".next-dev") so it never shares `.next` with `next build` / a running
 // `next start` — sharing it lets one wipe the other's manifests mid-request.
-const distDir = process.env.MARKARTLAND_NEXT_DIST_DIR?.trim() || ".next";
-const port = process.env.MARKARTLAND_PORT || "4520";
+const distDir = process.env.MUVKA_NEXT_DIST_DIR?.trim() || ".next";
+const port = process.env.MUVKA_PORT || "4520";
 
 const nextConfig: NextConfig = {
   distDir,
   env: {
-    NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT:
-      process.env.MARKARTLAND_DEPLOYMENT === "local" ||
-      process.env.NEXT_PUBLIC_MARKARTLAND_EDITION === "trial"
+    NEXT_PUBLIC_MUVKA_DEPLOYMENT:
+      process.env.MUVKA_DEPLOYMENT === "local" || process.env.NEXT_PUBLIC_MUVKA_EDITION === "trial"
         ? "local"
         : "server",
   },
@@ -37,12 +36,12 @@ const nextConfig: NextConfig = {
   // import.meta.url and load the better-sqlite3 native module.
   serverExternalPackages: [
     "better-sqlite3",
-    "@markartland/shared",
-    "@markartland/db",
-    "@markartland/agent",
-    "@markartland/skills",
-    "@markartland/providers",
-    "@markartland/tasks",
+    "@muvka/shared",
+    "@muvka/db",
+    "@muvka/agent",
+    "@muvka/skills",
+    "@muvka/providers",
+    "@muvka/tasks",
   ],
   webpack(config) {
     config.resolve ??= {};

@@ -1,4 +1,4 @@
-import type { SkillSource } from "@markartland/agent";
+import type { SkillSource } from "@muvka/agent";
 import { describe, expect, it } from "vitest";
 import { scopedSkillSource } from "./skills";
 

@@ -6,7 +6,7 @@
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { novelMemory } from "@markartland/db";
+import { novelMemory } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

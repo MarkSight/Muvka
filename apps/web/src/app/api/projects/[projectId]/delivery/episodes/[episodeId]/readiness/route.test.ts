@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MarkArtLandDb, deliveryTimelines } from "@markartland/db";
+import { type MuvkaDb, deliveryTimelines } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,7 @@ vi.mock("@/lib/server/deliveryAssemblyReadiness", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/server/deliveryAssemblyReadiness")>();
   return {
     ...original,
-    deliveryAssemblyReadiness: (db: MarkArtLandDb, input: never) =>
+    deliveryAssemblyReadiness: (db: MuvkaDb, input: never) =>
       original.deliveryAssemblyReadiness(db, input, mocks.deps.current as never),
   };
 });
@@ -36,12 +36,12 @@ const ctx = (projectId: string, episodeId = KIT_EPISODE_ID) => ({
 });
 const get = (query: string, projectId = "p", episodeId = KIT_EPISODE_ID) =>
   GET(new Request(`http://x/?${query}`), ctx(projectId, episodeId));
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 const dataRoot = mkdtempSync(join(tmpdir(), "mal-readiness-"));
 
 describe("GET delivery/episodes/[episodeId]/readiness", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeAssemblyDb();
     mocks.holder.db = db;
     mocks.deps.current = fakeReadinessDeps();

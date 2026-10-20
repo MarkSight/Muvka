@@ -13,26 +13,26 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   productionBudgetEvents,
   productionEvents,
   productionOperations,
   productionRuns,
   runMigrations,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 
 const migrationsFolder = join(__dirname, "..", "..", "drizzle");
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsFolder);
   return db;
 }
 
-function insertRun(db: MarkArtLandDb, overrides?: Record<string, unknown>) {
+function insertRun(db: MuvkaDb, overrides?: Record<string, unknown>) {
   const id = newId("run");
   db.insert(productionRuns)
     .values({
@@ -52,7 +52,7 @@ function insertRun(db: MarkArtLandDb, overrides?: Record<string, unknown>) {
 }
 
 describe("production run schema", () => {
-  function productionTableNames(client: MarkArtLandDb["$client"]): string[] {
+  function productionTableNames(client: MuvkaDb["$client"]): string[] {
     return (
       client
         .prepare(

@@ -8,7 +8,7 @@
  * `vi.mock` 会被提升到 import 之前，所以路由模块拿到的是替身。
  */
 import { join } from "node:path";
-import { createDb, runMigrations, users } from "@markartland/db";
+import { createDb, runMigrations, users } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const routeState: {

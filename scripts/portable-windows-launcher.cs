@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 internal static class PortableWindowsLauncher
 {
-    private const string ReadyPrefix = "MARKARTLAND_READY ";
+    private const string ReadyPrefix = "MUVKA_READY ";
     private const int ErrorSummaryLimit = 4096;
 
     [STAThread]
@@ -23,7 +23,7 @@ internal static class PortableWindowsLauncher
         {
             ShowError(
                 "PORTABLE_COMPONENT_MISSING",
-                "运行组件不完整，请重新复制完整的 MarkArtLand 文件夹。"
+                "运行组件不完整，请重新复制完整的幕咔文件夹。"
             );
             return 2;
         }
@@ -113,7 +113,7 @@ internal static class PortableWindowsLauncher
     {
         MessageBox.Show(
             "[" + code + "] " + detail,
-            "MarkArtLand",
+            "幕咔",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error
         );

@@ -26,7 +26,7 @@ import { taskNavigationPath } from "@/lib/client/taskNavigation";
 import type { TaskRow } from "@/lib/client/taskQueueStore";
 import { taskStreamKey } from "@/lib/client/taskStreamKey";
 import { useI18n } from "@/lib/i18n/provider";
-import type { TaskType } from "@markartland/shared";
+import type { TaskType } from "@muvka/shared";
 import {
   Box,
   FileText,

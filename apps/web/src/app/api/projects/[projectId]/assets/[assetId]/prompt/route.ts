@@ -11,7 +11,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { respondToPromptGeneration } from "@/lib/server/promptGenerationResponse";
-import { assets } from "@markartland/db";
+import { assets } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

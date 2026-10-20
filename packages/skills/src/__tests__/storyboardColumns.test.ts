@@ -19,7 +19,7 @@ import {
   StoryboardRowInputSchema,
   classifyStoryboardHeader,
   projectStoryboardRowAssociatedAssetIds,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 
 /** 被扫描的技能文件；本测试只读，不改技能库（D-011）。 */

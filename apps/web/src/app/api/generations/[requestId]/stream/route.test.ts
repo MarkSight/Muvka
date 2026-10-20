@@ -6,17 +6,17 @@
  * 时间用固定 `T0`，事件 `seq` 手工指定，所以 replay 顺序与「不重放已确认事件」不依赖跑测试的时刻。
  */
 import { resolve } from "node:path";
-import { type MarkArtLandDb, createDb, runMigrations, users } from "@markartland/db";
+import { type MuvkaDb, createDb, runMigrations, users } from "@muvka/db";
 import { describe, expect, it, vi } from "vitest";
 
 // 库与登录态放在可变 holder 里：vi.mock 工厂会被提升到文件顶部，拿不到每个用例新建的 `const db`。
 const hoisted = vi.hoisted(() => {
-  type DbHolder = { user: Promise<string | null> | null; db: MarkArtLandDb | null };
+  type DbHolder = { user: Promise<string | null> | null; db: MuvkaDb | null };
   const holder: DbHolder = { user: null, db: null };
   return {
     holder,
     currentUser: vi.fn(() => holder.user),
-    serverContext: vi.fn(() => ({ db: holder.db as MarkArtLandDb, taskCenter: {} })),
+    serverContext: vi.fn(() => ({ db: holder.db as MuvkaDb, taskCenter: {} })),
   };
 });
 

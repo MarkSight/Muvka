@@ -27,7 +27,7 @@ import type {
   GenerationModality,
   GenerationRecipe,
   GenerationRecipeInput,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   type UiCapabilityProjection,
   type UiModeCapability,

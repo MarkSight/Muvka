@@ -232,10 +232,11 @@ describe("episode assets panel readability (F-041 / F-075 / F-076)", () => {
     expect(panel).toContain("t.assetSheetBadge");
   });
 
-  it("caps the production asset grid at two cards per row（2026-10-09 用户裁定）", () => {
+  it("keeps each production asset on its own row, including loading（2026-10-20 用户裁定）", () => {
     const panel = assetsPanelSource();
-    // 2026-10-09 用户裁定：资产清单每排两个内容，不再在 2xl 视口铺三列。
-    expect(panel).toContain("grid grid-cols-1 gap-3 xl:grid-cols-2");
+    // 2026-10-20 用户裁定取代双列：加载骨架和资产列表均为单列。
+    expect(panel.match(/className="grid grid-cols-1 gap-3"/g)).toHaveLength(2);
+    expect(panel).not.toContain("xl:grid-cols-2");
     expect(panel).not.toContain("2xl:grid-cols-3");
   });
 });

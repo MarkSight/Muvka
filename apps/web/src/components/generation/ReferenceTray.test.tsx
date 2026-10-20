@@ -1,4 +1,4 @@
-import type { GenerationInputRole, GenerationRecipeInput } from "@markartland/shared";
+import type { GenerationInputRole, GenerationRecipeInput } from "@muvka/shared";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";

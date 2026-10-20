@@ -7,7 +7,7 @@
  * 边界：只调用 `syncProjectProductionMedia` 的 owner 命令，幂等增量；失败只会少登记，不抛错，
  * 由调用方决定是否忽略。项目没有所有者或作用域建不出来时什么都不做。
  */
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { resolveCreationScope } from "./dataObjects/creationThreadCommands";
 import {
   registerStoryboardImageVersions,
@@ -15,7 +15,7 @@ import {
 } from "./dataObjects/projectProductionMedia";
 import { resolveOwnerIdForProject } from "./providerConfigResolution";
 
-export function ensureProjectProductionMediaVersions(db: MarkArtLandDb, projectId: string): void {
+export function ensureProjectProductionMediaVersions(db: MuvkaDb, projectId: string): void {
   const ownerUserId = resolveOwnerIdForProject(db, projectId);
   if (!ownerUserId) return;
   const scope = resolveCreationScope(db, ownerUserId, { kind: "project", projectId });

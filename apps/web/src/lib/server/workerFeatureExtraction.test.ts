@@ -1,4 +1,4 @@
-import type { LlmCallInput, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmResponse } from "@muvka/agent";
 import { describe, expect, it, vi } from "vitest";
 import { extractAssetFeatureCard, featureCardImageReference } from "./workers";
 

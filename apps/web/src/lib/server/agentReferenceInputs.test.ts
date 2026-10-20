@@ -1,13 +1,13 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assets, createDb, derivedAssets, runMigrations, toDataRef } from "@markartland/db";
+import { assets, createDb, derivedAssets, runMigrations, toDataRef } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { resolveAgentMentionReferences } from "./agentReferenceInputs";
 
 function makeDb() {
   const root = mkdtempSync(join(tmpdir(), "mal-agent-ref-inputs-"));
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   return { db, root };

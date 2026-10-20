@@ -17,7 +17,7 @@
  * 清空本遍对话从初始消息重跑一次（每次调用最多一次）；仍失败则抛第二遍的错误。
  * 已有写入时不重跑，否则会重复写库。`stalled` 已不再由本循环抛出。
  */
-import { stableStringify } from "@markartland/shared";
+import { stableStringify } from "@muvka/shared";
 import { REQUIRED_TOOL_NUDGE, STALL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
 import type { ToolRegistry } from "./toolRegistry.js";

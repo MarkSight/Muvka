@@ -36,8 +36,8 @@ describe("game promo production skill semantics (K-02)", () => {
         expect(skill.description).toBeTruthy();
         expect(skill.allowedTools).toBeDefined();
         expect(skill.allowedTools!.length).toBeGreaterThan(0);
-        expect(skill.markartland).toBeDefined();
-        expect(skill.markartland!.skillKind).toBe("executor");
+        expect(skill.muvka).toBeDefined();
+        expect(skill.muvka!.skillKind).toBe("executor");
       });
     }
 

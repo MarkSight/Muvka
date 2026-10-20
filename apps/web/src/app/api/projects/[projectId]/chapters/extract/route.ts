@@ -19,7 +19,7 @@ import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrder
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

@@ -1,4 +1,4 @@
-import { aggregateApprovalEvents, approvalEvents, createDb, runMigrations } from "@markartland/db";
+import { aggregateApprovalEvents, approvalEvents, createDb, runMigrations } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

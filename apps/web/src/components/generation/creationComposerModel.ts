@@ -34,7 +34,7 @@ import {
   sortDurations,
   sortResolutions,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /**
  * composer 消费的 UI 能力投影（D-017 / T-E05-F02-027）。字段是能力 profile 的展示子集：

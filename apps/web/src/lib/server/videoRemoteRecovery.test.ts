@@ -22,13 +22,13 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type GenerationMode,
   type GenerationSnapshot,
   computeSnapshotCanonicalHash,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const probeMocks = vi.hoisted(() => ({
@@ -196,15 +196,15 @@ describe("video remote recovery", () => {
     probeMocks.execFile.mockReset().mockResolvedValue({ stdout: "0\n", stderr: "" });
     probeMocks.execSync.mockClear();
     storageRoot = mkdtempSync(join(tmpdir(), "mal-video-recovery-&-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = storageRoot;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = storageRoot;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     rmSync(storageRoot, { recursive: true, force: true });
   });
 

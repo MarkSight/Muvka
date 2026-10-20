@@ -14,7 +14,7 @@ import {
   type GenerationRecipe,
   normalizeGenerationRecipe,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { z } from "zod";
 
 /**

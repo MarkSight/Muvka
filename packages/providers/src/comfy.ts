@@ -10,7 +10,7 @@
  * 单请求超时重试 2 次；生成期间的轮询遇到连接抖动只跳过这一 tick，继续等到轮询预算用尽；
  * 提交被拒（非 2xx）或返回 `node_errors` 立即失败且不重试——本地 ComfyUI 无鉴权，没有
  * 「401 换 key」这条分支，参数错误与工作流错误走同一条失败路径。轮询超时按「生成超时」报错，
- * 不当作生成失败；预算可用 `MARKARTLAND_COMFY_POLL_TIMEOUT_MS` 覆盖。
+ * 不当作生成失败；预算可用 `MUVKA_COMFY_POLL_TIMEOUT_MS` 覆盖。
  *
  * 能力契约来源：`productionProfiles.ts` 的 `COMFYUI_LOCAL_GENERATION_PROFILES`（4 条 profile，
  * 用稳定 id 绑定 `comfy-workflows/` 下的 4 个 workflow 文件）与契约测试
@@ -36,7 +36,7 @@ import {
   type InputContract,
   InputContractSchema,
   defaultStableHash,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 一个 ComfyUI API 格式节点：输入表 + 节点类型 + 可选的展示标题。 */
 export interface ComfyNode {
@@ -1502,7 +1502,7 @@ function wireLinkSlot(clone: ComfyGraph, slot: ComfyLinkSlot, name: string): voi
   clone[id] = {
     class_type: wantedClass,
     inputs: { [widgetKey]: name },
-    _meta: { title: `MarkArtLand ${slot.role} input` },
+    _meta: { title: `Muvka ${slot.role} input` },
   };
   writeInput(clone, slot.path, [id, 0]);
 }

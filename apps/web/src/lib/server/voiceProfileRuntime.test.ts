@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { voiceProfiles } from "@markartland/db";
+import { voiceProfiles } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { VOICE_CONTEXT, makeVoiceDb, seedAudioVersion } from "./__fixtures__/voiceWorkerKit";
@@ -23,13 +23,13 @@ import {
 } from "./voiceProfileRuntime";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "voice-runtime-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 

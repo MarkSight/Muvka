@@ -10,10 +10,10 @@
  */
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useI18n } from "@/lib/i18n/provider";
-import type { ConfirmationDescriptor } from "@markartland/shared";
+import type { ConfirmationDescriptor } from "@muvka/shared";
 import { useCallback } from "react";
 
-/** 转出共享的确认描述符类型，调用方不必再从 `@markartland/shared` 导一次。 */
+/** 转出共享的确认描述符类型，调用方不必再从 `@muvka/shared` 导一次。 */
 export type { ConfirmationDescriptor };
 
 /**

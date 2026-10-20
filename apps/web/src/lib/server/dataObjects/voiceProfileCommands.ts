@@ -9,7 +9,7 @@
  * 被 `ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现调用形态的表写入。
  */
 
-import { type MarkArtLandDb, mediaAssetVersions, voiceProfiles } from "@markartland/db";
+import { type MuvkaDb, mediaAssetVersions, voiceProfiles } from "@muvka/db";
 import {
   type VoiceProfileConsent,
   VoiceProfileConsentSchema,
@@ -19,7 +19,7 @@ import {
   newId,
   now,
   voiceProfileRuleViolation,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -41,7 +41,7 @@ export type VoiceProfileInput = {
   consent?: VoiceProfileConsent;
 };
 
-function inProject(db: MarkArtLandDb, projectId: string, id: string) {
+function inProject(db: MuvkaDb, projectId: string, id: string) {
   return db
     .select()
     .from(voiceProfiles)
@@ -56,7 +56,7 @@ function inProject(db: MarkArtLandDb, projectId: string, id: string) {
  * 且 `reused: true`。
  */
 export function createVoiceProfile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: VoiceProfileInput,
 ) {
@@ -115,7 +115,7 @@ export function createVoiceProfile(
 }
 
 /** 读一条 profile；不属于当前项目 → `not_found`。 */
-export function getVoiceProfile(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function getVoiceProfile(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = inProject(db, projectId, id);
@@ -123,7 +123,7 @@ export function getVoiceProfile(db: MarkArtLandDb, context: OperationContext, id
 }
 
 /** 列出项目内的 profile，按创建时间升序；缺 projectId 返回空数组。 */
-export function listVoiceProfiles(db: MarkArtLandDb, context: OperationContext) {
+export function listVoiceProfiles(db: MuvkaDb, context: OperationContext) {
   const projectId = projectIdFrom(context);
   if (!projectId) return [];
   return db
@@ -149,7 +149,7 @@ export type VoiceProfileAnchorInput = {
  * `retired` 的 profile 不能再定锚（`invalid_transition`）。可对 `ready` 重复调用以换锚点。
  */
 export function markVoiceProfileReady(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   input: VoiceProfileAnchorInput,
@@ -189,7 +189,7 @@ export function markVoiceProfileReady(
 }
 
 /** 停用 profile（保留行与锚点供交付审计）；已停用时 `reused: true`。 */
-export function retireVoiceProfile(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function retireVoiceProfile(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = inProject(db, projectId, id);

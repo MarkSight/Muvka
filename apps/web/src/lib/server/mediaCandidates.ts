@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   dataRoot,
   derivedAssets,
@@ -25,8 +25,8 @@ import {
   mediaCandidates,
   storyboards,
   videoCandidates,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import {
   CONTINUITY_QUALITY_EVIDENCE_VERSION,
@@ -46,7 +46,7 @@ import {
 import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js";
 
 /** 内部 helper 需要的最小 db 接口，主库与事务客户端都满足。 */
-type MediaCandidatesDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+type MediaCandidatesDb = Pick<MuvkaDb, "select" | "insert" | "update">;
 
 /** 候选挂靠的目标对象类别（与 `targetId` 配对，多态无外键）。 */
 export type TargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow" | "voice_profile";
@@ -362,7 +362,7 @@ function readManualProvenance(
  * 查不到门运行（`resolveDeliveryGate` 失败）同样按 `unavailable` 返回，绝不因为查不动而放行。
  */
 export function resolveMediaCandidateGateEvidence(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveMediaCandidateGateInput,
 ): MediaCandidateGateEvidence {
   const { snapshotHash, managed } = readMediaCandidateSnapshotHash(input);
@@ -460,7 +460,7 @@ export function withMediaCandidateGateStatus<
     errorReason: string | null;
   },
 >(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   rows: readonly Row[],
 ): Array<Row & { gateStatus?: MediaCandidateGateStatus }> {
@@ -510,7 +510,7 @@ export type MediaCandidateGateDecisionResult =
  * 冻结快照（旧候选没有门可批准）、能算出字节哈希。同一运行已有不同的人工决定报 `gate_decision_conflict`。
  */
 export function recordMediaCandidateGateDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: RecordMediaCandidateGateDecisionInput,
 ): MediaCandidateGateDecisionResult {
   const candidate = db
@@ -610,7 +610,7 @@ function readConfirmation(
  * 副作用：在一个事务里把该目标的其他候选取消选中、写本次选中，再把文件路径投影到目标行。
  */
 export function selectMediaCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: SelectMediaCandidateInput,
 ): MediaCandidateSelectionResult {
   const candidate = db
@@ -685,11 +685,71 @@ export function selectMediaCandidate(
 }
 
 /**
+ * 删除项目内已完成的图片候选；已采用时同时清空目标镜像，防止启动回填把图片重新登记。
+ * 不改兄弟候选、不自动改选、不回收媒体字节；重复删除返回 candidate_not_found。
+ */
+export function deleteMediaCandidate(
+  db: MuvkaDb,
+  input: { projectId: string; candidateId: string },
+): { deleted: true } | { error: "candidate_not_found" | "candidate_not_deletable" } {
+  return db.transaction((tx) => {
+    const candidate = tx
+      .select()
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, input.projectId),
+          eq(mediaCandidates.id, input.candidateId),
+        ),
+      )
+      .get();
+    if (!candidate) return { error: "candidate_not_found" };
+    if (
+      candidate.mediaKind !== "image" ||
+      candidate.state !== "succeeded" ||
+      !candidate.filePath ||
+      !["asset", "derived_asset", "storyboard", "image_flow"].includes(candidate.targetKind)
+    )
+      return { error: "candidate_not_deletable" };
+    if (candidate.selected) {
+      applySelectedMediaPath(tx, { ...candidate, filePath: null });
+      if (candidate.targetKind === "asset") {
+        const asset = tx
+          .select()
+          .from(assets)
+          .where(and(eq(assets.projectId, input.projectId), eq(assets.id, candidate.targetId)))
+          .get();
+        // 空路径也可能来自旧库丢字段；保留用户决策，历史快照恢复才能区分显式删除。
+        if (asset)
+          tx.update(assets)
+            .set({ structured: { ...asset.structured, imageCandidateDeleted: true } })
+            .where(and(eq(assets.projectId, input.projectId), eq(assets.id, candidate.targetId)))
+            .run();
+      }
+    }
+    tx.delete(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, input.projectId),
+          eq(mediaCandidates.id, input.candidateId),
+        ),
+      )
+      .run();
+    return { deleted: true };
+  });
+}
+
+/** 用户已显式删除过当前资产图片，历史聊天快照不得替用户重新采用。 */
+export function hasExplicitAssetImageDeletion(structured: Record<string, unknown>): boolean {
+  return structured.imageCandidateDeleted === true;
+}
+
+/**
  * 当前选中候选的 id（同一项目 + 目标 + 媒体类别），按 `selectedAt` 倒序取最新；
  * 没有选中项返回 null。用于乐观并发守卫的比较基准。
  */
 function selectedCandidateIdForTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidate: { projectId: string; targetKind: string; targetId: string; mediaKind: string },
 ): string | null {
   const row = db
@@ -727,7 +787,7 @@ export interface RecordedMediaCandidateSelection {
  * 请求选中即选中，不查门。
  * 副作用：在一个事务里写候选行，必要时先把同目标的其他候选取消选中并投影路径。
  */
-export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandidateInput) {
+export function recordMediaCandidate(db: MuvkaDb, input: RecordMediaCandidateInput) {
   const timestamp = input.createdAt ?? now();
   // D-022：新写入都从项目所属创建 scope 推导投影，旧的 projectId 列继续兼容。
   const scopeId = projectScopeIdForProject(db, input.projectId);
@@ -783,7 +843,7 @@ export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandid
  * 连续性管理的候选一律跳过：它们的选中必须过门，维护流程不能自己把没验证过的行提升为当前结果。
  * 已经有选中候选的目标整个跳过；同文件路径的旧行只做「提升为选中」，不新增重复行。
  */
-export function ensureMediaCandidatesBackfilled(db: MarkArtLandDb): void {
+export function ensureMediaCandidatesBackfilled(db: MuvkaDb): void {
   for (const row of db.select().from(assets).all()) {
     if (row.generatedImagePath) {
       backfillSelectedCandidate(db, {
@@ -849,7 +909,7 @@ export function ensureMediaCandidatesBackfilled(db: MarkArtLandDb): void {
  * 都没有才登记一条新候选。`createdAt` 取业务行的更新时间，缺省用当前时间。
  */
 function backfillSelectedCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId: string;
     targetKind: TargetKind;
@@ -945,7 +1005,7 @@ export interface AssessedGeneratedCandidate {
  * 读出门需要的候选行事实；候选不存在返回 null。两种候选表字段同名，分开查以保持各自的项目隔离。
  */
 function readGateRowFacts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: Pick<AssessGeneratedCandidateInput, "projectId" | "candidateKind" | "candidateId">,
 ): {
   filePath: string | null;
@@ -997,7 +1057,7 @@ function readGateRowFacts(
  * 绝不把「没证据」当成通过。
  */
 export async function assessGeneratedCandidateContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: AssessGeneratedCandidateInput,
   dependencies: ContinuityQualityEvaluatorDependencies = {},
 ): Promise<AssessedGeneratedCandidate> {
@@ -1106,8 +1166,8 @@ function deselectTargetCandidates(
 
 /**
  * 把选中候选的文件路径投影到目标行：资产与衍生资产写 `generatedImagePath`，分镜按媒体类别写
- * `imagePath`/`audioPath`（图片还要清 `needsImageGeneration`），图片流程写 `resultImagePath`。
- * 没有 `filePath` 或目标/类别组合不在表内就什么都不做——不猜目标，也不写空路径。
+ * `imagePath`/`audioPath`（图片同步 `needsImageGeneration`），图片流程写 `resultImagePath`。
+ * filePath 为 null 表示显式清空已采用结果；目标/类别组合不在表内时不写入。
  */
 function applySelectedMediaPath(
   db: MediaCandidatesDb,
@@ -1122,7 +1182,6 @@ function applySelectedMediaPath(
   },
 ): void {
   const filePath = candidate.filePath;
-  if (!filePath) return;
   if (candidate.targetKind === "asset" && candidate.mediaKind === "image") {
     db.update(assets)
       .set({ generatedImagePath: filePath, updatedAt: now() })
@@ -1140,7 +1199,7 @@ function applySelectedMediaPath(
       .run();
   } else if (candidate.targetKind === "storyboard" && candidate.mediaKind === "image") {
     db.update(storyboards)
-      .set({ imagePath: filePath, needsImageGeneration: false, updatedAt: now() })
+      .set({ imagePath: filePath, needsImageGeneration: !filePath, updatedAt: now() })
       .where(
         and(eq(storyboards.id, candidate.targetId), eq(storyboards.projectId, candidate.projectId)),
       )

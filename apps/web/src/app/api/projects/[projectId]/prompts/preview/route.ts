@@ -9,7 +9,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { PromptGenerationError, previewObjectPromptBasis } from "@/lib/server/promptGeneration";
-import { PromptTargetKind } from "@markartland/shared";
+import { PromptTargetKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

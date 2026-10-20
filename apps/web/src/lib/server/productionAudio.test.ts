@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CreativePlan } from "@markartland/shared";
+import type { CreativePlan } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioPlan } from "./productionAudio";
 import { prepareAudio } from "./productionAudio";

@@ -20,7 +20,7 @@ function previousReleaseMigrations(): string {
     entries: JournalEntry[];
   };
   const entries = journal.entries.filter((entry) => entry.idx < 15);
-  const folder = mkdtempSync(join(tmpdir(), "markartland-sheet-confirm-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-sheet-confirm-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   for (const entry of entries) {

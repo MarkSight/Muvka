@@ -3,7 +3,7 @@
 ---
 name: novel-chapter-writing
 description: Write one novel chapter from the story bible + this chapter's outline + the running memory (synopsis, key facts, previous chapter tail), keeping continuity and never contradicting established canon
-markartland:
+muvka:
   stage: novel
   roles: [executor]
   skillKind: executor

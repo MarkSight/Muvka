@@ -97,7 +97,7 @@ import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
   GenerationRecipe,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderKanban, PanelLeft, PanelRight } from "lucide-react";
 import Link from "next/link";

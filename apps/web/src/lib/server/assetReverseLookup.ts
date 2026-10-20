@@ -12,7 +12,7 @@
  */
 
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   projects,
@@ -23,7 +23,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq, inArray } from "drizzle-orm";
 
 /**
@@ -85,7 +85,7 @@ export interface AssetReferenceLookupInput {
 
 /** 固定判定顺序：dangling → unlinked_episode → cross_project → active。 */
 export function resolveAssetReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: AssetReferenceLookupInput,
 ): AssetReferenceResult {
   const { assetId, assetKind } = input;

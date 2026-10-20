@@ -136,12 +136,9 @@ import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import type { StoryboardPlanFinding } from "@/lib/server/storyboardPlanValidator";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
-import type { PromptDependencyManifest } from "@markartland/shared";
-import {
-  type AssetMentionCatalogItem,
-  renderAssetMentionParts,
-} from "@markartland/shared/assetMentions";
-import { isActiveGenerationState } from "@markartland/shared/enums";
+import type { PromptDependencyManifest } from "@muvka/shared";
+import { type AssetMentionCatalogItem, renderAssetMentionParts } from "@muvka/shared/assetMentions";
+import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -170,11 +167,6 @@ import {
   saveProductionVideoModel,
 } from "./productionImageModel";
 import { productionModelKindForTab } from "./productionModelSelection";
-
-/** 提交失败是否是「连贯性准入要求确认」（`api()` 把响应体的 `error` code 原样抛成 message）。 */
-function isContinuityConfirmationRequired(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("continuity_confirmation_required");
-}
 
 /** 放大预览浮层要显示的内容：媒体本身加它的提示词。 */
 interface PreviewItem {
@@ -1019,6 +1011,7 @@ function EpisodeAssetsPanel({
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },
@@ -1059,6 +1052,7 @@ function EpisodeAssetsPanel({
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },
@@ -1155,7 +1149,7 @@ function EpisodeAssetsPanel({
 
       {data.isLoading ? (
         // 首次加载：用与资产卡同网格的骨架占位，而不是空文案或纯黑画框（F-075）。
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2" data-testid="assets-skeleton">
+        <div className="grid grid-cols-1 gap-3" data-testid="assets-skeleton">
           {[0, 1, 2].map((index) => (
             <div key={index} className="skeleton-block h-40" />
           ))}
@@ -1163,7 +1157,7 @@ function EpisodeAssetsPanel({
       ) : assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-13 text-fg-subtle">{t.empty}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
             // 失败但已有采纳结果时按成功呈现，chip 与遮罩不标失败；失败详情只在任务中心呈现。
@@ -1471,56 +1465,51 @@ function EpisodeStoryboardTable({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generateImages = useMutation({
-    mutationFn: ({ storyboardIds, confirmed }: { storyboardIds: string[]; confirmed: boolean }) =>
-      api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/generate`, {
+    mutationFn: async ({
+      storyboardIds,
+      confirmed,
+    }: { storyboardIds: string[]; confirmed: boolean }) => {
+      const result = await requestJson<
+        TaskSubmissionResponse,
+        { error?: string; failures?: TaskSubmissionFailure[] }
+      >(`/api/projects/${projectId}/storyboards/generate`, {
         method: "POST",
-        // 与资产面板同一口径，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005）：
-        // 派发前先重写提示词，不区分首次与覆盖。
         json: { storyboardIds, promptMode: "regenerate", model: imageModel, confirmed },
-      }),
-    onSuccess: (response) => {
-      const summary = summarizeTaskSubmission(response);
-      setOperationMessage(
-        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
-      );
+      });
+      if (result.ok) return result.data;
+      if (result.failure.status === 409 && result.failure.body?.failures?.length)
+        return { failures: result.failure.body.failures };
+      throw new Error(result.failure.body?.error ?? "operation_failed");
+    },
+    onSuccess: () => {
       invalidateTaskSubmissionQueries(queryClient, projectId, [
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    // 需要确认的 409 不在这里处理：确认框与带 `confirmed: true` 的重提由 `submitImages` 的显式
-    // `mutateAsync` 路径持有（同 tracks 面板的口径），不依赖 mutation 回调里的异步 UI 时序。
-    onError: (error) => {
-      if (!isContinuityConfirmationRequired(error)) {
-        setOperationMessage(taskSubmissionErrorMessage(error, t));
-      }
-    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
-  /**
-   * 提交一批分镜图生成：409 `continuity_confirmation_required` 时弹确认框，确认后以
-   * `confirmed: true` 重提一次；取消则保留红色提示且不再请求。已确认过的请求不会再次弹框，避免循环。
-   */
+  /** 保留 409 的全部原因，取消不重提；确认后仍由服务端核验再派发。 */
   const submitImages = async (storyboardIds: string[]) => {
     try {
-      await generateImages.mutateAsync({ storyboardIds, confirmed: false });
-    } catch (error) {
-      if (!isContinuityConfirmationRequired(error)) return;
-      if (
-        !(await confirm({
+      const { failures } = await submitWithContinuityConfirmation(
+        async (confirmed) =>
+          summarizeTaskSubmission(await generateImages.mutateAsync({ storyboardIds, confirmed }))
+            .failures,
+        confirm,
+        {
+          dictionary: t,
           message: t.continuityConfirmBody,
           confirmLabel: t.continuityConfirmGenerate,
-        }))
-      ) {
-        setOperationMessage(taskSubmissionErrorMessage(error, t));
-        return;
-      }
-      // 确认即落一次确认记忆：同批 finding 下次不再弹窗（设计 D-02）；失败不影响重提。
-      void acknowledgeEpisodeContinuity(projectId, episodeId);
-      setOperationMessage(null);
-      try {
-        await generateImages.mutateAsync({ storyboardIds, confirmed: true });
-      } catch {
-        // 失败文案已由 mutation 的 onError 写入 `operationMessage`。
-      }
+        },
+        (confirmedEpisodeId) => void acknowledgeEpisodeContinuity(projectId, confirmedEpisodeId),
+      );
+      setOperationMessage(
+        failures.length
+          ? failures.map((failure) => failureMessageForLocale(failure, t)).join("\n")
+          : null,
+      );
+    } catch {
+      /* 失败已由 mutation 显示。 */
     }
   };
   const generateAudio = useMutation({
@@ -1838,6 +1827,14 @@ function EpisodeStoryboardTable({
         onGenerateImages={() => runImages(selectedImageIds)}
         onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
       />
+      {(data.data?.planFindings?.length ?? 0) > 0 && (
+        <CreativeDocumentGenerateButton
+          projectId={projectId}
+          episodeId={episodeId}
+          target="storyboard_table"
+          mode="repair"
+        />
+      )}
       <PlanFindingsList
         findings={data.data?.planFindings ?? []}
         shotLabelOf={(storyboardId) => {
@@ -2199,9 +2196,9 @@ interface Track {
   storyboardVideoDesc?: {
     cameraMovement?: CameraPreset;
     cameraIntensity?: "low" | "medium" | "high";
-    motionRegions?: import("@markartland/shared").MotionRegion[];
+    motionRegions?: import("@muvka/shared").MotionRegion[];
   };
-  storyboardBlocking?: import("@markartland/shared").StoryboardBlocking;
+  storyboardBlocking?: import("@muvka/shared").StoryboardBlocking;
   lastFrameImagePath?: string | null;
 }
 
@@ -2380,6 +2377,7 @@ function EpisodeTracksPanel({
         request,
         confirm,
         {
+          dictionary: t,
           message: t.continuityConfirmBody,
           confirmLabel: t.continuityConfirmGenerate,
         },
@@ -2417,8 +2415,8 @@ function EpisodeTracksPanel({
       storyboardId: string;
       cameraMovement?: CameraPreset;
       cameraIntensity?: "low" | "medium" | "high";
-      motionRegions?: import("@markartland/shared").MotionRegion[];
-      blocking?: import("@markartland/shared").StoryboardBlocking;
+      motionRegions?: import("@muvka/shared").MotionRegion[];
+      blocking?: import("@muvka/shared").StoryboardBlocking;
     }) =>
       api(`/api/projects/${projectId}/storyboards/${input.storyboardId}`, {
         method: "PATCH",
@@ -3591,7 +3589,7 @@ function ExtractAssetsButton({
 /**
  * 景别枚举值翻成字典文案；枚举里没有的值原样返回，便于暴露新值而不是静默显示空白。
  *
- * 映射键与 `@markartland/shared` 的 `ShotSize` 枚举一一对应，枚举新增值时要在这里补文案。
+ * 映射键与 `@muvka/shared` 的 `ShotSize` 枚举一一对应，枚举新增值时要在这里补文案。
  */
 function shotSizeLabel(value: string | undefined, t: Dict) {
   const labels: Record<string, keyof Dict> = {

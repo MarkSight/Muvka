@@ -23,7 +23,7 @@ import {
   type SkillRouteRow,
   type SkillRouteSlot,
   type SkillRouteUpsert,
-} from "@markartland/shared/skillRoute";
+} from "@muvka/shared/skillRoute";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";

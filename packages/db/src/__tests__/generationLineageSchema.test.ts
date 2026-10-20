@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type MarkArtLandDb, createDb, runMigrations } from "../index.js";
+import { type MuvkaDb, createDb, runMigrations } from "../index.js";
 import {
   creationScopes,
   creationThreads,
@@ -134,7 +134,7 @@ describe("generation lineage schema", () => {
    * 避免结构断言与运行行为脱节。
    */
   describe("behavioral constraints on a migrated database", () => {
-    let db: MarkArtLandDb;
+    let db: MuvkaDb;
 
     beforeEach(() => {
       db = createDb(":memory:");

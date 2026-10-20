@@ -31,9 +31,9 @@ const {
   providerConfigs,
   tasks,
   users,
-} = await import("@markartland/db");
+} = await import("@muvka/db");
 const db = createDb(":memory:");
-const { TaskCenter } = await import("@markartland/tasks");
+const { TaskCenter } = await import("@muvka/tasks");
 const taskCenter = new TaskCenter(db);
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db, taskCenter }) }));
 
@@ -68,11 +68,11 @@ db.insert(providerConfigs)
 
 // D-004：提交会冻结 comfy workflow 绑定，所以每条 profile 钉住的 workflow id 都得有对应行
 // （相当于一个已注册的部署），否则选型解析不出来。
-const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@muvka/providers");
 const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
-db.insert((await import("@markartland/db")).comfyApiFiles)
+db.insert((await import("@muvka/db")).comfyApiFiles)
   .values(
     (
       [
@@ -188,7 +188,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("POST /api/generations", () => {
   it("regression: 图片连接不可用拒绝有反馈且正常连接仍能提交（2026-10-06）", async () => {
-    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@markartland/providers");
+    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@muvka/providers");
     const recipe = {
       modality: "image" as const,
       mode: "text" as const,
@@ -232,7 +232,7 @@ describe("POST /api/generations", () => {
 
   // route → 真实requestJson → 客户端；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
   it("regression: 真实图片422响应必须转为首页可渲染的字段冲突（2026-10-06）", async () => {
-    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@markartland/providers");
+    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@muvka/providers");
     const recipe = {
       modality: "image" as const,
       mode: "text" as const,

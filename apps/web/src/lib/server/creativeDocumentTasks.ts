@@ -20,7 +20,7 @@
  * 会随 409 / 404 响应进界面，必须登记三语白话；新增码前先看那个测试的红名单。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   assets,
   chapterEvents,
@@ -35,7 +35,7 @@ import {
   scriptEpisodes,
   scriptWorkspaces,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type CreativePlan,
   PROMO_CLIP_PLAN_MAX_COUNT,
@@ -43,13 +43,13 @@ import {
   nextAvailableEpisode,
   scenarioSourceKind,
   validateCreativePlan,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   type CreateTaskResult,
   type TaskCenter,
   type TaskRow,
   recordTaskOutputDiagnostic,
-} from "@markartland/tasks";
+} from "@muvka/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -70,6 +70,8 @@ import {
 } from "./skeletonGeneration";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
+import { collectStoryboardPlanFindings } from "./storyboardPlanFindings";
+import { storyboardRepairSource } from "./storyboardRepairContract";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 /**
@@ -91,6 +93,7 @@ export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
 /** 创作文档入队输入。 */
 export interface EnqueueCreativeDocumentInput {
   target: CreativeDocumentTarget;
+  mode?: "repair";
   /** 分集相关目标的目标集；`episode_script` 缺省时自动挑集，其余分集目标缺省则报 404。 */
   episodeId?: string;
   /** 原样并入任务 payload 的上游标签，本模块不解释其含义。 */
@@ -194,7 +197,7 @@ export function parseProductionPlanProposal(input: unknown): DomainResult<Creati
 
 /** 按项目归属判断某 id 是基础素材还是衍生资产；都不在返回 `null`（视为不可用）。 */
 function planAssetKind(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   assetId: string,
 ): "asset" | "derived_asset" | null {
@@ -227,7 +230,7 @@ function planAssetKind(
  * 只读校验，缺引用返回 `invalid_relation`，不会顺手创建任何文档或工作区。
  */
 function validatePlanReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   plan: CreativePlan,
 ): DomainResult<ProductionPlanValidation> {
@@ -351,7 +354,7 @@ function validatePlanReferences(
  * 只读：校验本身不会顺手创建任何文档。
  */
 export function validateProductionPlanProposal(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: unknown,
 ): DomainResult<ProductionPlanValidation> {
@@ -378,7 +381,7 @@ export interface CommitProductionPlanProposalInput {
  * 校验全部发生在工作区写入之前，因此非法输出既不会提交半份计划，也不会出现只有 Markdown 的成功。
  */
 export function commitProductionPlanProposal(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: CommitProductionPlanProposalInput,
 ): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {
@@ -400,7 +403,7 @@ export function commitProductionPlanProposal(
  * 校验都在工作区写入之前，所以模型输出有问题时不会发布半份计划，也不会出现只有 Markdown 的成功。
  */
 export function commitProductionPlanBatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: CommitProductionPlanProposalInput & { batchId: string },
 ): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {
@@ -487,15 +490,37 @@ function legacyDescForTarget(
  * 副作用：写入一行任务；把场景解析出的 `workflowNodeId` / `workflowReviewGateId` 一并写进 payload。
  */
 export function enqueueCreativeDocumentGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   input: EnqueueCreativeDocumentInput,
 ): CreateTaskResult {
+  if (
+    input.mode &&
+    (input.mode !== "repair" || input.target !== "storyboard_table" || !input.episodeId)
+  )
+    throw new CreativeDocumentTaskError("invalid_input", 400);
   const resolved = resolveCreativeDocumentTarget(db, projectId, input);
   assertCreativeDocumentPrerequisites(db, projectId, resolved);
-  if (!isCreativeDocumentEmpty(db, projectId, resolved)) {
+  const repair = input.mode === "repair";
+  if (repair && isCreativeDocumentEmpty(db, projectId, resolved))
+    throw new CreativeDocumentTaskError("generated_content_missing", 409);
+  if (!repair && !isCreativeDocumentEmpty(db, projectId, resolved)) {
     throw new CreativeDocumentTaskError("content_exists", 409);
+  }
+  if (repair) {
+    const active = taskCenter
+      .list(projectId, ["pending", "running"])
+      .find(
+        (task) =>
+          task.type === "creative_document_generation" &&
+          task.payload?.target === "storyboard_table" &&
+          task.payload?.episodeId === resolved.episodeId,
+      );
+    if (active) return { task: active, reused: true };
+    resolved.task = `自动修订 EP${resolved.episodeNumber} 已有分镜。先读取 scriptEpisodeId=${resolved.episodeId} 的全部原镜头、storyboardAssets 原引用和 planFindings，针对真实检查证据修订。保留所有原镜头 ID、台词全文/顺序/说话人和有效引用，允许拆镜调时与必要机位修订，不改项目目标时长。用带原ID的完整集合 upsert，禁止 delete/replace；新镜使用未占用槽位。只有结构化保存通过后才更新同一集的 storyboard_table 人读表。不得仅复述原结果或删除台词消警。`;
+    resolved.description = `Repair EP${resolved.episodeNumber} storyboard`;
+    resolved.desc = { key: "storyboard_repair", params: { episode: resolved.episodeNumber ?? 1 } };
   }
   // 分集剧本的判重键按「目标集」而不是 relatedObject.id：老任务行没有 episodeId、
   // 只有 episodeNumber，这里两种都兼容，避免同一集被入队两次。
@@ -530,6 +555,13 @@ export function enqueueCreativeDocumentGeneration(
     payload: {
       ...(resolved.desc ? { desc: resolved.desc } : {}),
       target: resolved.target,
+      ...(repair
+        ? {
+            mode: "repair",
+            repairSourceFingerprint: storyboardRepairSource(db, projectId, resolved.episodeId ?? "")
+              .fingerprint,
+          }
+        : {}),
       skill: resolved.skill,
       task: resolved.task,
       ...workflowBinding,
@@ -551,7 +583,7 @@ export function enqueueCreativeDocumentGeneration(
  * `maxRetries: 0`：追加语义不允许自动重跑，避免重复追加。
  */
 export function enqueueClipPlanGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   input: ClipPlanGenerationInput,
@@ -632,7 +664,7 @@ export function enqueueClipPlanGeneration(
  * 取消：`signal` 来自任务中心，技能应在长等待里传递它并及时退出。副作用：写技能产出的业务行。
  */
 export async function runCreativeDocumentGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   runSkill: (input: BackgroundDocumentSkillInput) => Promise<unknown>,
@@ -664,7 +696,28 @@ export async function runCreativeDocumentGeneration(
     }
     return;
   }
-  if (!isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
+  if (
+    task.payload?.mode === "repair" &&
+    (resolved.target !== "storyboard_table" ||
+      !resolved.episodeId ||
+      typeof task.payload.repairSourceFingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(task.payload.repairSourceFingerprint))
+  )
+    throw new CreativeDocumentTaskError("invalid_creative_document_task", 400);
+  const repair = task.payload?.mode === "repair" && resolved.target === "storyboard_table";
+  signal.throwIfAborted();
+  if (
+    repair &&
+    storyboardRepairSource(db, task.projectId, resolved.episodeId ?? "").fingerprint !==
+      task.payload.repairSourceFingerprint
+  )
+    throw new CreativeDocumentTaskError("version_conflict", 409);
+  if (
+    repair &&
+    collectStoryboardPlanFindings(db, task.projectId, resolved.episodeId ?? "").length === 0
+  )
+    return;
+  if (!repair && !isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
   const projectType = db
     .select({ projectType: projects.projectType })
     .from(projects)
@@ -679,6 +732,8 @@ export async function runCreativeDocumentGeneration(
     return;
   }
 
+  let repairCommitted = false;
+  let repairWorkspaceCommitted = false;
   const skillOutcome = await runSkill({
     projectId: task.projectId,
     taskId: task.id,
@@ -687,11 +742,37 @@ export async function runCreativeDocumentGeneration(
     signal,
     episodeId: resolved.episodeId,
     workflowTarget: workflowTargetForBackgroundSkill(resolved),
+    ...(repair
+      ? {
+          storyboardRepair: {
+            episodeId: resolved.episodeId ?? "",
+            sourceFingerprint: String(task.payload.repairSourceFingerprint ?? ""),
+            onCommitted: (kind: "storyboards" | "workspace") => {
+              if (kind === "storyboards") repairCommitted = true;
+              else repairWorkspaceCommitted = true;
+            },
+          },
+        }
+      : {}),
     writeGuard: (kind, data, action) =>
-      creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data, action),
+      repair
+        ? data.scriptEpisodeId === resolved.episodeId &&
+          action !== "delete" &&
+          action !== "replace" &&
+          (kind === "storyboards" ||
+            (kind === "episode_production_workspace" && data.kind === "storyboard_table"))
+          ? null
+          : "background_generation_write_out_of_scope"
+        : creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data, action),
   });
 
-  if (!isCreativeDocumentComplete(db, task.projectId, resolved, skillOutcome)) {
+  if (
+    (repair &&
+      (!repairCommitted ||
+        !repairWorkspaceCommitted ||
+        collectStoryboardPlanFindings(db, task.projectId, resolved.episodeId ?? "").length > 0)) ||
+    !isCreativeDocumentComplete(db, task.projectId, resolved, skillOutcome)
+  ) {
     throw new CreativeDocumentTaskError("generated_content_missing", 500);
   }
   if (resolved.target === "storyboard_table") {
@@ -710,11 +791,7 @@ export function creativeDocumentTargetFromTask(task: TaskRow): CreativeDocumentT
  * 原硬编码技能名已固化为内置路由行；场景级覆盖 = 加一行带 projectType 的配置。
  * 未命中/歧义/技能失效按原语义拒绝入队（409，fail-closed）。
  */
-function workflowSkillFor(
-  db: MarkArtLandDb,
-  projectId: string,
-  target: CreativeDocumentTarget,
-): string {
+function workflowSkillFor(db: MuvkaDb, projectId: string, target: CreativeDocumentTarget): string {
   const projectType =
     db
       .select({ projectType: projects.projectType })
@@ -745,7 +822,7 @@ function workflowSkillFor(
  * `episodeId`，找不到抛 404 `episode_not_found`。技能名一律经 `workflowSkillFor` 路由。
  */
 function resolveCreativeDocumentTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: EnqueueCreativeDocumentInput,
 ): ResolvedCreativeDocumentTarget {
@@ -914,7 +991,7 @@ export function shootingPlanTaskText(
 }
 
 /** 项目设置的每集目标时长（秒）；项目不存在或值非正时返回 null（不加约束）。 */
-function projectEpisodeDurationSec(db: MarkArtLandDb, projectId: string): number | null {
+function projectEpisodeDurationSec(db: MuvkaDb, projectId: string): number | null {
   const value = db
     .select({ episodeDurationSec: projects.episodeDurationSec })
     .from(projects)
@@ -928,7 +1005,7 @@ function projectEpisodeDurationSec(db: MarkArtLandDb, projectId: string): number
  * （`payload.outputDiagnostics.storyboardDurationOverrun`）。best-effort，写诊断失败不影响已完成的生成。
  */
 function recordStoryboardDurationOverrun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   episodeId: string | undefined,
 ): void {
@@ -1012,7 +1089,7 @@ function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
  * brief 来源的场景根本没有小说，若也要求章节事件，它的第一份文档就永远生成不了；
  * brief 来源的原料是项目简介（`projects.intro`），每轮的项目上下文本来就带着它。
  */
-function assertSourceMaterial(db: MarkArtLandDb, projectId: string): void {
+function assertSourceMaterial(db: MuvkaDb, projectId: string): void {
   const project = db
     .select({ projectType: projects.projectType, intro: projects.intro })
     .from(projects)
@@ -1043,7 +1120,7 @@ function assertSourceMaterial(db: MarkArtLandDb, projectId: string): void {
  * 入队时挡住幽灵任务，执行前再跑一次兜底「入队后材料被删」。
  */
 function assertCreativeDocumentPrerequisites(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
 ): void {
@@ -1138,7 +1215,7 @@ function assertCreativeDocumentPrerequisites(
  * 计数类只看行数。
  */
 function isCreativeDocumentEmpty(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
 ): boolean {
@@ -1167,7 +1244,7 @@ function isCreativeDocumentEmpty(
  * （有分镜行但没表文档不算完成）。衍生资产走三分支契约，见下面的注释。
  */
 function isCreativeDocumentComplete(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
   skillOutcome?: unknown,
@@ -1197,7 +1274,7 @@ function isCreativeDocumentComplete(
  * 其余一律 `background_generation_write_out_of_scope`。
  */
 function creativeDocumentWriteGuard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
   kind: string,
@@ -1274,7 +1351,7 @@ function creativeDocumentWriteGuard(
  * 项目级工作区某类正文（trim 后）；没有行或内容为空白都返回空串，
  * 调用方只用空串表示「没有内容」。
  */
-function workspaceContent(db: MarkArtLandDb, projectId: string, kind: string): string {
+function workspaceContent(db: MuvkaDb, projectId: string, kind: string): string {
   return (
     db
       .select({ content: scriptWorkspaces.content })
@@ -1290,7 +1367,7 @@ function workspaceContent(db: MarkArtLandDb, projectId: string, kind: string): s
  * 两者都取不到返回空串。
  */
 function episodeContent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episodeId?: string,
   episodeNumber?: number,
@@ -1315,7 +1392,7 @@ function episodeContent(
 
 /** 某集某类制作工作区正文（trim 后）；没有集 id 视为没有内容，返回空串。 */
 function episodeWorkspaceContent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episodeId: string | undefined,
   kind: string,
@@ -1339,7 +1416,7 @@ function episodeWorkspaceContent(
 
 /** 本集已链接的衍生资产条数（写路径在带 scriptEpisodeId 写入时自动建链）。 */
 function episodeDerivedAssetLinkCount(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episodeId: string | undefined,
 ): number {
@@ -1358,11 +1435,7 @@ function episodeDerivedAssetLinkCount(
 }
 
 /** 本集分镜行数；没有集 id 返回 0（空集视为可生成）。 */
-function storyboardCount(
-  db: MarkArtLandDb,
-  projectId: string,
-  episodeId: string | undefined,
-): number {
+function storyboardCount(db: MuvkaDb, projectId: string, episodeId: string | undefined): number {
   if (!episodeId) return 0;
   return db
     .select({ id: storyboards.id })

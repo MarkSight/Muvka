@@ -11,7 +11,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mediaCandidates, toDataRef, voiceProfiles } from "@markartland/db";
+import { mediaCandidates, toDataRef, voiceProfiles } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeVoiceDb, voiceTask } from "./__fixtures__/voiceWorkerKit";
@@ -38,14 +38,14 @@ vi.mock("./outboundPolicy", () => {
 import { runVoiceClonePrepare } from "./workers";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-voice-clone-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 const CLONE_MODEL = encodeModelRef("qwen3-tts-base-local", "Qwen3-TTS-12Hz-1.7B-Base");
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 beforeEach(() => {

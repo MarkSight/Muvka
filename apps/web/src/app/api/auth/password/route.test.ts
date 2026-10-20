@@ -4,7 +4,7 @@ import {
   LOGIN_ATTEMPT_WINDOW_MS,
   clientIp,
 } from "@/lib/server/requestSecurity";
-import { authSessions } from "@markartland/db";
+import { authSessions } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -120,7 +120,7 @@ it("regression: 并发请求只能在持久预算内执行KDF（2026-09-30）", 
 });
 
 it("稳定用户预算挡住可信代理后的IP轮换和改名", async () => {
-  vi.stubEnv("MARKARTLAND_TRUST_PROXY", "1");
+  vi.stubEnv("MUVKA_TRUST_PROXY", "1");
   for (let index = 0; index < LOGIN_ATTEMPT_LIMIT; index++)
     await patch("wrong-password", `192.0.2.${index + 1}`);
   mocks.currentUser.mockResolvedValue({ ...(await mocks.currentUser()), name: "renamed-user" });

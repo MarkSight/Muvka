@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MarkArtLandDb, assets, projects } from "@markartland/db";
+import { type MuvkaDb, assets, projects } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,13 +30,13 @@ const put = (projectId: string, body: unknown) =>
     }),
     ctx(projectId),
   );
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 const narrator = (projectId = "prj_1") =>
   db.select().from(projects).where(eq(projects.id, projectId)).get()?.narratorVoiceProfileId;
 
 describe("PUT narrator-voice", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

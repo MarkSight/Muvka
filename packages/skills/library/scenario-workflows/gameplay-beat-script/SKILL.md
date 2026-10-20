@@ -1,7 +1,7 @@
 ---
 name: gameplay-beat-script
 description: Write one shootable gameplay beat script for a game video from the blueprint and content strategy: shot-level beats, actions, UI cues, and audio anchors.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn(), holder: { db: null as unknown } }));
@@ -18,7 +18,7 @@ const owner = {
   source: "api" as const,
   operationId: "op",
 };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 let compilationId: string;
 
 describe("DELETE delivery/compilations/[compilationId]/members/[episodeId]", () => {

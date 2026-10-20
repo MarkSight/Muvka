@@ -6,7 +6,7 @@ import {
   writeGenerationBarMemory,
 } from "@/lib/client/generationBarState";
 import { applyNegativePrompt, reviewSliceView } from "@/lib/client/usePromptEnhancement";
-import { splitNegativeSegment } from "@markartland/shared";
+import { splitNegativeSegment } from "@muvka/shared";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";

@@ -24,7 +24,7 @@
  *      必须同时补字典，否则该测试失败。
  */
 import { createHash } from "node:crypto";
-import { type MarkArtLandDb, mediaCandidates, videoCandidates, videoTracks } from "@markartland/db";
+import { type MuvkaDb, mediaCandidates, videoCandidates, videoTracks } from "@muvka/db";
 import {
   GENERATION_SNAPSHOT_KEYS,
   type GenerationSnapshot,
@@ -32,7 +32,7 @@ import {
   type MaterialModality,
   type MaterialSemanticRole,
   canonicalJsonStringify,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import {
   type ContinuityReferenceFact,
@@ -817,7 +817,7 @@ type FrozenRequestLoad = { found: FrozenRequest } | { missing: ContinuityStalene
  * 读取一条图片候选的冻结请求；按 projectId 隔离，行不存在返回 `missing`。
  */
 function mediaCandidateFrozenRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   candidateId: string,
 ): FrozenRequestLoad {
@@ -859,7 +859,7 @@ function mediaCandidateFrozenRequest(
  * 兜底 prompt 传空串：视频快照自带 `prompt.final`，空串只在快照没带 prompt 时当兜底值。
  */
 function videoCandidateFrozenRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   candidateId: string,
 ): FrozenRequestLoad {
@@ -904,7 +904,7 @@ function noSnapshotForTarget(target: ContinuityStalenessNode): FrozenRequestLoad
  * 一条都没有时返回无快照请求，结果是 `no_snapshot`（`unverifiable`），而不是 fresh。
  */
 function selectedStoryboardCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string,
 ): FrozenRequestLoad {
@@ -933,7 +933,7 @@ function selectedStoryboardCandidate(
  * 轨道行不存在返回 `missing`；选中候选读不到（已被删）会退回后两级，而不是把整条轨判成不存在。
  */
 function trackFrozenRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   videoTrackId: string,
 ): FrozenRequestLoad {
@@ -983,7 +983,7 @@ function trackFrozenRequest(
  * trackId），对不上按 `missing` 处理，避免把别的目标的快照当成这个目标的证据。
  */
 function loadFrozenRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ContinuityStalenessTarget,
 ): FrozenRequestLoad {
@@ -1023,7 +1023,7 @@ function loadFrozenRequest(
  * 负责，不在这里阻断，材料照常返回给比较。
  */
 function currentMaterialsForClosure(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   closure: NonNullable<FrozenRequest["closure"]>,
 ): { materials: ContinuityCurrentMaterial[]; found: boolean } {
@@ -1107,7 +1107,7 @@ function knownSnapshotJson(raw: string): string | null {
  * 不符）、`closure_unavailable`（目标种类没有上游闭包）。校验通过后在比较结果上补出行级指纹是否匹配。
  */
 export function resolveContinuityStaleness(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveContinuityStalenessInput,
 ): ContinuityStalenessComparison {
   const loaded = loadFrozenRequest(db, input.projectId, input.target);

@@ -7,14 +7,14 @@
  *
  * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  */
-import { type MarkArtLandDb, eq, skillRoutes } from "@markartland/db";
+import { type MuvkaDb, eq, skillRoutes } from "@muvka/db";
 import {
   SKILL_ROUTE_DIMENSIONS,
   type SkillRouteRow,
   type SkillRouteUpsert,
   newId,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { skillSource } from "../skills";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { effectiveSkillRoutes } from "./resolver";
@@ -43,7 +43,7 @@ export interface SkillRouteSummary {
 }
 
 /** 列出全部生效行并按 slot、id 排序；`overridden` 用于界面显示「恢复内置」。 */
-export function listSkillRouteSummaries(db: MarkArtLandDb): SkillRouteSummary[] {
+export function listSkillRouteSummaries(db: MuvkaDb): SkillRouteSummary[] {
   const builtinIds = new Set(BUILTIN_SKILL_ROUTES.map((row) => row.id));
   const dbIds = new Set(
     db
@@ -69,7 +69,7 @@ export function listSkillRouteSummaries(db: MarkArtLandDb): SkillRouteSummary[] 
  * `enabled` 为 false 的行跳过冲突检查（禁用行不参与匹配）。
  */
 export function saveSkillRoute(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: SkillRouteUpsert & { id?: string },
 ): { row: SkillRouteRow } | SkillRouteConfigError {
   const declaration = SKILL_ROUTE_SLOT_DECLARATIONS[input.slot];
@@ -145,7 +145,7 @@ export function saveSkillRoute(
  * `reset: true` 表示删的是内置覆盖行（界面据此回到内置值）；id 既非内置也不存在时返回 `skill_route_not_found`。
  */
 export function deleteSkillRoute(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
 ): { reset: boolean } | SkillRouteConfigError {
   const existing = db.select().from(skillRoutes).where(eq(skillRoutes.id, id)).get();
@@ -158,7 +158,7 @@ export function deleteSkillRoute(
 }
 
 /** id 是否是已知行：内置表里有，或 DB 里已存在。用于区分「覆盖」与「指向不存在的行」。 */
-function isKnownRouteId(db: MarkArtLandDb, id: string): boolean {
+function isKnownRouteId(db: MuvkaDb, id: string): boolean {
   if (BUILTIN_SKILL_ROUTES.some((row) => row.id === id)) return true;
   return !!db.select({ id: skillRoutes.id }).from(skillRoutes).where(eq(skillRoutes.id, id)).get();
 }

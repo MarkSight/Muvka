@@ -20,8 +20,8 @@ import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/ta
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { syncTrackReferences } from "@/lib/server/trackReferenceSync";
 import { resolveJobProvider } from "@/lib/server/workers";
-import { storyboards, videoTracks } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { storyboards, videoTracks } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

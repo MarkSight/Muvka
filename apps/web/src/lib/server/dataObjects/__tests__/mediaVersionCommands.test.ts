@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   generationAttempts,
   generationEvents,
@@ -10,8 +10,8 @@ import {
   mediaAssetVersions,
   runMigrations,
   users,
-} from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES } from "@markartland/providers";
+} from "@muvka/db";
+import { MINIMAX_GENERATION_PROFILES } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { createCreationThread } from "../creationThreadCommands";
@@ -34,20 +34,20 @@ const DRIZZLE_DIR = fileURLToPath(
 /** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedUser(db: MarkArtLandDb): void {
+function seedUser(db: MuvkaDb): void {
   db.insert(users)
     .values({ id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 })
     .run();
 }
 
 function seedVersion(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
   overrides: Partial<typeof mediaAssetVersions.$inferInsert> = {},
 ): void {
@@ -66,7 +66,7 @@ function seedVersion(
     .run();
 }
 
-function seedReadyRequest(db: MarkArtLandDb): {
+function seedReadyRequest(db: MuvkaDb): {
   requestId: string;
   attemptId: string;
 } {

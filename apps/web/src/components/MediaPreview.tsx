@@ -20,8 +20,8 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMediaSound } from "@/lib/mediaSound/provider";
-import { formatDuration } from "@markartland/shared/mediaFormat";
-import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
+import { formatDuration } from "@muvka/shared/mediaFormat";
+import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,

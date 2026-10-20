@@ -1,5 +1,5 @@
-import type { MarkArtLandDb } from "@markartland/db";
-import { storyboards } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
+import { storyboards } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn(), holder: { db: null as unknown } }));
@@ -12,7 +12,7 @@ import { GET } from "./route";
 const ctx = (projectId: string, assetId: string) => ({
   params: Promise.resolve({ projectId, assetId }),
 });
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function shot(id: string, projectId: string, lines: string[], audioPath: string | null) {
   db.insert(storyboards)

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   deliveryVariantGroups,
   deliveryVariantMembers,
@@ -8,8 +8,8 @@ import {
   runMigrations,
   tasks,
   users,
-} from "@markartland/db";
-import type { CreativeTags } from "@markartland/shared";
+} from "@muvka/db";
+import type { CreativeTags } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -42,7 +42,7 @@ const context = {
   operationId: "delivery-variants-integration",
 };
 
-function dbFixture(): MarkArtLandDb {
+function dbFixture(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationFolder);
   db.insert(users)
@@ -78,7 +78,7 @@ function member(candidateId: string, axisValue: string, extra: Record<string, un
   };
 }
 
-function passingGate(db: MarkArtLandDb, candidateId: string, fingerprint = "source-v1"): string {
+function passingGate(db: MuvkaDb, candidateId: string, fingerprint = "source-v1"): string {
   const created = createOrReuseDeliveryGateRun(db, context, {
     candidateKind: "promo_hook",
     candidateId,
@@ -98,7 +98,7 @@ function passingGate(db: MarkArtLandDb, candidateId: string, fingerprint = "sour
   return created.value.id;
 }
 
-function hookScope(db: MarkArtLandDb) {
+function hookScope(db: MuvkaDb) {
   return {
     db,
     context,

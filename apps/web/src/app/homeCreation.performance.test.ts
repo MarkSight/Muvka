@@ -1,13 +1,13 @@
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   generationRequests,
   mediaAssetVersions,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   createCreationThread,
@@ -42,7 +42,7 @@ const REQUEST_COUNT = 500;
 /** 设计文档给出的规模预算：1000 个媒体版本。 */
 const VERSION_COUNT = 1000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   // 每用例一份新库，避免上一条用例的行数或游标残留影响断言。
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
@@ -54,7 +54,7 @@ function makeDb(): MarkArtLandDb {
  * 请求与版本直接用 SQL 批量插，绕开命令层——这里要的是行数，不是写入路径的行为。
  * 不建任何 scope membership，所以「资产页为空」是预期结果，验的是查询没有退化成整表扫描。
  */
-function seedScale(db: MarkArtLandDb): { threadId: string } {
+function seedScale(db: MuvkaDb): { threadId: string } {
   db.insert(users).values({ id: "usr_1", name: "Alice", passwordHash: "h", createdAt: T0 }).run();
   const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
   if (!thread.ok) throw new Error("thread setup failed");

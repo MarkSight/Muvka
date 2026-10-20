@@ -15,7 +15,7 @@ import {
   createProductionServices,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type PlanProposal,

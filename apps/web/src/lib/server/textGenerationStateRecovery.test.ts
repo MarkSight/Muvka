@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { chapters, createDb, novels, projects, runMigrations, tasks, users } from "@markartland/db";
+import { chapters, createDb, novels, projects, runMigrations, tasks, users } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
 

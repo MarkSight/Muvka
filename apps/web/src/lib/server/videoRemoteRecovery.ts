@@ -23,14 +23,14 @@ import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   comfyApiFiles,
   eq,
   materializeForProvider,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   AsyncJobPendingError,
   AsyncJobPollError,
@@ -38,14 +38,9 @@ import {
   isVendorVideoTransport,
   pollVendorVideoJob,
   providerBaseUrl,
-} from "@markartland/providers";
-import type { ProviderConfig } from "@markartland/shared";
-import {
-  GenerationSnapshotSchema,
-  computeSnapshotCanonicalHash,
-  newId,
-  now,
-} from "@markartland/shared";
+} from "@muvka/providers";
+import type { ProviderConfig } from "@muvka/shared";
+import { GenerationSnapshotSchema, computeSnapshotCanonicalHash, newId, now } from "@muvka/shared";
 import { desc, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import {
   type ComfyReconcileResult,
@@ -113,7 +108,7 @@ const ABSENT_CONFIRMATIONS = 2;
  * 不传就表示这次生成不走账本。
  */
 export function createVideoGenerationCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     projectId: string;
@@ -152,7 +147,7 @@ export function createVideoGenerationCandidate(
  * 这类候选没有远端任务，恢复扫描不会碰它。返回新候选 id。
  */
 export function recordVideoLipsyncCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId: string;
     trackId: string;
@@ -187,7 +182,7 @@ export function recordVideoLipsyncCandidate(
  * `succeeded` 远端态；同时把 `recoveryState` 归零、清掉错误原因。
  */
 export function completeVideoCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   input: { filePath: string; remoteSubmitted: boolean },
 ) {
@@ -204,7 +199,7 @@ export function completeVideoCandidate(
 }
 
 /** 把候选置为失败终态，记下原因，并把 `remoteState` 一并写成 failed。 */
-export function failVideoCandidate(db: MarkArtLandDb, candidateId: string, reason: string) {
+export function failVideoCandidate(db: MuvkaDb, candidateId: string, reason: string) {
   db.update(videoCandidates)
     .set({ state: "failed", errorReason: reason, remoteState: "failed" })
     .where(eq(videoCandidates.id, candidateId))
@@ -216,7 +211,7 @@ export function failVideoCandidate(db: MarkArtLandDb, candidateId: string, reaso
  *
  * 行没了，远端晚到的结果就不会复活它：恢复扫描只处理存在的候选，找不到轨道时也会忽略。
  */
-export function discardVideoCandidate(db: MarkArtLandDb, candidateId: string) {
+export function discardVideoCandidate(db: MuvkaDb, candidateId: string) {
   db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
 }
 
@@ -336,7 +331,7 @@ export function verifyFrozenVideoSnapshot(
  * `generationSnapshotRef`——传 undefined 时不改写，传 null 会把旧快照清掉，所以只在首次提交时调。
  */
 export function markVideoRemoteSubmissionStarted(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { candidateId: string; providerId: string; model: string },
 ): void {
   db.transaction((tx) => {
@@ -400,7 +395,7 @@ export function markVideoRemoteSubmissionStarted(
  * 向网关对账，对账不出结论、超过 `SUBMISSION_UNKNOWN_TIMEOUT_MS` 才转人工。
  */
 export function markVideoRemoteSubmissionUnconfirmed(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { candidateId: string; reason: string },
 ): void {
   db.update(videoCandidates)
@@ -416,7 +411,7 @@ export function markVideoRemoteSubmissionUnconfirmed(
 
 /** 将提交前的未知检查点推进到已受理；迟到回执保留其他终态，不复活取消的候选。 */
 export function markVideoRemoteSubmitted(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     candidateId: string;
     taskId: string;
@@ -460,7 +455,7 @@ export function markVideoRemoteSubmitted(
  * 取消语义只影响自动选中，不影响是否继续回收。
  */
 export function markVideoRemoteAwaitingRecovery(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     candidateId: string;
     state: "remote_pending" | "abandoned_pending";
@@ -489,7 +484,7 @@ export function markVideoRemoteAwaitingRecovery(
  * 轨道状态不由这里改，由调用方另行 `transitionTrackGeneration`。
  */
 export function markVideoRemoteUnknownReceipt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     candidateId: string;
     reason?: string;
@@ -536,7 +531,7 @@ export interface VideoRemoteRecoveryResult {
  * 通过 `onCandidateChange` 通知调用方（pending 不通知，避免每轮都推变更）。
  */
 export async function recoverVideoRemoteResults(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options: {
     /** 本轮基准时刻，epoch ms；缺省取当前时间。 */
     nowMs?: number;
@@ -618,7 +613,7 @@ export async function recoverVideoRemoteResults(
 }
 
 /** 取 ComfyUI 候选的网关地址；候选不属于 ComfyUI（或解析不到）返回 null。口径同 `pollRemoteCandidate`。 */
-function resolveComfyBaseUrlForCandidate(db: MarkArtLandDb, candidate: Candidate): string | null {
+function resolveComfyBaseUrlForCandidate(db: MuvkaDb, candidate: Candidate): string | null {
   const providerId = candidate.remoteProviderId;
   if (!providerId) return null;
   const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
@@ -637,7 +632,7 @@ function recordedAbsentCount(reason: string | null): number {
 
 /** 对账命中：写回作业号，候选转 `remote_pending` 交常规恢复轮询。 */
 function markSubmissionFound(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   promptId: string,
   timestamp: number,
@@ -658,7 +653,7 @@ function markSubmissionFound(
 
 /** 连续确认网关里没有该提交：候选标「未受理」（failed + `remoteState = not_accepted`）。 */
 function markSubmissionNotAccepted(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   absent: number,
   timestamp: number,
@@ -678,7 +673,7 @@ function markSubmissionNotAccepted(
 
 /** 记一次 absent 并退避一个恢复周期（连续计数写在 errorReason 的对账标记里）。 */
 function recordSubmissionAbsent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   absent: number,
   timestamp: number,
@@ -714,7 +709,7 @@ export type ResumeReconcileVerdict =
  * 候选不是「无作业号的 submission_unknown」时不写任何东西：已有作业号返回 found，其余返回 blocked。
  */
 export async function reconcileUnconfirmedSubmissionForResume(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   options: { nowMs?: number; reconcile?: typeof reconcileComfySubmission } = {},
 ): Promise<ResumeReconcileVerdict> {
@@ -776,7 +771,7 @@ export async function reconcileUnconfirmedSubmissionForResume(
  * 其他 provider 没有对账能力，保持旧规则：从最近轮询起满上限直接转 blocked 交人工。
  */
 async function processSubmissionUnknownRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     timestamp: number;
     limit: number;
@@ -892,7 +887,7 @@ async function processSubmissionUnknownRows(
  * 不打断正在跑的那一轮（进程退出时允许最后一轮收尾）。
  */
 export function startVideoRemoteRecoveryLoop(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options: {
     /** tick 间隔，单位 ms；缺省 `RECOVERY_INTERVAL_MS`。 */
     intervalMs?: number;
@@ -939,7 +934,7 @@ export function startVideoRemoteRecoveryLoop(
  * 落库（轨道还没有选中候选、也没有成功过时才推 recover）→ 事务外按原预留结算。
  */
 async function recoverOneVideoCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidate: Candidate,
   timestamp: number,
   updateTrackLifecycle = true,
@@ -1217,7 +1212,7 @@ async function recoverOneVideoCandidate(
  * 局限：多镜头任务中途失败、只创建过第一个镜头候选时，第一个镜头会被当成整轨。
  */
 function resolveIngestWholeTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidate: Candidate,
 ): { wholeTrack: boolean; assumed: boolean } {
   const reference = candidate.billingReference;
@@ -1241,7 +1236,7 @@ function resolveIngestWholeTrack(
 
 /** 旧 worker 重跑只查询自己持久化的候选，不扫描其他任务，也不创建新的远端作业。 */
 export async function recoverVideoCandidateForTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     candidateId: string;
     projectId: string;
@@ -1279,7 +1274,7 @@ export async function recoverVideoCandidateForTask(
  * `hasNativeAudio` 是「结果里应有音轨」的预期，见各分支注释。
  */
 async function pollRemoteCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   providerId: string,
   ownerId: string | null,
   model: string | null,
@@ -1374,7 +1369,7 @@ async function pollRemoteCandidate(
  * 为 false 有两种可能：没校验，或校验了没找到音轨；看 `audioMissing` 才分得清。
  */
 async function storeRemoteAssetWithAudioValidation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   resultUrl: string,
   allowedPrivateOrigins: string[],
   hasNativeAudio: boolean | undefined,
@@ -1454,7 +1449,7 @@ async function validateAudioTrack(
  * 换一个可下载地址。
  */
 function blockCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   candidateId: string,
   reason: string,
@@ -1475,10 +1470,7 @@ function blockCandidate(
  * 找出恢复轮询要用的 ComfyUI workflow JSON：优先按 model ref 里的 `comfyui-video:<id>` 定位，
  * 找不到就退回最近创建的 `kind = "video"` workflow；一条都没有时抛错。
  */
-function resolveComfyWorkflowForRecovery(
-  db: MarkArtLandDb,
-  modelRef?: string | null,
-): { json: string } {
+function resolveComfyWorkflowForRecovery(db: MuvkaDb, modelRef?: string | null): { json: string } {
   const workflowFileId = modelRef?.match(/^comfyui-video:(.+)$/)?.[1];
   if (workflowFileId) {
     const selected = db
@@ -1508,7 +1500,7 @@ function resolveComfyWorkflowForRecovery(
  * 支持这种查询也未核实；当前也没有生产调用方（恢复扫描自己处理 unknown 行）。
  */
 export async function recoverSubmissionUnknownCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidateId: string,
   timestamp?: number,
 ): Promise<"recovered" | "blocked" | "ignored"> {

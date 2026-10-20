@@ -1,6 +1,6 @@
 # Project System Definition
 
-This document is the permanent reference for MarkArtLand's project model. It
+This document is the permanent reference for Muvka's project model. It
 records the corrected relationship between project, novel, script, episodes,
 and assets, using an external reference model as the baseline.
 
@@ -36,7 +36,7 @@ and mode settings for image and video generation.
 This means project settings are not incidental UI preferences. They are global
 creative and production constraints for the whole comic drama.
 
-## MarkArtLand Target Model
+## Muvka Target Model
 
 The corrected model is:
 

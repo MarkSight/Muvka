@@ -13,9 +13,9 @@
  * @see docs/designs/2026-09-11-api-billing-roles.md（D-005、D-007、D-008）
  */
 
-import { type MarkArtLandDb, eq, projects, settings, users } from "@markartland/db";
-import { OpenAiImageRejectedError } from "@markartland/providers";
-import { newId, now } from "@markartland/shared";
+import { type MuvkaDb, eq, projects, settings, users } from "@muvka/db";
+import { OpenAiImageRejectedError } from "@muvka/providers";
+import { newId, now } from "@muvka/shared";
 import { z } from "zod";
 import { ComfySubmissionError, submissionFailureReleasesReservation } from "./comfySubmissionError";
 import { isLocalEdition } from "./deployment";
@@ -128,7 +128,7 @@ export function paymentOrderReference(orderId: string): string {
 }
 const CONFIG_KEY = "commerce.config.v1";
 /** 读 settings 里的版本化配置；没有该行时返回默认配置，行内容损坏会抛 zod/JSON 错而不是静默降级。 */
-export function commerceConfig(db: MarkArtLandDb): CommerceConfiguration {
+export function commerceConfig(db: MuvkaDb): CommerceConfiguration {
   const row = db.select().from(settings).where(eq(settings.key, CONFIG_KEY)).get();
   return CommerceConfig.parse(row ? JSON.parse(row.value) : DEFAULT_COMMERCE_CONFIG);
 }
@@ -136,7 +136,7 @@ export function commerceConfig(db: MarkArtLandDb): CommerceConfiguration {
  * 保存新配置：版本必须恰好是当前版本 + 1，否则抛 `version_conflict`（乐观并发，不做字段合并）。
  * immediate 事务写入并返回解析后的配置。
  */
-export function saveCommerceConfig(db: MarkArtLandDb, raw: unknown) {
+export function saveCommerceConfig(db: MuvkaDb, raw: unknown) {
   const value = CommerceConfig.parse(raw);
   return db.$client
     .transaction(() => {
@@ -168,13 +168,13 @@ export interface LedgerRow {
   created_at: number;
 }
 /** 按唯一 reference 查一行凭证；查不到返回 `undefined`（不抛错）。 */
-function receipt(db: MarkArtLandDb, reference: string): LedgerRow | undefined {
+function receipt(db: MuvkaDb, reference: string): LedgerRow | undefined {
   return db.$client.prepare("SELECT * FROM credit_ledger WHERE reference=?").get(reference) as
     | LedgerRow
     | undefined;
 }
 /** 追加一行凭证，只写不查重；幂等由调用方负责（先 {@link receipt} 查再追加），`id`/`created_at` 在这里生成。 */
-function append(db: MarkArtLandDb, row: Omit<LedgerRow, "id" | "created_at">) {
+function append(db: MuvkaDb, row: Omit<LedgerRow, "id" | "created_at">) {
   db.$client
     .prepare(
       "INSERT INTO credit_ledger (id,user_id,delta,kind,reference,actor_id,reason,metadata,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -192,7 +192,7 @@ function append(db: MarkArtLandDb, row: Omit<LedgerRow, "id" | "created_at">) {
     );
 }
 /** 当前可用余额 = 该用户全部凭证的 `delta` 之和，单位积分；一行都没有时为 0。 */
-export function balance(db: MarkArtLandDb, userId: string): number {
+export function balance(db: MuvkaDb, userId: string): number {
   return (
     db.$client
       .prepare("SELECT COALESCE(SUM(delta),0) AS total FROM credit_ledger WHERE user_id=?")
@@ -206,7 +206,7 @@ export function balance(db: MarkArtLandDb, userId: string): number {
  * `tier` 在计划行缺失或已过期时降为 `free`，但已发余额保留——过期不退货；
  * `expires_at === null` 表示永不过期。用户不存在抛 `not_found`。
  */
-export function accountCommerce(db: MarkArtLandDb, userId: string) {
+export function accountCommerce(db: MuvkaDb, userId: string) {
   const user = db.select().from(users).where(eq(users.id, userId)).get();
   if (!user) throw new Error("not_found");
   const plan = db.$client
@@ -220,7 +220,7 @@ export function accountCommerce(db: MarkArtLandDb, userId: string) {
   };
 }
 /** 该用户最近的账本行，按 `created_at` 倒序、`id` 倒序，一页 50 条；`offset` 是分页游标。 */
-export function accountLedger(db: MarkArtLandDb, userId: string, offset = 0) {
+export function accountLedger(db: MuvkaDb, userId: string, offset = 0) {
   return db.$client
     .prepare(
       "SELECT * FROM credit_ledger WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET ?",
@@ -248,7 +248,7 @@ export const AccountAdjustment = z
  * metadata 不同抛 `idempotency_conflict`。写入的是差额凭证（目标值减当前聚合），历史不被改写；
  * 用户不存在由 `accountCommerce` 抛 `not_found`。
  */
-export function adjustAccount(db: MarkArtLandDb, actorId: string, raw: unknown) {
+export function adjustAccount(db: MuvkaDb, actorId: string, raw: unknown) {
   const input = AccountAdjustment.parse(raw);
   return db.$client
     .transaction(() => {
@@ -322,7 +322,7 @@ export interface Reservation {
  * 余额不足 → `insufficient_credits`。
  * 余额检查与追加凭证在同一个 immediate 事务里，防并发超支。
  */
-export function reserveCredits(db: MarkArtLandDb, raw: BillingInput): Reservation | null {
+export function reserveCredits(db: MuvkaDb, raw: BillingInput): Reservation | null {
   const input = BillingRequest.parse(raw);
   const userId = db.select().from(projects).where(eq(projects.id, input.projectId)).get()?.userId;
   if (!userId) throw new Error("billing_owner_missing");
@@ -373,7 +373,7 @@ export function reserveCredits(db: MarkArtLandDb, raw: BillingInput): Reservatio
  * 传 actor 与理由，记进凭证。
  */
 export function settleCredits(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   reservation: Reservation | null,
   units: number,
   failed = false,
@@ -462,7 +462,7 @@ function confirmedRejection(error: unknown): boolean {
  * `uncertain` 并保留预占，然后把原错误抛给调用方。
  */
 export async function withCreditCharge<T>(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   raw: BillingInput,
   operation: () => Promise<T>,
   actualUnits: (value: T) => number | null = () => raw.maxUnits,
@@ -527,7 +527,7 @@ export async function withCreditCharge<T>(
  * 任务还在 pending/running/queued 时不许动——它随时可能正常结算；否则满足任一即可：已有
  * `:uncertain` 凭证、任务已 failed/cancelled、或预占已超过 24 小时（时间兜底，防任务行被清后永远卡住）。
  */
-function canReconcile(db: MarkArtLandDb, row: LedgerRow): boolean {
+function canReconcile(db: MuvkaDb, row: LedgerRow): boolean {
   const reservation = JSON.parse(row.metadata) as Reservation;
   const task = reservation.input.taskId
     ? (db.$client.prepare("SELECT state FROM tasks WHERE id=?").get(reservation.input.taskId) as
@@ -545,7 +545,7 @@ function canReconcile(db: MarkArtLandDb, row: LedgerRow): boolean {
  * 当前可对账的未结算预占：`kind='reserve'` 且没有对应的 `:settle` 行（拼 `:settle` 前先去掉
  * `:reserve` 这 8 个字符），最多查 500 条，再按 {@link canReconcile} 过滤。
  */
-export function pendingReservations(db: MarkArtLandDb): LedgerRow[] {
+export function pendingReservations(db: MuvkaDb): LedgerRow[] {
   const rows = db.$client
     .prepare(
       "SELECT r.* FROM credit_ledger r LEFT JOIN credit_ledger s ON s.reference=substr(r.reference,1,length(r.reference)-8)||':settle' WHERE r.kind='reserve' AND s.id IS NULL ORDER BY r.created_at LIMIT 500",
@@ -566,7 +566,7 @@ export const Reconciliation = z
  * 管理员对一个未结算预占做最终结算：预占行不存在抛 `not_found`，仍不满足对账条件抛
  * `billing_request_active`；结算走 {@link settleCredits}，actor 与理由记进凭证。
  */
-export function reconcileReservation(db: MarkArtLandDb, actorId: string, raw: unknown) {
+export function reconcileReservation(db: MuvkaDb, actorId: string, raw: unknown) {
   const input = Reconciliation.parse(raw);
   return db.$client
     .transaction(() => {
@@ -591,12 +591,7 @@ export function reconcileReservation(db: MarkArtLandDb, actorId: string, raw: un
  *
  * 同一 task 匹配到多条未结算预占时抛 `ambiguous_recovery_charge`（不猜哪一条）；没有匹配则什么都不做。
  */
-export function settleRecoveredMedia(
-  db: MarkArtLandDb,
-  taskId: string,
-  result: string,
-  units: number,
-) {
+export function settleRecoveredMedia(db: MuvkaDb, taskId: string, result: string, units: number) {
   const rows = db.$client
     .prepare(
       "SELECT r.* FROM credit_ledger r LEFT JOIN credit_ledger s ON s.reference=substr(r.reference,1,length(r.reference)-8)||':settle' WHERE r.kind='reserve' AND s.id IS NULL AND json_extract(r.metadata,'$.input.taskId')=?",
@@ -612,7 +607,7 @@ export function settleRecoveredMedia(
  * 没预占过（个人或无限账号）或已经结算过的都是空操作。
  */
 export function settleRecoveredRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   requestId: string,
   result: string,
   units: number,

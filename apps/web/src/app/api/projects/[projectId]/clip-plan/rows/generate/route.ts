@@ -16,7 +16,7 @@ import {
 } from "@/lib/server/creativeDocumentTasks";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { PROMO_CLIP_PLAN_MAX_COUNT, PROMO_CLIP_PLAN_MIN_COUNT } from "@markartland/shared";
+import { PROMO_CLIP_PLAN_MAX_COUNT, PROMO_CLIP_PLAN_MIN_COUNT } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

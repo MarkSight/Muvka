@@ -10,14 +10,14 @@
  * @see docs/designs/2026-09-21-api-connections-design.md（D-006）
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   modelBindings,
   personalProviderDefinitions,
   providerConfigs,
   providerFileReferences,
   tasks,
-} from "@markartland/db";
-import { ACTIVE_GENERATION_STATES } from "@markartland/shared";
+} from "@muvka/db";
+import { ACTIVE_GENERATION_STATES } from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
 
 /** 被保护的引用类别：默认模型 / 项目或全局绑定 / 活动任务 / 外部文件。 */
@@ -66,7 +66,7 @@ interface SettingsRow {
  * 直接读库是为了不依赖 `personalModels.ts` 的写入路径，同时看到全部 kind 的默认值——包括本次要删的
  * 不是的那个 kind。没有这一行返回 `undefined`。
  */
-function readPersonalDefaults(db: MarkArtLandDb, userId: string): SettingsRow | undefined {
+function readPersonalDefaults(db: MuvkaDb, userId: string): SettingsRow | undefined {
   return db.$client
     .prepare("SELECT key, value FROM settings WHERE key = ?")
     .get(`personal_model_defaults:${userId}`) as SettingsRow | undefined;
@@ -79,7 +79,7 @@ function readPersonalDefaults(db: MarkArtLandDb, userId: string): SettingsRow | 
  * 只读，不抛业务错误：任务/绑定/文件三类各自按 providerId 与 owner 归属匹配，返回空数组表示可以删。
  */
 export function providerReferencesForConnection(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { ownerId: string | null; providerId: string },
 ): ProviderReferenceSummary {
   const references: ProviderReference[] = [];
@@ -205,7 +205,7 @@ function taskReferencesProvider(model: string | null, providerId: string): boole
  * 这个 id 是不是用户自建定义。删除路由用它区分两种动作：清掉内置 provider 的个人连接，还是删掉
  * 自己建的定义。只按 id 查，不校验归属——调用方已经限定在自己的 scope 内。
  */
-export function isPersonalProviderId(db: MarkArtLandDb, providerId: string): boolean {
+export function isPersonalProviderId(db: MuvkaDb, providerId: string): boolean {
   return Boolean(
     db
       .select({ id: personalProviderDefinitions.id })

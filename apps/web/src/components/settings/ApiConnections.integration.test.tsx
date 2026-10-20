@@ -4,7 +4,7 @@ import { GET as GET_MODELS } from "@/app/api/me/providers/[providerId]/models/ro
 import { DELETE, PUT } from "@/app/api/me/providers/[providerId]/route";
 import { GET as GET_ALL, POST } from "@/app/api/me/providers/route";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   modelBindings,
   personalProviderDefinitions,
@@ -12,7 +12,7 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,7 +38,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const state: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   userId: string | null;
   fetchStatus: number;
   fetchBody: unknown;

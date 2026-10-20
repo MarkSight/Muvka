@@ -10,7 +10,7 @@
  * 注释里不得出现调用形态的表写入。
  */
 
-import { type ProjectChange, collectProjectChanges } from "@markartland/shared";
+import { type ProjectChange, collectProjectChanges } from "@muvka/shared";
 
 /** 发起操作的类别，用于审计与策略判断。 */
 export type OperationActor = "user" | "agent" | "worker" | "system";

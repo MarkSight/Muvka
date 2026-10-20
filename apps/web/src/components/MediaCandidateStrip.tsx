@@ -6,9 +6,8 @@
  * UI owner：候选的排列、选中环；单张的画面呈现归 `MediaPreview`，分区与显隐判据归
  * `mediaCandidateStripModel.ts`（本组件只调 `partitionCandidates`/`shouldRenderCandidateStrip`）。
  * 数据通道：`candidates` 由调用方从候选查询或流式接口拿到，不缓存；单张「采用」交给 `onSelect`，
- * 只有两个动作由本组件自己发请求——「全部采用最新候选」（逐个 POST `select`，带 confirmed）与
- * 「人工批准为关键帧」（POST `gate-decision`），成功后失效带本项目 id 的查询让宿主重取。
- * 渲染状态：整条可能不渲染（单个成片已采用且门禁已有证据、无回填入口时；已采用但门禁未检查的分镜图仍开条，给出人工批准入口）；
+ * 本组件发起批量采用、人工批准与确认后删除图片；成功后失效带本项目 id 的查询让宿主重取。
+ * 渲染状态：图片保留删除入口；唯一视频已采用且无回填入口时可隐藏；分镜图保留人工批准入口。
  * 失败候选不占格子，失败详情（条数、原因）不在条上呈现，由任务中心按任务显示
  * （2026-10-09 生成失败详情收敛到任务中心 D-002）；有可采用候选但都未采用时顶部显示「选择一张采用」引导；
  * 候选带 `gateStatus` 时每张下方显示门禁状态（通过 / 人工批准 / 未检查）。
@@ -19,12 +18,13 @@
  * `onPreview` 的判空调用与 i18n 文案引用（`t.candidateAdopt`、`t.backfillCandidate`、`t.selected`）；
  * `visible` 的两处映射各有且只有一次。
  */
+import { useConfirm } from "@/components/ConfirmDialog";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   adoptCandidatesSequentially,
@@ -72,7 +72,7 @@ const SIZES: Record<"sm" | "md", number> = { sm: 72, md: 104 };
  * 缩略图固定尺寸（不会在宽面板里被撑大），选中态画在缩略图自己身上（环 + 勾选角标）。
  * 音频没有有意义的缩略图，改成整宽的播放器列表。
  * 失败候选不给格子也不给摘要行：一次烧掉十几次尝试不渲染空框，失败原因去任务中心看。
- * `kind === "audio"` 时单选也会显示整条（音频没有宿主主预览），图像/视频则要两张以上才值得开条。
+ * 图片保留单张删除入口，音频单张也展示（没有宿主主预览），视频沿用原显隐判据。
  */
 export function MediaCandidateStrip({
   projectId,
@@ -100,7 +100,8 @@ export function MediaCandidateStrip({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
-  // 两个自发请求成功后让宿主的候选查询重取：宿主的 query key 都带项目 id，但各页写法不同，
+  const { confirm, dialog } = useConfirm();
+  // 自发请求成功后让宿主的候选查询重取：宿主的 query key 都带项目 id，但各页写法不同，
   // 所以按「key 里含项目 id」失效，而不是猜某一页的 key。
   const refresh = () =>
     queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes(projectId) });
@@ -123,13 +124,36 @@ export function MediaCandidateStrip({
     },
     onError: (error) => setMessage(taskSubmissionErrorMessage(error, t)),
   });
+  const deleteImage = useMutation({
+    mutationFn: (candidateId: string) =>
+      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, {
+        method: "DELETE",
+        json: { confirmed: true },
+      }),
+    onSuccess: () => {
+      setMessage(null);
+      return refresh();
+    },
+    onError: () => setMessage(t.candidateDeleteFailed),
+  });
+  /** 确认框说明已采用图片的影响；取消不发请求，失败留在原候选列表重试。 */
+  const removeImage = async (candidate: MediaCandidate) => {
+    const accepted = await confirm({
+      title: t.candidateDeleteImage,
+      message: candidate.selected ? t.candidateDeleteSelectedConfirm : t.candidateDeleteConfirm,
+      confirmLabel: t.candidateDeleteImage,
+      destructive: true,
+    });
+    if (accepted) deleteImage.mutate(candidate.id);
+  };
+  const canDeleteImage = (candidate: MediaCandidate) =>
+    kind === "image" && candidate.state === "succeeded" && !!candidate.filePath;
   // 分区只在候选变化时重算；失败候选在这里被剔除，不进格子也不参与显隐判据。
   const { visible } = useMemo(() => partitionCandidates(candidates), [candidates]);
   const unadopted = needsAdoption(visible);
   // 一个目标一张「最新可采用」；只有两个以上目标都待采用时才值得给批量入口。
   const batchIds = useMemo(() => latestUnadoptedPerTarget(candidates), [candidates]);
-  // 单独的图像/视频候选已经由宿主主预览展示，对比条不再重复；音频例外，它没有主预览。
-  // 但还没采用的单张不在主预览里，必须开条给出「采用」入口。
+  // 唯一图片仍需要候选条提供删除入口；未采用的单张还需要采用入口。
   if (
     !shouldRenderCandidateStrip({
       visibleCount: visible.length,
@@ -137,6 +161,7 @@ export function MediaCandidateStrip({
       hasBackfillEntry: !!onBackfillEntry,
       hasUnadopted: unadopted,
       hasApprovable: kind === "image" && visible.some(canManuallyApprove),
+      hasDeletable: visible.some(canDeleteImage),
     })
   )
     return null;
@@ -285,11 +310,23 @@ export function MediaCandidateStrip({
                   </button>
                 )}
                 {approveButton(candidate)}
+                {canDeleteImage(candidate) && (
+                  <button
+                    type="button"
+                    className="btn-ghost mt-1 w-full justify-center px-1 py-0.5 text-11"
+                    disabled={deleteImage.isPending}
+                    onClick={() => void removeImage(candidate)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    {t.candidateDeleteImage}
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
       )}
+      {dialog}
     </div>
   );
 }

@@ -14,7 +14,7 @@
 
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   characterBios,
   createDb,
@@ -31,14 +31,14 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type CapabilityProfile,
   type MaterialManifest,
   type PlanSlice,
   computeSnapshotCanonicalHash,
-} from "@markartland/shared";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/shared";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,7 +67,7 @@ import {
   runObjectPromptGeneration,
 } from "./promptGeneration";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(process.cwd(), "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -111,7 +111,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function insertEpisode(db: MarkArtLandDb) {
+function insertEpisode(db: MuvkaDb) {
   db.insert(scriptEpisodes)
     .values({
       id: "sep_1",
@@ -799,7 +799,7 @@ describe("regression: 批量生成撰写调用回落到第一个启用 provider 
     llmCall.mockReset();
   });
 
-  function insertCharacter(db: MarkArtLandDb) {
+  function insertCharacter(db: MuvkaDb) {
     db.insert(assets)
       .values({
         id: "ast_1",
@@ -1718,7 +1718,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
 });
 
 describe("走位依赖节点接线 (D-003/D-004, F02-003)", () => {
-  function seedStoryboard(db: MarkArtLandDb, blocking: unknown) {
+  function seedStoryboard(db: MuvkaDb, blocking: unknown) {
     insertEpisode(db);
     db.insert(storyboards)
       .values({
@@ -1783,7 +1783,7 @@ describe("走位依赖节点接线 (D-003/D-004, F02-003)", () => {
 });
 
 describe("D-025 生成前依据预览 (previewObjectPromptBasis)", () => {
-  function seedStoryboard(db: MarkArtLandDb, blocking: unknown) {
+  function seedStoryboard(db: MuvkaDb, blocking: unknown) {
     insertEpisode(db);
     db.insert(storyboards)
       .values({
@@ -2078,5 +2078,86 @@ describe("D-311 角色资产提示词带锚点与设定板标准", () => {
     );
     const input = llmCall.mock.calls[0]?.[0] as { messages: Array<{ content: string }> };
     expect(input.messages[0]?.content ?? "").not.toMatch(/面部特写/);
+  });
+});
+
+describe("regression: 当前智能体从小说页委托服务端改写并保存提示词（2026-10-20）", () => {
+  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
+  it("真实工具调用进入标准队列，worker 按已修改的角色来源保存结果", async () => {
+    const { AgentSession, FrozenPrompt, buildAgentToolRegistry } = await import("@muvka/agent");
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "linwan",
+        projectId: "prj_1",
+        type: "character",
+        name: "林晚",
+        description: "东亚中国女性，黑色直发，深棕瞳孔",
+        prompt: "旧版角色提示词",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const center = new TaskCenter(db);
+    let queued: ReturnType<typeof enqueueObjectPromptGeneration> | undefined;
+    const state: import("@muvka/agent").ProjectStateAccess = {
+      read: async () => null,
+      write: async () => null,
+      searchMemory: async () => [],
+      createTask: async () => null,
+      cancelTask: async () => null,
+      cancelAllTasks: async () => null,
+      generateObjectPrompt: async (input) => {
+        queued = enqueueObjectPromptGeneration(db, center, "prj_1", input);
+        return { taskId: queued.task.id, state: queued.task.state };
+      },
+    };
+    const responses: import("@muvka/agent").LlmResponse[] = [
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "prompt-call",
+            name: "generate_object_prompt",
+            arguments: { target: { kind: "asset", id: "linwan" }, mode: "regenerate" },
+          },
+        ],
+        usage: { promptTokens: 0, completionTokens: 0 },
+      },
+      { text: "已提交修改任务。", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0 } },
+    ];
+    const session = new AgentSession({
+      sessionId: "delegation",
+      projectId: "prj_1",
+      model: "mock::text",
+      prompt: new FrozenPrompt({
+        rolePrompt: "Assistant",
+        basePrompt: "Delegate prompt revisions",
+        skillsIndex: [],
+      }),
+      tools: buildAgentToolRegistry(),
+      skills: { find: () => undefined, index: () => [], all: () => [] },
+      state,
+      llm: {
+        call: async () => {
+          const response = responses.shift();
+          if (!response) throw new Error("script exhausted");
+          return response;
+        },
+      },
+    });
+    await session.send("只修林晚这张主卡，其余不变", { surface: "novel" });
+    expect(queued?.task.type).toBe("prompt_generation");
+    expect(db.select().from(assets).get()?.prompt).toBe("旧版角色提示词");
+    llmCall.mockReset();
+    llmCall.mockResolvedValue({
+      text: "character design sheet, East Asian Chinese woman, straight black hair, dark brown eyes, front side back views, 16:9 canvas, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+    await runObjectPromptGeneration(db, queued!.task, async () => undefined);
+    expect(llmCall.mock.calls[0]?.[0].messages[0].content).toContain("东亚中国女性");
+    expect(db.select().from(assets).get()?.prompt).toContain("East Asian Chinese woman");
+    expect(db.select().from(assets).get()?.promptStatus).toBe("authored");
   });
 });

@@ -20,7 +20,7 @@ import { requireProject } from "@/lib/server/guard";
 import { validateLoopRecipeVariants } from "@/lib/server/promoBatchValidation";
 import { loopReconciliation, readPromoBatchView } from "@/lib/server/promoBatchView";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { promoBatchRuns } from "@markartland/db";
+import { promoBatchRuns } from "@muvka/db";
 import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

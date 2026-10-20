@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, deliveryCompilations } from "@markartland/db";
+import { type MuvkaDb, deliveryCompilations } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,7 @@ const owner = {
 };
 const post = (projectId = "p", id = compilationId) =>
   POST(new Request("http://x", { method: "POST" }), ctx(projectId, id));
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 let compilationId: string;
 let episodes: ReturnType<typeof makeCompilationDb>["episodes"];
 

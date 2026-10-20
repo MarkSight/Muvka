@@ -31,8 +31,8 @@ import {
 import { providerReferencesForConnection } from "@/lib/server/providerReferenceProtection";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { maskedProviderInputValues, providerSetKeys } from "@/lib/server/secrets";
-import { and, eq, providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { and, eq, providerConfigs } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
   ProviderConcurrencyOverrideSchema,
   UpdatePersonalProviderBodySchema,
@@ -40,7 +40,7 @@ import {
   providerClearKeysSchema,
   providerInputValuesSchema,
   validatePersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

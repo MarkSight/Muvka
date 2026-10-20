@@ -24,7 +24,7 @@ import {
   stripReferenceBindings,
   stripScreenplayMarkers,
   visibleActionBeats,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 一次提示词构建的输入；某 format 需要哪些字段由调用方保证。 */
 export interface VideoPromptInput {

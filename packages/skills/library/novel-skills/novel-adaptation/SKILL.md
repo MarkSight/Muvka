@@ -3,7 +3,7 @@
 ---
 name: novel-adaptation
 description: Adapt a short text or novel excerpt directly into comic-drama script form when no full event pipeline is needed
-markartland:
+muvka:
   stages: [novel, script]
   roles: [executor]
   skillKind: executor

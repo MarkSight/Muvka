@@ -1,4 +1,4 @@
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { probeLocalDependencies, providerForModelRef } from "./connectionStatus";
 

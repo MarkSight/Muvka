@@ -13,7 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { type MarkArtLandDb, scriptWorkspaces, versionSnapshots } from "@markartland/db";
+import { type MuvkaDb, scriptWorkspaces, versionSnapshots } from "@muvka/db";
 import {
   type CreativePlan,
   CreativePlanSchema,
@@ -22,7 +22,7 @@ import {
   planPatchAffectedIds,
   validateCreativePlan,
   validatePlanPatch,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type DomainResult,
@@ -105,7 +105,7 @@ function parseEnvelope(structured: Record<string, unknown>): PlanEnvelope | null
 }
 
 /** 取该项目唯一的 `clip_plan` 工作区行；项目隔离边界就在这个 `projectId` 条件上。 */
-function currentWorkspace(db: MarkArtLandDb, projectId: string) {
+function currentWorkspace(db: MuvkaDb, projectId: string) {
   return db
     .select()
     .from(scriptWorkspaces)
@@ -162,7 +162,7 @@ function validatedPlan(input: { plan: unknown; requestId: string }): DomainResul
  * 而非空串，这样每次保存都会留下不可变的旧信封。
  */
 export function saveCreativePlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: SaveCreativePlanInput,
 ): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {
@@ -268,7 +268,7 @@ export interface CreativePlanReadModel {
  * 调用方看到的就是「这个项目还没有可用的计划」。
  */
 export function readCreativePlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
 ): DomainResult<CreativePlanReadModel> {
   if (!projectId.trim()) return domainFailure("invalid_input", "projectId is required");
@@ -299,7 +299,7 @@ export function readCreativePlan(
  * 找不到返回 `not_found`，`details` 带请求的 planId 与 revision。
  */
 export function readCreativePlanRevision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: { planId: string; revision: number },
 ): DomainResult<CreativePlanReadModel> {
@@ -391,7 +391,7 @@ export interface PlanPatchPreview {
 
 /** 对当前计划做纯预览：算出影响面但不写任何状态。 */
 export function previewPlanPatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: PreviewPlanPatchInput,
 ): DomainResult<PlanPatchPreview> {
@@ -516,7 +516,7 @@ export interface CommitPlanPatchInput {
  * 通过后应用补丁、校验结果，再交给 {@link saveCreativePlan} 落库（哈希用补丁自身的哈希）。
  */
 export function commitPlanPatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: CommitPlanPatchInput,
 ): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {

@@ -17,15 +17,15 @@
 import { createHash } from "node:crypto";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryGateResults,
   deliveryGateRuns,
   mediaCandidates,
   projects,
   videoCandidates,
-} from "@markartland/db";
-import type { QualityEvidence } from "@markartland/shared";
-import { canonicalJsonStringify, newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import type { QualityEvidence } from "@muvka/shared";
+import { canonicalJsonStringify, newId, now } from "@muvka/shared";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { ContinuityQualityEvaluation } from "../continuityQualityEvaluator";
 import {
@@ -184,7 +184,7 @@ function isFailure(value: string | DomainFailure): value is DomainFailure {
 }
 
 /** 项目是否存在；写运行前用来把「项目已删除」与「参数错误」区分开。 */
-function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): boolean {
+function projectExists(db: MuvkaDb | DbTransaction, projectId: string): boolean {
   return Boolean(
     db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
   );
@@ -216,7 +216,7 @@ function isJsonCompatible(value: unknown): boolean {
 }
 
 /** 按项目 + id 读门禁运行；查不到返回 `undefined`。 */
-function ownedRun(db: MarkArtLandDb | DbTransaction, projectId: string, gateRunId: string) {
+function ownedRun(db: MuvkaDb | DbTransaction, projectId: string, gateRunId: string) {
   return db
     .select()
     .from(deliveryGateRuns)
@@ -281,7 +281,7 @@ function resultMatches(
  * 推导是否过期，过期只体现在查询结果上，不覆盖历史结论。
  */
 export function createOrReuseDeliveryGateRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: CreateDeliveryGateRunInput,
 ): DomainResult<DeliveryGateRun> {
@@ -292,7 +292,7 @@ export function createOrReuseDeliveryGateRun(
   if (!parsed.ok) return parsed;
 
   return db.transaction((tx) => {
-    const transactionalDb = tx as unknown as MarkArtLandDb;
+    const transactionalDb = tx as unknown as MuvkaDb;
     const timestamp = now();
     const row: typeof deliveryGateRuns.$inferInsert = {
       id: newId("dgr"),
@@ -330,7 +330,7 @@ export function createOrReuseDeliveryGateRun(
  * 写入用「冲突即忽略 + 重读 + 再比内容」兜住并发同键：重读到的行与本次不同就报冲突，不静默覆盖。
  */
 export function recordDeliveryGateResult(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
   input: RecordDeliveryGateResultInput,
@@ -425,7 +425,7 @@ export function recordDeliveryGateResult(
  * `completedAt`：终态写当前时间，`stale` 保留原值（过期不改历史完成时间），`pending` 清空。
  */
 export function setDeliveryGateRunStatus(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
   status: DeliveryGateRunStatus,
@@ -497,7 +497,7 @@ export function setDeliveryGateRunStatus(
  * `already_exists`，完全相同则按幂等返回。检查项与运行状态在同一事务内写。
  */
 export function recordManualDeliveryGateDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   gateRunId: string,
   input: ManualDeliveryGateDecisionInput,
@@ -537,7 +537,7 @@ export function recordManualDeliveryGateDecision(
         );
   }
   return db.transaction((tx) => {
-    const transactionalDb = tx as unknown as MarkArtLandDb;
+    const transactionalDb = tx as unknown as MuvkaDb;
     const timestamp = now();
     const manualDecision = { decision: input.decision, reviewerId, reason, decidedAt: timestamp };
     const result = recordDeliveryGateResult(transactionalDb, context, runId, {
@@ -568,7 +568,7 @@ export function recordManualDeliveryGateDecision(
 
 /** 按运行列出检查项（按项目 + 运行过滤）；运行不存在或不属于本项目返回 `not_found`。 */
 export function listDeliveryGateResults(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
 ): DomainResult<DeliveryGateResult[]> {
@@ -594,7 +594,7 @@ export function listDeliveryGateResults(
 
 /** 列出一个项目的全部门禁运行，供只读交付适配层使用；只返回已持久化的事实，不推断通过。 */
 export function listDeliveryGateRuns(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
 ): DomainResult<DeliveryGateRun[]> {
   const projectId = projectIdFrom(context);
@@ -639,7 +639,7 @@ export function readLegacyDeliveryGateEvidence(
  * （`legacy_unchecked`）或完全无记录的 `unchecked`——遗留证据没有策略与指纹，永远不算当前通过。
  */
 export function resolveDeliveryGate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: DeliveryGateApplicability & { legacyErrorReason?: string | null },
 ): DomainResult<DeliveryGateResolution> {
@@ -730,7 +730,7 @@ export function continuityGateSourceFingerprint(input: {
 
 /** 连续性候选必须属于本项目；`media_candidate` 与 `video_candidate` 分别查各自的表。 */
 function candidateOwnedByProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: ContinuityGateCandidateKind,
   candidateId: string,
@@ -766,7 +766,7 @@ function continuityCheckStatus(status: "pass" | "warn" | "fail"): DeliveryGateCh
  * 已有的人工决定仍然权威，自动评估只追加上去、不改写它。
  */
 export function recordContinuityQualityEvaluation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: RecordContinuityQualityEvaluationInput,
 ): DomainResult<{
@@ -874,7 +874,7 @@ export function recordContinuityQualityEvaluation(
  * 证据必须属于该运行自己的候选，候选不一致直接 `invalid_input`，不静默混入。
  */
 export function recordQualityEvidence(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   gateRunId: string,
   evidence: QualityEvidence,

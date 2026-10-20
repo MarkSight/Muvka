@@ -5,7 +5,7 @@ import {
   type ConnectionKind,
   type PersonalEndpointOverrides,
   isCodingPlanMediaUrl,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   API_FORMATS,
   API_FORMAT_PRESETS,

@@ -19,12 +19,7 @@ import {
   previewArchiveToProject,
 } from "@/lib/server/dataObjects/mediaMembershipCommands";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import {
-  type MarkArtLandDb,
-  creationScopes,
-  mediaAssetMemberships,
-  mediaAssetVersions,
-} from "@markartland/db";
+import { type MuvkaDb, creationScopes, mediaAssetMemberships, mediaAssetVersions } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -51,11 +46,7 @@ const CopyToProjectBodySchema = z
  * 与 `media-versions/[id]` 的可见性判据同一口径；看不见与不存在都返回 false，由路由统一成 404，
  * 跨用户探测不出区别。只读，不改数据。
  */
-function isMediaVersionVisibleToUser(
-  db: MarkArtLandDb,
-  userId: string,
-  mediaVersionId: string,
-): boolean {
+function isMediaVersionVisibleToUser(db: MuvkaDb, userId: string, mediaVersionId: string): boolean {
   const version = db
     .select({ ownerUserId: mediaAssetVersions.ownerUserId })
     .from(mediaAssetVersions)

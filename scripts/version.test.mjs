@@ -26,7 +26,7 @@ async function readVersion(path) {
 }
 
 test("patch bump increments the third number across package files", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-version-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-version-"));
   const root = join(dir, "package.json");
   const web = join(dir, "web.package.json");
   await writePackage(root, "0.3.7");
@@ -41,7 +41,7 @@ test("patch bump increments the third number across package files", async () => 
 });
 
 test("minor bump increments the second number and resets patch", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-version-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-version-"));
   const root = join(dir, "package.json");
   const desktop = join(dir, "desktop.package.json");
   await writePackage(root, "0.3.7");
@@ -56,7 +56,7 @@ test("minor bump increments the second number and resets patch", async () => {
 });
 
 test("regression: missing manifest in a retired app directory does not break version bump（2026-08-07；fixlog: docs/fixlog/20260807-版本清单发现修复.md）", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-version-discovery-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-version-discovery-"));
   const root = join(dir, "package.json");
   const web = join(dir, "apps", "web", "package.json");
   const desktopDir = join(dir, "apps", "desktop");
@@ -80,7 +80,7 @@ test("regression: missing manifest in a retired app directory does not break ver
 });
 
 test("regression: absent workspace roots do not break version bump（2026-08-07；fixlog: docs/fixlog/20260807-版本清单发现修复.md）", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-version-roots-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-version-roots-"));
   const root = join(dir, "package.json");
   await writePackage(root, "0.3.7");
 

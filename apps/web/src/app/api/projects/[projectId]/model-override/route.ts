@@ -20,7 +20,7 @@ import {
   setProjectModelOverride,
 } from "@/lib/server/projectModelOverride";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import type { ModelKind } from "@markartland/shared";
+import type { ModelKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

@@ -7,15 +7,15 @@
  * 来源：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md。
  */
 import { join } from "node:path";
-import { type MarkArtLandDb, createDb, runMigrations, skillRoutes } from "@markartland/db";
-import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
+import { type MuvkaDb, createDb, runMigrations, skillRoutes } from "@muvka/db";
+import { FileSkillSource, builtinLibraryDir } from "@muvka/skills";
 import { beforeEach, describe, expect, it } from "vitest";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { deleteSkillRoute, listSkillRouteSummaries, saveSkillRoute } from "./config";
 import { SkillRouteError, resolveSkillRoute } from "./resolver";
 import { SKILL_ROUTE_SLOT_DECLARATIONS } from "./slots";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(process.cwd(), "..", "..", "packages", "db", "drizzle"));
   return db;
@@ -304,7 +304,7 @@ describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能�
   });
 
   describe("C-05 production_v1 routing — production_policy slot", () => {
-    let db: MarkArtLandDb;
+    let db: MuvkaDb;
 
     beforeEach(() => {
       db = makeDb();

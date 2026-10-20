@@ -15,18 +15,18 @@
 
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   productionBudgetEvents,
   productionRuns,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type BudgetAmount,
   type BudgetEvent,
   type BudgetView,
   applyBudgetEvents,
   checkBudgetHardCap,
-} from "@markartland/shared";
-import { now } from "@markartland/shared";
+} from "@muvka/shared";
+import { now } from "@muvka/shared";
 import { and, eq, sql } from "drizzle-orm";
 import {
   type DomainResult,
@@ -134,7 +134,7 @@ function eventToContract(row: typeof productionBudgetEvents.$inferSelect): Budge
  * `context.projectId` 缺失返回 `invalid_input`；运行不存在或属于别的项目统一返回 `not_found`，
  * 避免用错误码泄露跨项目运行是否存在。
  */
-function ownedRun(db: MarkArtLandDb | DbTransaction, context: OperationContext, runId: string) {
+function ownedRun(db: MuvkaDb | DbTransaction, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
   if (!projectId)
     return { error: domainFailure("invalid_input", "projectId is required") } as const;
@@ -154,7 +154,7 @@ function ownedRun(db: MarkArtLandDb | DbTransaction, context: OperationContext, 
  * 两条凭证在重启后换序，算出不同余额。SQLite 的 `rowid` 才是这张普通 rowid 表的持久插入顺序，
  * 只用它兜底；折叠算法仍然只有一个，即 `applyBudgetEvents`。
  */
-function readEvents(db: MarkArtLandDb | DbTransaction, runId: string): BudgetEvent[] {
+function readEvents(db: MuvkaDb | DbTransaction, runId: string): BudgetEvent[] {
   return db
     .select({
       row: productionBudgetEvents,
@@ -241,7 +241,7 @@ function validateBase(
  * `reused` 在 `value` 与结果的顶层各放一份：读 value 的调用方和读结果的适配层都能看到。
  */
 function budgetResult(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   runId: string,
   event: BudgetEvent,
   reused = false,
@@ -260,7 +260,7 @@ function budgetResult(
  * 预留加实扣不得超过授权额。写入后回读比对，防止并发把同一个 `eventKey` 写成别的正文。
  */
 function appendBudgetEvent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   type: BudgetEvent["type"],
   input: BudgetCommandBase,
@@ -417,7 +417,7 @@ function appendBudgetEvent(
  * 同 `eventKey` 重放时返回原凭证与 `reused: true`。
  */
 export function authorizeBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: AuthorizeBudgetInput,
 ): DomainResult<BudgetCommandResult> {
@@ -429,7 +429,7 @@ export function authorizeBudget(
  * 同键重放不会重复占用。
  */
 export function reserveBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ReserveBudgetInput,
 ): DomainResult<BudgetCommandResult> {
@@ -441,7 +441,7 @@ export function reserveBudget(
  * 同键重放不会重复扣。
  */
 export function settleBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: SettleBudgetInput,
 ): DomainResult<BudgetCommandResult> {
@@ -450,7 +450,7 @@ export function settleBudget(
 
 /** 释放没花掉的预留，把额度还给可用余额；同键重放不会重复释放。 */
 export function releaseBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ReleaseBudgetInput,
 ): DomainResult<BudgetCommandResult> {
@@ -464,7 +464,7 @@ export function releaseBudget(
  * 指向别处则 `version_conflict`。纠正只追加一次，需要反向修正就再纠正纠正项。
  */
 export function reverseBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ReverseBudgetInput,
 ): DomainResult<BudgetCommandResult> {
@@ -529,7 +529,7 @@ export function reverseBudget(
  * 情形下为 true。
  */
 export function availableBudget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   runId: string,
 ): DomainResult<{ view: BudgetView; availableMinor: number | null }> {

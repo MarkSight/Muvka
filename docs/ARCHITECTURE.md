@@ -1,6 +1,6 @@
-# MarkArtLand 架构
+# Muvka 架构
 
-MarkArtLand 是一个本地优先、缓存优先的 AI 漫剧创作智能体工作区，覆盖从小说导入、章节事件提取、剧本规划、漫剧改编、资产生成、分镜制作、视频生成到导出的完整生产链路。
+Muvka 是一个本地优先、缓存优先的 AI 漫剧创作智能体工作区，覆盖从小说导入、章节事件提取、剧本规划、漫剧改编、资产生成、分镜制作、视频生成到导出的完整生产链路。
 
 ## 顶层设计
 
@@ -30,7 +30,7 @@ packages/
 
 合并器识别标题、段落、列表、表格、代码块和不透明回退块，保留每一项独立修改、删除归一化重复项，并按“主分支内容在前、提交内容在后”的规则排列并发新增。
 
-部分文件级冲突不会触发内容驱动。`scripts/markartland.mjs` 的 rebase 包装层会读取未解决文档的三个 index stage，应用相同的删除/修改保留规则，更新文档并自动继续 rebase。源码和配置冲突不在自动处理范围内。
+部分文件级冲突不会触发内容驱动。`scripts/muvka.mjs` 的 rebase 包装层会读取未解决文档的三个 index stage，应用相同的删除/修改保留规则，更新文档并自动继续 rebase。源码和配置冲突不在自动处理范围内。
 
 ## 本地 main 同步
 
@@ -114,9 +114,9 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 
 路由按“显式 task type → 动作意图 → 目标作用域 → 页面 surface → project fallback”产生带 `evidence` 的确定性结论；`script_episode` 只是 production/storyboard/video/audio 共用作用域，不再把所有动作强制归到 production。host 可附带已存在状态与本轮 provider/task capability，缺口进入同一 verdict。用户 `/skill`、模型 `invoke_skill`、`write_project_state`/`write_storyboard_rows` 与 `create_generation_task` 在副作用前消费该 verdict；工具参数已经显式携带 `scriptEpisodeId`、video track 或 voice profile 时，可满足对应缺口，但不得猜测目标。
 
-Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、角色和完成契约兼容的 skill 暴露给模型；`invoke_skill` 在执行前调用 `assertSkillInvocable`，对声明了显式 `markartland` 或 `metadata.markartland` 的 skill 做错误阶段、错误角色、完成契约不兼容和 disabled/overview 拦截。未迁移的 legacy skill 只参与可见性推断，不作为硬拦截依据，以保留迁移窗口。
+Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、角色和完成契约兼容的 skill 暴露给模型；`invoke_skill` 在执行前调用 `assertSkillInvocable`，对声明了显式 `muvka` 或 `metadata.muvka` 的 skill 做错误阶段、错误角色、完成契约不兼容和 disabled/overview 拦截。未迁移的 legacy skill 只参与可见性推断，不作为硬拦截依据，以保留迁移窗口。
 
-文件型 Skill 的 `markartland` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
+文件型 Skill 的 `muvka` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
 
 
 新建任务入口必须在进入 `TaskCenter` 前通过 `assertTaskCreatable` 或 `assertTaskEntrypoint`。`prompt_generation` 只能经标准提示词服务创建；`video_prompt_generation` 只允许旧 worker 排空，不允许新入口创建；`export` 在 worker 真正可用前保持 disabled。Agent 工具、web host、页面 route、批量入口和 worker 内部续写链路共用同一套 policy。

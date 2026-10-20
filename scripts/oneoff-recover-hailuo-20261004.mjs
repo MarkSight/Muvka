@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const Database = require("better-sqlite3");
 
-const DB_PATH = `${process.env.USERPROFILE}\\.markartland\\markartland.sqlite`;
+const DB_PATH = `${process.env.USERPROFILE}\\.muvka\\muvka.sqlite`;
 const ATTEMPT_IDS = ["gat_d145e114873f43409bd2", "gat_d012992c3847460ab419"];
 
 const db = new Database(DB_PATH);

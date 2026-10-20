@@ -6,7 +6,7 @@
  * 不变量：推断不出时返回空对象让调用方继续兜底，不得在这里猜一集——猜错会把计划写进别的 EP。
  */
 
-import { parseEpisodeNumber } from "@markartland/shared";
+import { parseEpisodeNumber } from "@muvka/shared";
 
 /** 剧集归属引用：给 `scriptEpisodeId` 就直接用；给 `episode` 则由调用方按 EP 号解析。 */
 export interface EpisodeCaptureRef extends Record<string, unknown> {

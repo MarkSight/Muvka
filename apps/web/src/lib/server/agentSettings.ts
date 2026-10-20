@@ -4,8 +4,8 @@
  * 边界：不是项目级配置，所有项目共用一份；写入是读-改-写，没有并发保护（同进程内的调用是同步的）。
  */
 
-import { settings } from "@markartland/db";
-import { type AgentSettings, AgentSettingsSchema } from "@markartland/shared";
+import { settings } from "@muvka/db";
+import { type AgentSettings, AgentSettingsSchema } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { serverContext } from "./context";
 

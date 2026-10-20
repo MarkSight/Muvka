@@ -21,7 +21,7 @@
  * （`reference_unavailable`、`reference_capacity_insufficient`）或 gate 判 `fail`
  * （`candidate_visual_mismatch`）——任何确认都绕不过；`unavailable`（分集读模型读不出来）永不变 ready。
  *
- * 导入图：只引 `@markartland/db`、`@markartland/shared`、`@markartland/providers`（叶子包）与
+ * 导入图：只引 `@muvka/db`、`@muvka/shared`、`@muvka/providers`（叶子包）与
  * `continuityAudit` 已引入的模块；不引 `workers.ts` 与 promo/batch 流水线——从这里引 worker 辅助函数曾
  * 形成导入环 `continuityAudit → workers → skills → context → promoBatchOrchestrator →
  * promoBatchCommands → promoClipPipeline → continuityAdmission → continuityAudit`，让无关测试在导入期
@@ -32,8 +32,9 @@
  *
  * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-009、D-010、D-014、D-016、D-017）
  */
+import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   mediaAssetVersions,
@@ -42,7 +43,7 @@ import {
   storyboards,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type CarrierPlanReduction,
   type ContinuityCarrierPlan,
@@ -50,7 +51,7 @@ import {
   type ResolveCapabilityProfileInput,
   planContinuityCarriers,
   resolveCapabilityProfile,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   type CapabilityProfile,
   type ContinuityAdmissionDecision,
@@ -62,7 +63,8 @@ import {
   type MaterialManifest,
   type MaterialRef,
   validateCapabilityProfile,
-} from "@markartland/shared";
+} from "@muvka/shared";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, desc, eq } from "drizzle-orm";
 import { type AssetGenerationPlan, planAssetGeneration } from "./assetGenerationPolicy";
 import { admitEpisodeContinuity } from "./continuityAdmission";
@@ -263,7 +265,7 @@ export interface ContinuityGenerationAdmissionResult {
  * （显式分集不拥有该目标）。判定为 `blocked`/`requires_confirmation`/`unavailable` 时仍是成功返回。
  */
 export function admitContinuityGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ContinuityGenerationAdmissionInput,
 ): DomainResult<ContinuityGenerationAdmissionResult> {
   const projectId = trimOrNull(input?.projectId);
@@ -337,6 +339,13 @@ export function admitContinuityGeneration(
       projectId,
       target,
       episodeId,
+      enforcement: episodeId
+        ? db
+            .select({ value: scriptEpisodes.continuityEnforcement })
+            .from(scriptEpisodes)
+            .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+            .get()?.value
+        : null,
       decision,
       code,
       stage,
@@ -357,6 +366,7 @@ export function admitContinuityGeneration(
 
 /** `buildResult` 的入参袋：判定、证据与结果字段一一对应，避免位置参数错配。 */
 interface BuildResultInput {
+  enforcement: string | null | undefined;
   projectId: string;
   target: TargetFacts;
   episodeId: string | null;
@@ -385,7 +395,52 @@ interface BuildResultInput {
  */
 function buildResult(input: BuildResultInput): ContinuityGenerationAdmissionResult {
   const dominant = dominantAuditItem(input.episode?.audit ?? null);
+  const confirmationWarnings = [
+    ...input.findings.map(({ code, status, source, details }) => ({
+      code,
+      status,
+      source,
+      details,
+    })),
+    ...(input.episode?.audit.items ?? []).map(
+      ({ code, status, shotId, trackId, object, details }) => ({
+        code,
+        status,
+        source: "episode_audit",
+        shotId,
+        trackId,
+        object,
+        details,
+      }),
+    ),
+  ];
+  // 文案与枚举顺序不改变风险；对象、证据或执行策略变化必须重新确认。
+  const confirmationFingerprint = createHash("sha256")
+    .update(
+      canonicalJsonStringify({
+        projectId: input.projectId,
+        targetKind: input.target.kind,
+        targetId: input.target.id,
+        currentPath: input.target.currentPath,
+        episodeId: input.episodeId,
+        enforcement: input.enforcement,
+        warnings: confirmationWarnings
+          .map(({ details, ...warning }) =>
+            canonicalJsonStringify({
+              ...warning,
+              // 检查记录换 id 不代表风险改变；候选、状态和证据版本仍参与指纹。
+              details: details
+                ? Object.fromEntries(Object.entries(details).filter(([key]) => key !== "runId"))
+                : undefined,
+            }),
+          )
+          .sort(),
+      }),
+    )
+    .digest("hex");
   const details: Record<string, unknown> = {
+    confirmationWarnings,
+    confirmationFingerprint,
     stage: input.stage,
     code: input.code,
     targetKind: input.target.kind,
@@ -537,7 +592,7 @@ interface TargetFacts {
  * 返回的 `failure` 已经是最终响应，调用方直接向上返回即可。
  */
 function resolveTargetFacts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: ContinuityGenerationTarget | undefined,
 ): { ok: true; value: TargetFacts } | { ok: false; failure: DomainResult<never> } {
@@ -709,7 +764,7 @@ function episodeScopeRequired(target: TargetFacts): boolean {
 
 /** legacy 的单分镜轨道链接（D-001 对旧行的读取回落）。 */
 function legacyEpisodeIdForTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string | null,
 ): string | null {
@@ -729,7 +784,7 @@ function legacyEpisodeIdForTrack(
  * 目标不属于任何分集、调用方也没指定时返回 `episodeId: null`，由 `episodeScopeRequired` 决定要不要拒绝。
  */
 function resolveEpisodeScope(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: TargetFacts,
   requested: unknown,
@@ -775,7 +830,7 @@ const NO_IDENTITY: IdentityOutcome = { plan: null, findings: [], pending: [] };
  * （canonical 图没有内容 hash、资产类型非法）是已证明不可用，`confirmable: false`。
  */
 function admitIdentity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: TargetFacts,
   confirmation: ConfirmationState,
@@ -865,7 +920,7 @@ function admitIdentity(
  * 查询带 `projectId`（跨项目查不到）。正常只有一条；多于一条时 `canonicalImageFor` 判为不可确定，不挑一条。
  */
 function selectedImageCandidates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetKind: "asset" | "derived_asset" | "storyboard",
   targetId: string,
@@ -891,7 +946,7 @@ function selectedImageCandidates(
  * 当前图加媒体版本 hash，位置取不到唯一 hash 时返回 `null` —— 策略会据此拒绝请求，而不是替用户猜一个身份。
  */
 function canonicalImageFor(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   candidates: ReadonlyArray<{ id: string; filePath: string | null }>,
   currentPath: string | null,
 ): { candidateId: string | null; contentHash: string | null } | null {
@@ -929,7 +984,7 @@ const NO_CARRIER: CarrierOutcome = { ok: true, plan: null, profile: null, findin
  * `reference_capacity_insufficient` 或 `reference_unavailable` 的硬阻断。
  */
 function planCarrier(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: TargetFacts,
   input: ContinuityGenerationAdmissionInput,
@@ -1072,7 +1127,7 @@ function planCarrier(
  * 「审计里冻结的载体」说的是同一批 materialId。`manifestId` 是本地拼的稳定串，providers 侧按它规划载体。
  */
 function carrierManifest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: TargetFacts,
   identityPlan: AssetGenerationPlan | null,
@@ -1131,7 +1186,7 @@ interface GateOutcome {
  * 没有产物时返回空，不算问题；但资产族目标有当前图却一条候选行都没有时给一条 `unverifiable_legacy`
  * 可确认项——legacy 数据绝不能显示成通过（D-016）。查询都带 `projectId`。
  */
-function resolveTargetGate(db: MarkArtLandDb, projectId: string, target: TargetFacts): GateOutcome {
+function resolveTargetGate(db: MuvkaDb, projectId: string, target: TargetFacts): GateOutcome {
   if (target.kind === "video_track") {
     const track = db
       .select({ selectedCandidateId: videoTracks.selectedCandidateId })

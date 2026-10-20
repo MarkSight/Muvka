@@ -9,7 +9,7 @@
  * 处理（负向提示词为空串、音频为 `false`），不做推断。
  * 契约由 `__tests__/contractFromModel.test.ts` 与 `__tests__/project.test.ts` 锁定。
  */
-import { type InputContract, InputContractSchema, type ModelDef } from "@markartland/shared";
+import { type InputContract, InputContractSchema, type ModelDef } from "@muvka/shared";
 
 /**
  * 从声明式 `ModelDef` 推导 `InputContract`（D-017）。

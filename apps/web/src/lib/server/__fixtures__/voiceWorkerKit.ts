@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   characterBios,
   createDb,
@@ -17,8 +17,8 @@ import {
   settings,
   toDataRef,
   users,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount } from "../commerce";
 import { materializeMediaVersion } from "../dataObjects/mediaVersionCommands";
@@ -121,7 +121,7 @@ export function makeVoiceDb(providers: readonly { id: string; models: readonly s
 export type VoiceTestDb = ReturnType<typeof makeVoiceDb>;
 
 /** 把占位音频字节落到 Data Root 并登记成音频媒体版本，返回版本 id。 */
-export function seedAudioVersion(db: MarkArtLandDb, dataRoot: string, label: string): string {
+export function seedAudioVersion(db: MuvkaDb, dataRoot: string, label: string): string {
   const directory = join(dataRoot, "audio");
   mkdirSync(directory, { recursive: true });
   const file = join(directory, `${label}.wav`);
@@ -139,7 +139,7 @@ export function seedAudioVersion(db: MarkArtLandDb, dataRoot: string, label: str
 
 /** 播种一条已就绪的设计音色；`assetId` 给定时一并绑到该角色上。 */
 export function seedReadyProfile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   dataRoot: string,
   input: {
     name: string;

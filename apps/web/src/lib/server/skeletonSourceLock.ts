@@ -1,5 +1,5 @@
-import { type DbTransaction, tasks } from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
+import { type DbTransaction, tasks } from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
 /**
  * 骨架生成期间的来源锁（设计：docs/designs/2026-10-10-生成任务不停止与来源锁定.md D-004）。
  *
@@ -19,7 +19,7 @@ export const SKELETON_SOURCE_LOCKED = "skeleton_source_locked";
  * 兼容在事务句柄上调用（命令层可能在 `db.transaction` 内先查锁）。
  */
 export function skeletonSourceLockError(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): typeof SKELETON_SOURCE_LOCKED | null {
   const active = db
@@ -40,6 +40,6 @@ export function skeletonSourceLockError(
  * worker 入口用：锁激活时抛错，让任务以可读原因失败（任务中心写 `failure_reason`）。
  * 拦住「骨架生成开始前已入队」的章节写作 / 事件抽取任务，防止它们在生成期间改写来源。
  */
-export function assertSkeletonSourceUnlocked(db: MarkArtLandDb, projectId: string): void {
+export function assertSkeletonSourceUnlocked(db: MuvkaDb, projectId: string): void {
   if (skeletonSourceLockError(db, projectId)) throw new Error(SKELETON_SOURCE_LOCKED);
 }

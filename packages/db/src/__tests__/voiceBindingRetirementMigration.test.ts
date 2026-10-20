@@ -20,7 +20,7 @@ function previousReleaseMigrations(): string {
     entries: JournalEntry[];
   };
   const entries = journal.entries.filter((entry) => entry.idx < 17);
-  const folder = mkdtempSync(join(tmpdir(), "markartland-voice-retire-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-voice-retire-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   for (const entry of entries) {

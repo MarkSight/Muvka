@@ -1,4 +1,4 @@
-import { projects } from "@markartland/db";
+import { projects } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { currentUserId } from "./auth";
 import { serverContext } from "./context";

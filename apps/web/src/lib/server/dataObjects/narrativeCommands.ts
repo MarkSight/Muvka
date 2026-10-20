@@ -16,7 +16,7 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   chapterEvents,
   chapters,
   characterBios,
@@ -26,14 +26,14 @@ import {
   novels,
   storyBible,
   worldbuilding,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   NOVEL_PROJECT_PREFILL_VERSION,
   type NovelSetup,
   newId,
   now,
   projectChange,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTableWithColumns } from "drizzle-orm/sqlite-core";
 import {
@@ -101,7 +101,7 @@ export function applyEventPatch(
 
 /** 按项目 + 事件 id 更新一条章节事件，返回更新后的行；事件不存在或不属于本项目返回 null。 */
 export function patchChapterEvent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   eventId: string,
   input: ChapterEventPatchInput,
@@ -129,7 +129,7 @@ export function patchChapterEvent(
  * 因为 `chapters_novel_order_unique` 唯一索引约束了「小说 + 序号」。
  */
 export function reorderNovelChapters(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   orderedChapterIds: string[],
 ): string[] {
@@ -188,7 +188,7 @@ function projectIdFrom(context: OperationContext): string | null {
 }
 
 /** 按项目 + id 读小说；查不到返回 `undefined`（不区分不存在与不属于本项目）。 */
-function ownedNovel(db: MarkArtLandDb | DbTransaction, projectId: string, novelId: string) {
+function ownedNovel(db: MuvkaDb | DbTransaction, projectId: string, novelId: string) {
   return db
     .select()
     .from(novels)
@@ -198,7 +198,7 @@ function ownedNovel(db: MarkArtLandDb | DbTransaction, projectId: string, novelI
 
 /** 新建小说；`input.id` 已存在时返回 `already_exists`，其余缺省字段按空值/`import` 模式补齐。 */
 export function createNovel(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: NovelInput,
 ) {
@@ -235,7 +235,7 @@ export function createNovel(
 
 /** 更新小说；只写 patch 里显式给出的字段，未给的保持原值；不属于本项目返回 `not_found`。 */
 export function updateNovel(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   patch: Partial<Omit<NovelInput, "id">>,
@@ -271,7 +271,7 @@ export function updateNovel(
  * 保留调用方未提交的 setup 扩展字段，并写入项目 seed 版本，之后空值也按用户值处理。
  */
 export function saveAuthoredNovelSetup(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: {
     title: string;
@@ -321,7 +321,7 @@ export function saveAuthoredNovelSetup(
  *
  * 只删属于本项目且确实存在的 id，返回实际删除数；先查归属再在一个事务里按依赖顺序删。
  */
-export function deleteNovels(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteNovels(db: MuvkaDb, context: OperationContext, ids: string[]) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const skeletonLock = skeletonSourceLockError(db, projectId);
@@ -372,7 +372,7 @@ export function deleteNovels(db: MarkArtLandDb, context: OperationContext, ids: 
  * 返回值是写入的行（不是重读的库行）。
  */
 export function replaceChapters(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   inputs: ChapterInput[],
@@ -422,7 +422,7 @@ export function replaceChapters(
 
 /** 往某小说追加章节，不动已有行；小说不属于本项目返回 `invalid_relation`。 */
 export function appendChapters(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   inputs: ChapterInput[],
@@ -458,11 +458,7 @@ export function appendChapters(
  *
  * 只要正文有内容就不删；不是所有空章节都能删——正在写的（`running` 等）留着。
  */
-export function deleteReplaceableChapters(
-  db: MarkArtLandDb,
-  context: OperationContext,
-  novelId: string,
-) {
+export function deleteReplaceableChapters(db: MuvkaDb, context: OperationContext, novelId: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const skeletonLock = skeletonSourceLockError(db, projectId);
@@ -498,7 +494,7 @@ export function deleteReplaceableChapters(
  * `id` 与 `projectId` 从 patch 里剔除，不允许通过这里改归属；章节不在本项目返回 `not_found`。
  */
 export function updateChapter(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   chapterId: string,
   patch: Partial<typeof chapters.$inferInsert>,
@@ -538,7 +534,7 @@ export function updateChapter(
 }
 
 /** 删除一批章节（连同章节事件）；只删属于本项目且存在的 id，返回实际删除数与 id。 */
-export function deleteChapters(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteChapters(db: MuvkaDb, context: OperationContext, ids: string[]) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const skeletonLock = skeletonSourceLockError(db, projectId);
@@ -565,7 +561,7 @@ export function deleteChapters(db: MarkArtLandDb, context: OperationContext, ids
 }
 
 /** 清空本项目的设定集行，返回删除数（项目级整体删除，没有逐行归属校验）。 */
-export function deleteStoryBible(db: MarkArtLandDb, context: OperationContext) {
+export function deleteStoryBible(db: MuvkaDb, context: OperationContext) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const result = db.delete(storyBible).where(eq(storyBible.projectId, projectId)).run();
@@ -573,7 +569,7 @@ export function deleteStoryBible(db: MarkArtLandDb, context: OperationContext) {
 }
 
 /** 清空本项目的小说记忆行，返回删除数。 */
-export function deleteNovelMemory(db: MarkArtLandDb, context: OperationContext) {
+export function deleteNovelMemory(db: MuvkaDb, context: OperationContext) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const result = db.delete(novelMemory).where(eq(novelMemory.projectId, projectId)).run();
@@ -586,7 +582,7 @@ export function deleteNovelMemory(db: MarkArtLandDb, context: OperationContext) 
  * 关系非法（章节不属于本项目）由 `novelOrdering` 抛出，这里翻成 `invalid_relation` 并把原因透出。
  */
 export function replaceChapterEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scope: { chapterId?: string },
   events: ChapterEventWriteInput[],
@@ -615,7 +611,7 @@ export function replaceChapterEvents(
  * 与 {@link replaceChapterEvents} 的区别是不清空既有事件；关系非法返回 `invalid_relation`。
  */
 export function upsertChapterEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   events: ChapterEventWriteInput[],
 ): DomainResult<string[]> {
@@ -640,7 +636,7 @@ export function upsertChapterEvents(
  * 删除章节事件并重排剩余事件序号，返回删除数；按 id 列表或按章节删除，实际删除在 `novelOrdering`。
  */
 export function deleteChapterEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   target: { ids?: string[]; chapterId?: string },
 ) {
@@ -661,7 +657,7 @@ export function deleteChapterEvents(
  * 小说不属于本项目返回 `invalid_relation`。
  */
 export function upsertStoryBible(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: Partial<typeof storyBible.$inferInsert> & { novelId: string },
 ) {
@@ -704,7 +700,7 @@ export function upsertStoryBible(
  * 传入字段优先，未传字段沿用当前行；`lastChapterIndex` 缺省沿用当前值（新建时为 -1）。
  */
 export function upsertNovelMemory(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: Partial<typeof novelMemory.$inferInsert> & { novelId: string },
 ) {
@@ -741,7 +737,7 @@ export function upsertNovelMemory(
 
 /** 整体替换本项目的角色设定：先清空本项目行再写入；行 `projectId` 不符返回 `invalid_relation`。 */
 export function replaceCharacterBios(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   rows: (typeof characterBios.$inferInsert)[],
 ) {
@@ -749,7 +745,7 @@ export function replaceCharacterBios(
 }
 /** 整体替换本项目的世界观设定：先清空本项目行再写入。 */
 export function replaceWorldbuilding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   rows: (typeof worldbuilding.$inferInsert)[],
 ) {
@@ -757,7 +753,7 @@ export function replaceWorldbuilding(
 }
 /** 整体替换本项目的分集大纲：先清空本项目行再写入。 */
 export function replaceEpisodeOutlines(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   rows: (typeof episodeOutlines.$inferInsert)[],
 ) {
@@ -766,7 +762,7 @@ export function replaceEpisodeOutlines(
 
 /** 按 id 写入一条角色设定；行不属于本项目返回 `invalid_relation`，id 属于别的项目按 `not_found` 拒绝。 */
 export function upsertCharacterBio(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   row: typeof characterBios.$inferInsert,
 ) {
@@ -774,7 +770,7 @@ export function upsertCharacterBio(
 }
 /** 按 id 写入一条世界观设定；归属校验同 {@link upsertCharacterBio}。 */
 export function upsertWorldbuilding(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   row: typeof worldbuilding.$inferInsert,
 ) {
@@ -782,22 +778,22 @@ export function upsertWorldbuilding(
 }
 /** 按 id 写入一条分集大纲；归属校验同 {@link upsertCharacterBio}。 */
 export function upsertEpisodeOutline(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   row: typeof episodeOutlines.$inferInsert,
 ) {
   return upsertCollectionRow(db, context, episodeOutlines, row, "episode_outlines");
 }
 /** 按 id 删除角色设定；只删属于本项目的行，返回删除数。 */
-export function deleteCharacterBios(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteCharacterBios(db: MuvkaDb, context: OperationContext, ids: string[]) {
   return deleteCollectionRows(db, context, characterBios, ids, "character_bios");
 }
 /** 按 id 删除世界观设定；只删属于本项目的行。 */
-export function deleteWorldbuilding(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteWorldbuilding(db: MuvkaDb, context: OperationContext, ids: string[]) {
   return deleteCollectionRows(db, context, worldbuilding, ids, "worldbuilding");
 }
 /** 按 id 删除分集大纲；只删属于本项目的行。 */
-export function deleteEpisodeOutlines(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteEpisodeOutlines(db: MuvkaDb, context: OperationContext, ids: string[]) {
   return deleteCollectionRows(db, context, episodeOutlines, ids, "episode_outlines");
 }
 
@@ -819,7 +815,7 @@ type CollectionTable = SQLiteTableWithColumns<{
  * `table` 由调用方传入具体表，字段形状是三者共有的 `id` + `projectId`。
  */
 function upsertCollectionRow<T extends { id: string; projectId: string }>(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   table: CollectionTable,
   row: T,
@@ -843,7 +839,7 @@ function upsertCollectionRow<T extends { id: string; projectId: string }>(
 
 /** 集合类表的通用按 id 删除：id 先去重，再按项目过滤，返回删除行数。 */
 function deleteCollectionRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   table: CollectionTable,
   ids: string[],
@@ -862,7 +858,7 @@ function deleteCollectionRows(
 
 /** 集合类表的整体替换：在事务里清空本项目行再写入；任一行 `projectId` 不符返回 `invalid_relation`。 */
 function replaceCollection<T extends { id: string; projectId: string }>(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   table: CollectionTable,
   rows: T[],
@@ -885,7 +881,7 @@ function replaceCollection<T extends { id: string; projectId: string }>(
  * `id`、项目、创建/更新时间由这里生成，调用方只提供内容字段；写入后发 `creative_memory` 变更。
  */
 export function createCreativeMemory(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: Omit<typeof creativeMemory.$inferInsert, "id" | "projectId" | "createdAt" | "updatedAt">,
 ) {
@@ -898,6 +894,6 @@ export function createCreativeMemory(
 }
 
 /** 按 id 删除创作记忆；只删属于本项目的行，返回删除数。 */
-export function deleteCreativeMemory(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
+export function deleteCreativeMemory(db: MuvkaDb, context: OperationContext, ids: string[]) {
   return deleteCollectionRows(db, context, creativeMemory, ids, "creative_memory");
 }

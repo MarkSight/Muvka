@@ -18,7 +18,7 @@
  *      它写出的是自己读到的那份表，可能盖掉另一页刚写的槽位。
  */
 
-import type { CreationScopeSelection, GenerationRecipe } from "@markartland/shared";
+import type { CreationScopeSelection, GenerationRecipe } from "@muvka/shared";
 
 /** `localStorage` 键前缀；末尾的 `v1` 是存储结构版本，改结构时换版本号而不是原地改。 */
 export const DRAFT_STORAGE_PREFIX = "mal.creation.drafts.v1:";

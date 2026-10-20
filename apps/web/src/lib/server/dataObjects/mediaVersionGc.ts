@@ -15,12 +15,8 @@
  * 本模块删 `mediaAssetVersions` / `mediaAssetMemberships` 行并清空已删除输出的版本指针，
  * 注释里不得出现调用形态的表写入。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import {
-  generationRequestOutputs,
-  mediaAssetMemberships,
-  mediaAssetVersions,
-} from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
+import { generationRequestOutputs, mediaAssetMemberships, mediaAssetVersions } from "@muvka/db";
 import { and, eq, sql } from "drizzle-orm";
 
 /** 默认保留期：7 天（单位 ms）；单次调用可用 `options.retentionMs` 覆盖。 */
@@ -32,7 +28,7 @@ export const DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
  * 只有它正常返回不抛错时，才轮到本模块删数据库行；抛错则该版本按失败登记、行全部保留。
  */
 export type MediaVersionDiscarder = (
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   dataRef: string,
   versionId: string,
 ) => Promise<void> | void;
@@ -78,11 +74,7 @@ export interface MediaVersionGcPreview {
 }
 
 /** 默认删除器：惰性装载 storage 的 `discardStoredFile`，避免静态依赖与测试环境触碰文件系统。 */
-async function defaultDiscard(
-  _db: MarkArtLandDb,
-  dataRef: string,
-  _versionId: string,
-): Promise<void> {
+async function defaultDiscard(_db: MuvkaDb, dataRef: string, _versionId: string): Promise<void> {
   const { discardStoredFile } = await import("../storage");
   discardStoredFile(dataRef);
 }
@@ -92,7 +84,7 @@ async function defaultDiscard(
  * 要么从未有过 membership 且 `createdAt` 早于窗口。返回的候选尚未删除。
  */
 function collectCandidates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   retentionMs: number,
   now: number,
 ): MediaVersionGcCandidate[] {
@@ -155,7 +147,7 @@ function collectCandidates(
 }
 
 /** 版本总行数，只用于报告的 `scanned` 计数。 */
-function countVersions(db: MarkArtLandDb): number {
+function countVersions(db: MuvkaDb): number {
   const row = db.select({ total: sql<number>`count(*)` }).from(mediaAssetVersions).get();
   return row?.total ?? 0;
 }
@@ -182,7 +174,7 @@ function limitBatch<T>(candidates: T[], maxBatch: number | undefined): T[] {
  * 供清理预览与测试断言使用；真正回收走 {@link collectGarbageMediaVersions}。
  */
 export function previewGarbageMediaVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options?: MediaVersionGcOptions,
 ): MediaVersionGcPreview {
   const { retentionMs, now } = resolveRetentionClock(options);
@@ -203,7 +195,7 @@ export function previewGarbageMediaVersions(
  * 删除器抛错时把候选记进 `failed` 并原样保留所有行，下一轮自然重试。
  */
 export async function collectGarbageMediaVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options?: MediaVersionGcOptions,
 ): Promise<MediaVersionGcReport> {
   const { retentionMs, now } = resolveRetentionClock(options);

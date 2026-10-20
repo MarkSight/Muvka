@@ -11,8 +11,8 @@
  */
 
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { type MarkArtLandDb, authSessions, settings, users } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { type MuvkaDb, authSessions, settings, users } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, eq, gt, lt, or } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -96,7 +96,7 @@ function matchingAccounts(name: string) {
  *
  * settings 里的 `accounts.bootstrap.server.v1` 是「只引导一次」的标记：标记已存在就什么都不做，
  * 所以后续启动不会改写角色或密码。没有标记但已有管理员时只补标记。
- * 空白配置不初始化；只有同时提供 MARKARTLAND_BOOTSTRAP_ADMIN_NAME/PASSWORD 才创建管理员。
+ * 空白配置不初始化；只有同时提供 MUVKA_BOOTSTRAP_ADMIN_NAME/PASSWORD 才创建管理员。
  * 配置不完整/无效或归一名称已被占用时拒绝，绝不把普通账号提升为管理员，也不记录明文凭据。
  */
 export function initializeAccounts() {
@@ -110,8 +110,8 @@ export function initializeAccounts() {
         db.insert(settings).values({ key, value: "initialized" }).run();
         return;
       }
-      const name = process.env.MARKARTLAND_BOOTSTRAP_ADMIN_NAME ?? "";
-      const password = process.env.MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD ?? "";
+      const name = process.env.MUVKA_BOOTSTRAP_ADMIN_NAME ?? "";
+      const password = process.env.MUVKA_BOOTSTRAP_ADMIN_PASSWORD ?? "";
       if (!name && !password) return;
       const input = registrationBody.safeParse({ name, password });
       if (!input.success) throw new Error("invalid_admin_bootstrap");
@@ -277,7 +277,7 @@ export function revokeSessionToken(token: string): void {
  *
  * `db` 可选：传入事务句柄时与调用方在同一事务里，改密码必须这样用。
  */
-export function revokeAllUserSessions(userId: string, db?: MarkArtLandDb): void {
+export function revokeAllUserSessions(userId: string, db?: MuvkaDb): void {
   const resolvedDb = db ?? serverContext().db;
   resolvedDb
     .update(authSessions)

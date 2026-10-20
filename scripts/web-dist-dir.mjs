@@ -22,11 +22,11 @@ const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  *
  * 同时满足以下三条才改道：运行实例锁存在且锁内 pid 存活；锁的 `webDir` 与构建 cwd 是同一
  * 目录（便携包等别的树的实例不拦本树构建）；请求的目录是默认 `.next`（调用方显式给了
- * `MARKARTLAND_NEXT_DIST_DIR` 就照用，它已经是隔离意图）。
+ * `MUVKA_NEXT_DIST_DIR` 就照用，它已经是隔离意图）。
  * 返回 `{ distDir, servingLock }`；`servingLock` 为 `null` 表示未改道，`distDir` 即请求值。
  */
 export function resolveWebBuildDistDir({ cwd = process.cwd(), env = process.env } = {}) {
-  const requested = env.MARKARTLAND_NEXT_DIST_DIR?.trim() || ".next";
+  const requested = env.MUVKA_NEXT_DIST_DIR?.trim() || ".next";
   const layout = resolveRuntimeLayout({ root: REPOSITORY_ROOT, env });
   const lock = findServingRuntimeLock(layout);
   const servingThisTree =

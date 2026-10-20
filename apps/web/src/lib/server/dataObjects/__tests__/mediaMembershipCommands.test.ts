@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   generationRequestOutputs,
   mediaAssetMemberships,
@@ -8,8 +8,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES } from "@markartland/providers";
+} from "@muvka/db";
+import { MINIMAX_GENERATION_PROFILES } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { createCreationThread, resolveCreationScope } from "../creationThreadCommands";
@@ -35,13 +35,13 @@ const DRIZZLE_DIR = fileURLToPath(
 /** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedTwoUsersAndProject(db: MarkArtLandDb): void {
+function seedTwoUsersAndProject(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -60,13 +60,13 @@ function seedTwoUsersAndProject(db: MarkArtLandDb): void {
   void resolveCreationScope(db, "usr_2", { kind: "project", projectId: "prj_2" });
 }
 
-function privateScopeId(db: MarkArtLandDb): string {
+function privateScopeId(db: MuvkaDb): string {
   const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
   if (!thread.ok) throw new Error("scope setup failed");
   return thread.value.scopeId;
 }
 
-function seedThreadOutput(db: MarkArtLandDb): {
+function seedThreadOutput(db: MuvkaDb): {
   threadId: string;
   versionId: string;
   scopeId: string;
@@ -125,7 +125,7 @@ function seedThreadOutput(db: MarkArtLandDb): {
   return { threadId: thread.value.id, versionId: version.id, scopeId: thread.value.scopeId };
 }
 
-function sessionScopeId(db: MarkArtLandDb, threadId: string): string {
+function sessionScopeId(db: MuvkaDb, threadId: string): string {
   const row = db.$client
     .prepare("SELECT scope_id FROM creation_threads WHERE id = ?")
     .get(threadId) as { scope_id: string };
@@ -247,7 +247,7 @@ describe("media membership queries (T024)", () => {
   });
 });
 
-function seedThreadOutputWithRequest(db: MarkArtLandDb): {
+function seedThreadOutputWithRequest(db: MuvkaDb): {
   threadId: string;
   versionId: string;
   requestId: string;

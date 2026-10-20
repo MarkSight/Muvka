@@ -13,7 +13,7 @@
  *      生成失败只由轮询到的终态决定。
  *   3. 轮询超时只表示本进程不再等，不代表远端任务失败。
  */
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { withoutTrailingPath } from "./baseUrl.js";
 
 /** 一次轮询的结果；`running` 时 `resultUrl` 与 `error` 都不该被读取。 */

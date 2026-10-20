@@ -1,7 +1,7 @@
 ---
 name: lesson-script
 description: Write one shootable lesson script for a video course from the course outline and teaching strategy: narration, on-screen actions, and demo steps.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

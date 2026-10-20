@@ -187,7 +187,6 @@ describe("promo video provider declarations", () => {
       modelName: "comfyui-studio-image-t2i",
       modes: ["text"],
       supportsNegativePrompt: true,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "image",
@@ -195,7 +194,6 @@ describe("promo video provider declarations", () => {
       modelName: "comfyui-studio-image-ref1",
       modes: ["multi_reference"],
       maxReferenceImages: 1,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "image",
@@ -203,7 +201,6 @@ describe("promo video provider declarations", () => {
       modelName: "comfyui-studio-image-ref2",
       modes: ["multi_reference"],
       maxReferenceImages: 2,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "image",
@@ -211,7 +208,6 @@ describe("promo video provider declarations", () => {
       modelName: "comfyui-studio-image-compose1",
       modes: ["multi_reference"],
       maxReferenceImages: 1,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "image",
@@ -219,7 +215,6 @@ describe("promo video provider declarations", () => {
       modelName: "comfyui-studio-image-compose2",
       modes: ["multi_reference"],
       maxReferenceImages: 2,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "video",
@@ -230,7 +225,6 @@ describe("promo video provider declarations", () => {
       supportsAudio: true,
       durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       resolutions: ["480P", "768P", "2K"],
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
       kind: "video",
@@ -242,7 +236,6 @@ describe("promo video provider declarations", () => {
       supportsLipsync: true,
       durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       resolutions: ["480P", "768P", "2K"],
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
   });
 });

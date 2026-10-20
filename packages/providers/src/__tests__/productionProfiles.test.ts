@@ -10,11 +10,11 @@
  * 不是采样观测。
  * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018 MiniMax H3 优先合同）
  */
-import { type GenerationRecipe, normalizeGenerationRecipe } from "@markartland/shared";
+import { type GenerationRecipe, normalizeGenerationRecipe } from "@muvka/shared";
 import {
   type GenerationCapabilityProfile,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   MINIMAX_GENERATION_PROFILES,

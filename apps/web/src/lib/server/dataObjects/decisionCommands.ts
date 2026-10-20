@@ -16,12 +16,12 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentDecisionCandidates,
   agentSessions,
   creativeMemory,
-} from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { auditOwner } from "../audit/auditOwner";
 import {
@@ -122,7 +122,7 @@ function requireHuman(context: OperationContext, actorId: string): DomainResult<
 
 /** 按项目 + id 读候选；查不到返回 `undefined`，调用方据此回 `not_found`（不区分不存在与不属于本项目）。 */
 function ownedCandidate(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   candidateId: string,
 ): DecisionCandidate | undefined {
@@ -140,7 +140,7 @@ function ownedCandidate(
 
 /** 按项目 + id 读已确认决策；只认 `kind = "decision"` 的记忆行。 */
 function ownedDecision(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   decisionId: string,
 ): ConfirmedDecision | undefined {
@@ -159,7 +159,7 @@ function ownedDecision(
 
 /** 列出项目内同 `decisionKey` 的已确认决策，新的在前，用于冲突判定与展示。 */
 function decisionConflicts(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   decisionKey: string,
 ): ConfirmedDecision[] {
@@ -232,7 +232,7 @@ function traceWrite(
  * 会话必须是本项目的 `agentSessions` 行，否则 `invalid_relation`（防止跨项目引用会话）。
  */
 export function createDecisionCandidate(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: CreateDecisionCandidateInput,
 ): DomainResult<DecisionCandidate> {
@@ -342,7 +342,7 @@ export function createDecisionCandidate(
 
 /** 按项目列出候选，可按状态与会话过滤；`limit` 夹在 1～500，按更新时间倒序。 */
 export function listDecisionCandidates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   options: { statuses?: DecisionCandidateStatus[]; sessionId?: string; limit?: number } = {},
 ): DomainResult<DecisionCandidate[]> {
@@ -366,7 +366,7 @@ export function listDecisionCandidates(
 
 /** 取单条候选；不存在或不属于本项目都返回 `not_found`。 */
 export function getDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidateId: string,
 ): DomainResult<DecisionCandidate> {
@@ -385,7 +385,7 @@ export function getDecisionCandidate(
  * 空补丁只刷新 `updatedAt`。
  */
 export function editDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidateId: string,
   actorId: string,
@@ -444,7 +444,7 @@ export function editDecisionCandidate(
  * 状态更新用 compare-and-set：影响行数不是 1 就说明有人抢先改了状态，返回 `version_conflict`。
  */
 export function rejectDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidateId: string,
   actorId: string,
@@ -500,7 +500,7 @@ export function rejectDecisionCandidate(
  * 统一转成 `operation_failed` 且 `retryable: true`，是否重试由调用方决定。
  */
 export function confirmDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidateId: string,
   input: ConfirmDecisionCandidateInput,
@@ -612,7 +612,7 @@ export function confirmDecisionCandidate(
 
 /** 列出项目内全部已确认决策，按确认时间倒序；不含其他 `kind` 的记忆行。 */
 export function listConfirmedDecisions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
 ): DomainResult<ConfirmedDecision[]> {
   const projectId = projectIdFrom(context);
@@ -629,7 +629,7 @@ export function listConfirmedDecisions(
 
 /** 取单条已确认决策；不存在或不属于本项目都返回 `not_found`。 */
 export function getConfirmedDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   decisionId: string,
 ): DomainResult<ConfirmedDecision> {
@@ -641,7 +641,7 @@ export function getConfirmedDecision(
 
 /** 删除候选，不限状态；按项目 + id 删，返回删除行数，0 行也算成功且不发变更。 */
 export function deleteDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidateId: string,
   actorId: string,
@@ -674,7 +674,7 @@ export function deleteDecisionCandidate(
  * 实际删除走 {@link deleteCreativeMemory}，与小说记忆共用同一套表与审计口径。
  */
 export function deleteConfirmedDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   decisionId: string,
   actorId: string,

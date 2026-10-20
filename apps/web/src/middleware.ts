@@ -76,7 +76,7 @@ function expiredTrialResponse(request: NextRequest, code: string) {
   }
   const message = trialErrorMessage(code);
   return new NextResponse(
-    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MarkArtLand 试用版</title><body style="font-family:system-ui;padding:48px"><h1>试用期已结束</h1><p>${message}</p><code>${code}</code></body></html>`,
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Muvka 试用版</title><body style="font-family:system-ui;padding:48px"><h1>试用期已结束</h1><p>${message}</p><code>${code}</code></body></html>`,
     { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } },
   );
 }
@@ -113,10 +113,10 @@ export function middlewareForEdition(
 }
 
 /**
- * Next.js 的 middleware 入口；版本号取自 `NEXT_PUBLIC_MARKARTLAND_EDITION`（非 trial 即不判试用）。
+ * Next.js 的 middleware 入口；版本号取自 `NEXT_PUBLIC_MUVKA_EDITION`（非 trial 即不判试用）。
  */
 export function middleware(request: NextRequest) {
-  return middlewareForEdition(request, process.env.NEXT_PUBLIC_MARKARTLAND_EDITION);
+  return middlewareForEdition(request, process.env.NEXT_PUBLIC_MUVKA_EDITION);
 }
 
 /** 匹配所有路径——CSP 与 nonce 必须覆盖每个响应，静态资源也不例外。 */

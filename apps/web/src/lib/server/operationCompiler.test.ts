@@ -2,8 +2,8 @@ import type {
   DeploymentBinding,
   OperationNode,
   PreparedInvocation,
-} from "@markartland/shared/operationNode";
-import type { MaterialRef } from "@markartland/shared/productionMedia";
+} from "@muvka/shared/operationNode";
+import type { MaterialRef } from "@muvka/shared/productionMedia";
 import { describe, expect, it } from "vitest";
 import {
   type CompileInput,

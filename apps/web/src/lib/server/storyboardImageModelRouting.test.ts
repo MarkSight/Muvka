@@ -1,5 +1,5 @@
-import { assets, mediaAssetVersions, storyboardAssets } from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { assets, mediaAssetVersions, storyboardAssets } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

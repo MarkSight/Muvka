@@ -9,7 +9,10 @@
  * 不能放在本页目录里被别的页面反向 import）。
  */
 
-import type { ContinuityConfirmText } from "@/lib/client/continuityConfirm";
+import {
+  type ContinuityConfirmText,
+  continuityConfirmationText,
+} from "@/lib/client/continuityConfirm";
 import type { TaskSubmissionResponse } from "@/lib/client/taskSubmission";
 import {
   invalidateTaskSubmissionQueries,
@@ -57,7 +60,10 @@ export async function retryContinuityConfirmationFailures(
     const trackId = (failure as typeof failure & { trackId?: string }).trackId;
     return failure.code === "continuity_confirmation_required" && trackId ? [trackId] : [];
   });
-  if (confirmationTrackIds.length > 0 && (await confirm(text))) {
+  if (
+    confirmationTrackIds.length > 0 &&
+    (await confirm(continuityConfirmationText(summarizeTaskSubmission(response).failures, text)))
+  ) {
     // 确认动作本身落一次确认记忆（服务端实时重算指纹），下次同批 finding 不再弹窗；
     // ack 失败不影响本次重提，最多下次再确认一遍。
     acknowledge?.();

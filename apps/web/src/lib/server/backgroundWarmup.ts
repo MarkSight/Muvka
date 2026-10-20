@@ -6,20 +6,15 @@
  * 边界：预热失败只记 console.warn，不改变启动结果；幂等由目标函数自身加控制器的「已完成不再跑」共同保证。
  */
 
-import {
-  type MarkArtLandDb,
-  directorStyles,
-  genreStrategies,
-  migrateLegacyEpisodeData,
-} from "@markartland/db";
-import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@markartland/skills";
+import { type MuvkaDb, directorStyles, genreStrategies, migrateLegacyEpisodeData } from "@muvka/db";
+import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@muvka/skills";
 import { runStartupDataRepairs } from "./dataObjects/maintenanceAdapters";
 import { measured } from "./perf";
 import { migrateStoredFileRefsToDataRoot } from "./storageMigration";
 import { serverWarmup } from "./warmup";
 
 /** 延迟 `delayMs`（默认 100ms）再触发预热；不 await，也不把失败传给调用方。 */
-export function startBackgroundWarmup(db: MarkArtLandDb, delayMs = 100): void {
+export function startBackgroundWarmup(db: MuvkaDb, delayMs = 100): void {
   setTimeout(() => {
     void runBackgroundWarmup(db).catch((err) => {
       console.warn("[warmup] background warmup failed", err);
@@ -31,7 +26,7 @@ export function startBackgroundWarmup(db: MarkArtLandDb, delayMs = 100): void {
  * 按固定顺序跑四个预热步骤（顺序 = 依赖顺序：先把旧数据迁到位，再播种内置库，避免种子数据被迁移逻辑改写）。
  * 每个步骤都经 `serverWarmup.runOnce`，同进程内成功过就不再跑；步骤抛错会让本次调用 reject。
  */
-export async function runBackgroundWarmup(db: MarkArtLandDb): Promise<void> {
+export async function runBackgroundWarmup(db: MuvkaDb): Promise<void> {
   await serverWarmup.runOnce("legacy-episode-migration", () =>
     measured("warmup:legacy-episode-migration", () => migrateLegacyEpisodeData(db)),
   );
@@ -51,7 +46,7 @@ export async function runBackgroundWarmup(db: MarkArtLandDb): Promise<void> {
 /**
  * 播种内置导演风格与类型策略：在一个事务里逐行插入，主键冲突时跳过（不覆盖用户改过的行）。
  */
-function seedLibraries(db: MarkArtLandDb): void {
+function seedLibraries(db: MuvkaDb): void {
   db.transaction(() => {
     for (const style of BUILTIN_DIRECTOR_STYLES) {
       db.insert(directorStyles).values(style).onConflictDoNothing().run();

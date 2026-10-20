@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { resolvePnpmCommand } from "./markartland.mjs";
+import { resolvePnpmCommand } from "./muvka.mjs";
 import {
   assertInside,
   buildObfuscatedBoot,
@@ -129,7 +129,7 @@ test("真实离线pnpm hoisted部署保留循环与嵌套版本解析，搬移�
   manifest("package.json", { name: "portable-fixture", private: true, packageManager });
   write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
   manifest("apps/web/package.json", {
-    name: "@markartland/web",
+    name: "@muvka/web",
     version: "1.0.0",
     dependencies: { a: "workspace:*", b: "workspace:*" },
   });
@@ -389,7 +389,7 @@ test("portable path guard rejects paths outside the staging root", () => {
 
 test("portable manifest requires every runtime component that can fail after launch", () => {
   assert.deepEqual(requiredPortablePaths(), [
-    "MarkArtLand.exe",
+    "Muvka.exe",
     "runtime/node.exe",
     "runtime/boot.cjs",
     "app/package.json",
@@ -413,15 +413,15 @@ test("portable web dist dir redirects to .next-verify only while a serving lock 
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const emptyDataRoot = join(root, "data-empty");
   mkdirSync(emptyDataRoot, { recursive: true });
-  assert.equal(resolvePortableWebDistDir({ MARKARTLAND_DATA_DIR: emptyDataRoot }).distDir, ".next");
+  assert.equal(resolvePortableWebDistDir({ MUVKA_DATA_DIR: emptyDataRoot }).distDir, ".next");
 
   const servingDataRoot = join(root, "data-serving");
   mkdirSync(servingDataRoot, { recursive: true });
   writeFileSync(
     join(servingDataRoot, "runtime-host.json"),
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "t" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4520, token: "t" }),
   );
-  const resolved = resolvePortableWebDistDir({ MARKARTLAND_DATA_DIR: servingDataRoot });
+  const resolved = resolvePortableWebDistDir({ MUVKA_DATA_DIR: servingDataRoot });
   assert.equal(resolved.distDir, ".next-verify");
   assert.equal(resolved.servingLock.pid, process.pid);
 });

@@ -4,8 +4,8 @@
  * 进程角色：构建辅助。调用方是 `apps/web` 的 `build` 脚本
  * （`node ../../scripts/next-build.mjs`），
  * 由 `pnpm build` / `turbo run build` 触发。
- * 数据流：本脚本 → `.next/markartland-build.json`（标记版本、构建时间、Git HEAD、工作区状态）
- * → 启动器判断这份构建能否复用（`scripts/markartland.mjs` 的 `hasCurrentRuntimeWebBuild`）。
+ * 数据流：本脚本 → `.next/muvka-build.json`（标记版本、构建时间、Git HEAD、工作区状态）
+ * → 启动器判断这份构建能否复用（`scripts/muvka.mjs` 的 `hasCurrentRuntimeWebBuild`）。
  * 边界：只在构建成功且 `.next/BUILD_ID` 出现后写元数据；任何一步失败都以非零退出码结束，
  * 让上层看到失败。旧成功标记先失效，编译缓存由 Next 复用；旧输出由 Next 自带清理处理。
  * 避让：运行实例锁存活时本目录的 `.next` 正被 `next start` 服务，输出改道 `.next-verify`
@@ -28,14 +28,14 @@ import { SERVING_INSTANCE_DIST_DIR, resolveWebBuildDistDir } from "./web-dist-di
 /** 等 `.next/BUILD_ID` 落盘的上限，单位 ms。 */
 const BUILD_ID_TIMEOUT_MS = 120_000;
 /** 构建元数据的文件名（写在 `.next/` 下）；`version: 1` 是它的格式版本。 */
-const BUILD_METADATA_FILENAME = "markartland-build.json";
+const BUILD_METADATA_FILENAME = "muvka-build.json";
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { distDir: resolvedDistDir, servingLock } = resolveWebBuildDistDir({
   cwd: process.cwd(),
 });
 if (servingLock) {
   console.warn(
-    `A MarkArtLand runtime instance (pid ${servingLock.pid}) is serving this web build; ` +
+    `A Muvka runtime instance (pid ${servingLock.pid}) is serving this web build; ` +
       `output redirected to ${SERVING_INSTANCE_DIST_DIR} to keep the running instance intact.`,
   );
 }
@@ -59,11 +59,10 @@ const result = spawnSync(process.execPath, [nextCli, "build"], {
   env: {
     ...process.env,
     // dist 目录以避让判定为准显式下传，保证 next.config.ts 的 distDir 与标记写入目录一致。
-    MARKARTLAND_NEXT_DIST_DIR: resolvedDistDir,
+    MUVKA_NEXT_DIST_DIR: resolvedDistDir,
     // 构建期指向临时 data root，避免构建过程碰真实用户数据（data root 的判定仍在
     // packages/db/src/dataRoot.ts）。
-    MARKARTLAND_DATA_DIR:
-      process.env.MARKARTLAND_DATA_DIR || join(tmpdir(), "markartland-next-build-data"),
+    MUVKA_DATA_DIR: process.env.MUVKA_DATA_DIR || join(tmpdir(), "muvka-next-build-data"),
   },
   stdio: "inherit",
 });
@@ -105,7 +104,7 @@ function waitForBuildId() {
 }
 
 /**
- * 把构建元数据写进本次输出目录的 `markartland-build.json`。
+ * 把构建元数据写进本次输出目录的 `muvka-build.json`。
  *
  * 内容：格式版本 `1`（读取方只认 1）、ISO 格式的 `builtAt`，以及采集到的 Git 状态；
  * Git 不可用时省略 `gitHead` / `workingTree`，读取方会改按源码时间判断新鲜度。

@@ -15,14 +15,14 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   episodeProductionWorkspaces,
   projects,
   scriptEpisodes,
   scriptWorkspaces,
   versionSnapshots,
-} from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { skeletonSourceLockError } from "../skeletonSourceLock";
 import {
@@ -104,7 +104,7 @@ function sameStructured(
 }
 
 /** 项目是否存在；不存在时命令层返回 `not_found`，避免往已删除项目里写文档。 */
-function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): boolean {
+function projectExists(db: MuvkaDb | DbTransaction, projectId: string): boolean {
   return Boolean(
     db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
   );
@@ -119,7 +119,7 @@ function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): bo
  * 并发改同一行时只有一个成功，另一个拿到 `version_conflict`。
  */
 export function saveScriptWorkspace(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: SaveWorkspaceInput,
 ): DomainResult<typeof scriptWorkspaces.$inferSelect> {
@@ -221,7 +221,7 @@ export function saveScriptWorkspace(
  * 覆盖前写 `versionSnapshots`。`input.id` 指向的行若不属于本项目，返回 `not_found`。
  */
 export function saveScriptEpisode(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: SaveScriptEpisodeInput,
 ): DomainResult<typeof scriptEpisodes.$inferSelect> {
@@ -330,7 +330,7 @@ export function saveScriptEpisode(
  * 剧集不在当前项目时返回 `not_found`，避免跨项目写工作区。
  */
 export function saveEpisodeWorkspace(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: SaveEpisodeWorkspaceInput,
 ): DomainResult<typeof episodeProductionWorkspaces.$inferSelect> {
@@ -441,11 +441,7 @@ export function saveEpisodeWorkspace(
 }
 
 /** 删除项目下的脚本工作区；给了 `kind` 只删该类型。返回删除行数，不做版本校验也不写快照。 */
-export function deleteScriptWorkspaces(
-  db: MarkArtLandDb,
-  context: OperationContext,
-  kind?: string,
-) {
+export function deleteScriptWorkspaces(db: MuvkaDb, context: OperationContext, kind?: string) {
   const projectId = context.projectId?.trim();
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const where = kind
@@ -458,7 +454,7 @@ export function deleteScriptWorkspaces(
 
 /** 删除某剧集下的制作工作区；给了 `kind` 只删该类型。返回删除行数，不做版本校验也不写快照。 */
 export function deleteEpisodeWorkspaces(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scriptEpisodeId: string,
   kind?: string,

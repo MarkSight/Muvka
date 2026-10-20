@@ -10,8 +10,8 @@
  * @see docs/backlogs/2026-09-06-unified-creation/D-backlog.md（D-01 计划保存读取与版本命令）
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
-import type { PlanScenario } from "@markartland/shared";
+import type { MuvkaDb } from "@muvka/db";
+import type { PlanScenario } from "@muvka/shared";
 import { type DomainResult, domainSuccess } from "./dataObjects/contracts";
 import { type CreativePlanReadModel, readCreativePlan } from "./dataObjects/creativePlanCommands";
 
@@ -55,7 +55,7 @@ export interface CreativePlanSummary {
  * 入参 `projectId` 决定读哪个项目的工作区，隔离由 `readCreativePlan` 按项目查当前工作区保证。
  */
 export function readCreativePlanSummary(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
 ): DomainResult<CreativePlanSummary> {
   const read: DomainResult<CreativePlanReadModel> = readCreativePlan(db, projectId);

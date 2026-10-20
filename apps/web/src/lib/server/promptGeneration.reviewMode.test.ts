@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   projects,
   providerConfigs,
@@ -10,8 +10,8 @@ import {
   users,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { generationStream } from "./generationStream";
 import { enqueueObjectPromptGeneration, runObjectPromptGeneration } from "./promptGeneration";
@@ -20,7 +20,7 @@ import { enqueueObjectPromptGeneration, runObjectPromptGeneration } from "./prom
 // `prompt_review:{kind}:{id}` 流，对 DB 零写入；非 reviewMode 保持既有直写路径。
 // 断言针对 stream 快照与 videoTracks.prompt 行，不依赖源码字符串。
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(process.cwd(), "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -48,7 +48,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function insertEpisode(db: MarkArtLandDb) {
+function insertEpisode(db: MuvkaDb) {
   db.insert(scriptEpisodes)
     .values({
       id: "sep_1",
@@ -63,7 +63,7 @@ function insertEpisode(db: MarkArtLandDb) {
     .run();
 }
 
-function insertTrackFixture(db: MarkArtLandDb, trackId = "trk_1") {
+function insertTrackFixture(db: MuvkaDb, trackId = "trk_1") {
   db.insert(storyboards)
     .values({
       id: "sb_1",

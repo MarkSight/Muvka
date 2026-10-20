@@ -5,8 +5,8 @@
  * 纯函数：不读库、不调用模型、不计费；台词实测时长（ffprobe）由调用方在 TTS 之后传入。
  * 所有时间常量与估速都是自评初值，必须用样片校准，因此都可通过参数注入，不要在调用点硬编码。
  */
-import { H3_FRAME_GRID } from "@markartland/providers";
-import type { SoundEffect } from "@markartland/shared";
+import { H3_FRAME_GRID } from "@muvka/providers";
+import type { SoundEffect } from "@muvka/shared";
 
 export type ShotAudioMode = "tts_driven" | "ambient_only" | "silent";
 

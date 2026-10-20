@@ -1,5 +1,5 @@
 /**
- * `@markartland/db` 的公共入口：转出 schema、连接、迁移与聚合函数。
+ * `@muvka/db` 的公共入口：转出 schema、连接、迁移与聚合函数。
  *
  * 后一行单独转出几个 drizzle 查询算子，让消费方不必直接依赖 drizzle-orm；
  * 需要别的算子时在这里补一行，而不是在 app 里 import 第三方包。

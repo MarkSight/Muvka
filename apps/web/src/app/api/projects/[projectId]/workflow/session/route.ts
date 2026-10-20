@@ -18,7 +18,7 @@ import {
   workflowAnchorTargetExists,
   writeWorkflowSession,
 } from "@/lib/server/workflowGuide";
-import { WorkflowSessionSchema } from "@markartland/shared";
+import { WorkflowSessionSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 type Params = { params: Promise<{ projectId: string }> };

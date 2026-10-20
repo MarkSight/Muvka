@@ -7,7 +7,7 @@
  */
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { dataRoot, materializeForProvider } from "@markartland/db";
+import { dataRoot, materializeForProvider } from "@muvka/db";
 
 /** 单个本地媒体文件的默认上限，单位 bytes（100 MiB）；超过按 `local_ref_too_large` 拒绝。 */
 export const LOCAL_MEDIA_MAX_BYTES = 100 * 1024 * 1024;

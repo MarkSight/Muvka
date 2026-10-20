@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * 打出 Windows x64 的绿色试用包：`release/MarkArtLand-Trial-Windows-x64/`。
+ * 打出 Windows x64 的绿色试用包：`release/Muvka-Trial-Windows-x64/`。
  *
  * 进程角色：打包脚本。调用方是 `pnpm package:portable`（流程说明见 docs/DEVELOPMENT.md 的
  * Windows portable trial package 一节）；只支持 Windows x64。
  *
  * 产物结构（`requiredPortablePaths` 里是启动后一旦缺件就会失败的清单）：
- *   `MarkArtLand.exe`   C# 编译的 GUI 启动器（`scripts/portable-windows-launcher.cs`）
+ *   `Muvka.exe`   C# 编译的 GUI 启动器（`scripts/portable-windows-launcher.cs`）
  *   `runtime/node.exe`  包内自带的 Node
  *   `runtime/boot.cjs`  压缩内联的启动引导，负责调用 `portable-launcher.mjs`
  *   `app/`              Next 产物与生产依赖（`app/apps/web`、`app/scripts/runtime-host.mjs`）
@@ -44,7 +44,7 @@ import { resolveWebBuildDistDir } from "./web-dist-dir.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布目录名，同时就是压缩包解压后的文件夹名。 */
-const RELEASE_NAME = "MarkArtLand-Trial-Windows-x64";
+const RELEASE_NAME = "Muvka-Trial-Windows-x64";
 const RELEASE_ROOT = join(ROOT, "release");
 const FINAL_DIR = join(RELEASE_ROOT, RELEASE_NAME);
 /** pnpm deploy 之后要用真实文件替换的 workspace 包（顺序无关）。 */
@@ -98,7 +98,7 @@ function pnpm(args, options = {}) {
 export function deployPortableDependencies(webRoot, { runDeploy = pnpm } = {}) {
   runDeploy([
     "--filter",
-    "@markartland/web",
+    "@muvka/web",
     "deploy",
     "--prod",
     "--ignore-scripts",
@@ -171,14 +171,14 @@ function copyDirectory(source, target) {
 }
 
 /**
- * 把 `pnpm deploy` 产出的 `@markartland` 软链/虚拟store条目替换成真实文件。
+ * 把 `pnpm deploy` 产出的 `@muvka` 软链/虚拟store条目替换成真实文件。
  *
  * `pnpm deploy` 会给 workspace 依赖建链接；绿色包拷走后链接失效，所以这里用
  * `package.json` + `dist`（`db` 还要 `drizzle` 迁移）覆盖成实体目录，并删掉 `.pnpm` 里
- * `@markartland+*` 的副本，避免同一个包存在两份互相不一致的代码。
+ * `@muvka+*` 的副本，避免同一个包存在两份互相不一致的代码。
  */
 function replaceWorkspacePackages(webRoot) {
-  const scopeRoot = join(webRoot, "node_modules", "@markartland");
+  const scopeRoot = join(webRoot, "node_modules", "@muvka");
   mkdirSync(scopeRoot, { recursive: true });
   for (const name of WORKSPACE_PACKAGES) {
     const source = join(ROOT, "packages", name);
@@ -193,11 +193,11 @@ function replaceWorkspacePackages(webRoot) {
   const virtualStore = join(webRoot, "node_modules", ".pnpm");
   if (existsSync(virtualStore)) {
     for (const entry of readdirSync(virtualStore)) {
-      if (entry.startsWith("@markartland+")) {
+      if (entry.startsWith("@muvka+")) {
         removeTree(virtualStore, join(virtualStore, entry));
       }
     }
-    removeTree(virtualStore, join(virtualStore, "node_modules", "@markartland"));
+    removeTree(virtualStore, join(virtualStore, "node_modules", "@muvka"));
   }
 }
 
@@ -289,7 +289,7 @@ function installNativeSqlite(webRoot) {
  */
 export function requiredPortablePaths() {
   return [
-    "MarkArtLand.exe",
+    "Muvka.exe",
     "runtime/node.exe",
     "runtime/boot.cjs",
     "app/package.json",
@@ -303,13 +303,13 @@ export function requiredPortablePaths() {
 /**
  * 把启动器源码压成一段自解压的 boot：gzip + base64 内联，运行时用 data URL 动态 import。
  *
- * 内联前会设置 `MARKARTLAND_PORTABLE_APP_ROOT` 指向包内 `app/`（从 data URL 运行的模块没有目录
+ * 内联前会设置 `MUVKA_PORTABLE_APP_ROOT` 指向包内 `app/`（从 data URL 运行的模块没有目录
  * 概念，只能靠环境变量定位）；启动失败按 `[CODE] message` 打到 stderr 并置退出码 1。
  * 这只是防随手改包的基础混淆，不是安全边界。
  */
 export function buildObfuscatedBoot(source) {
   const encoded = gzipSync(Buffer.from(source, "utf8"), { level: 9 }).toString("base64");
-  return `"use strict";const{gunzipSync:g}=require("node:zlib"),{join:j}=require("node:path");process.env.MARKARTLAND_PORTABLE_APP_ROOT=j(__dirname,"..","app");const s=g(Buffer.from("${encoded}","base64")).toString("utf8");import("data:text/javascript;base64,"+Buffer.from(s).toString("base64")).then(m=>m.runPortableLauncher()).catch(e=>{console.error("["+(e.code||"PORTABLE_START_FAILED")+"] "+e.message);process.exitCode=1});`;
+  return `"use strict";const{gunzipSync:g}=require("node:zlib"),{join:j}=require("node:path");process.env.MUVKA_PORTABLE_APP_ROOT=j(__dirname,"..","app");const s=g(Buffer.from("${encoded}","base64")).toString("utf8");import("data:text/javascript;base64,"+Buffer.from(s).toString("base64")).then(m=>m.runPortableLauncher()).catch(e=>{console.error("["+(e.code||"PORTABLE_START_FAILED")+"] "+e.message);process.exitCode=1});`;
 }
 
 /**
@@ -341,7 +341,7 @@ function writeLaunchers(stageRoot) {
     "/platform:x64",
     "/optimize+",
     `/win32icon:${join(ROOT, "apps", "web", "public", "favicon.ico")}`,
-    `/out:${join(stageRoot, "MarkArtLand.exe")}`,
+    `/out:${join(stageRoot, "Muvka.exe")}`,
     join(ROOT, "scripts", "portable-windows-launcher.cs"),
   ]);
 }
@@ -376,11 +376,11 @@ function writeReadme(stageRoot) {
   writeFileSync(
     join(stageRoot, "使用说明.txt"),
     [
-      "MarkArtLand Windows x64 绿色试用版",
+      "幕咔（Muvka）Windows x64 绿色试用版",
       "",
       "1. 保持本文件夹结构不变。",
-      "2. 双击“MarkArtLand.exe”。",
-      "3. 首次启动会在当前 Windows 用户目录创建 .markartland 数据目录。",
+      "2. 双击“Muvka.exe”。",
+      "3. 首次启动会在当前 Windows 用户目录创建 .muvka 数据目录。",
       "4. 试用期包含 2026-09-30 当天，2026-10-01 起停止使用。",
       "5. 本包已内置 Node、Next、SQLite 原生组件、数据库迁移和技能库。",
       "",
@@ -441,8 +441,8 @@ function collectPortableJunctions(root) {
  * 依次检查：
  *   1. `requiredPortablePaths` 全部存在，另加三个间接路径（解链接后的 SQLite 二进制、
  *      drizzle 迁移清单、技能库 dist）；
- *   2. 不含开发源码：`启动 MarkArtLand.cmd`、`apps/web/src`、`.next/cache` 与各 workspace 包的 `src`；
- *   3. `MarkArtLand.exe` 是像样的 PE 文件（大小 + `MZ` 头）；
+ *   2. 不含开发源码：`启动 Muvka.cmd`、`apps/web/src`、`.next/cache` 与各 workspace 包的 `src`；
+ *   3. `Muvka.exe` 是像样的 PE 文件（大小 + `MZ` 头）；
  *   4. `.next` 下没有 sourcemap；
  *   5. 用包内 node.exe 实跑一次内存 SQLite 查询，验证原生模块 ABI 与目标 Node 匹配。
  */
@@ -455,23 +455,23 @@ function verifyPortableTree(stageRoot) {
   const sqliteLink = join(webRoot, "node_modules", "better-sqlite3");
   const additional = [
     join(realpathSync(sqliteLink), "build", "Release", "better_sqlite3.node"),
-    join(webRoot, "node_modules", "@markartland", "db", "drizzle", "meta", "_journal.json"),
-    join(webRoot, "node_modules", "@markartland", "skills", "dist", "library"),
+    join(webRoot, "node_modules", "@muvka", "db", "drizzle", "meta", "_journal.json"),
+    join(webRoot, "node_modules", "@muvka", "skills", "dist", "library"),
   ];
   for (const path of additional) if (!existsSync(path)) missing.push(relative(stageRoot, path));
   if (missing.length) throw new Error(`Portable runtime is incomplete: ${missing.join(", ")}`);
 
   const forbidden = [
-    join(stageRoot, "启动 MarkArtLand.cmd"),
+    join(stageRoot, "启动 Muvka.cmd"),
     join(webRoot, "src"),
     join(webRoot, ".next", "cache"),
-    ...WORKSPACE_PACKAGES.map((name) => join(webRoot, "node_modules", "@markartland", name, "src")),
+    ...WORKSPACE_PACKAGES.map((name) => join(webRoot, "node_modules", "@muvka", name, "src")),
   ].filter(existsSync);
   if (forbidden.length) {
     throw new Error(`Portable runtime still contains development sources: ${forbidden.join(", ")}`);
   }
 
-  const executable = readFileSync(join(stageRoot, "MarkArtLand.exe"));
+  const executable = readFileSync(join(stageRoot, "Muvka.exe"));
   if (executable.length < 4096 || executable[0] !== 0x4d || executable[1] !== 0x5a) {
     throw new Error("Portable Windows launcher is not a valid PE executable");
   }
@@ -512,7 +512,7 @@ function writeManifest(stageRoot) {
     join(stageRoot, "manifest.json"),
     `${JSON.stringify(
       {
-        product: "MarkArtLand",
+        product: "Muvka",
         edition: "trial",
         platform: "win32-x64",
         node: process.version,
@@ -633,10 +633,10 @@ export function packagePortable() {
   const { distDir: webDistDir } = resolvePortableWebDistDir();
   try {
     // 只有 web 构建注入 trial 标记；包不在时试用限制就不生效（shouldEnforceTrial）。
-    const buildEnv = { ...process.env, NEXT_PUBLIC_MARKARTLAND_EDITION: TRIAL_BUILD_ENV };
+    const buildEnv = { ...process.env, NEXT_PUBLIC_MUVKA_EDITION: TRIAL_BUILD_ENV };
     pnpm(["--filter", "./packages/*", "build"]);
-    pnpm(["--filter", "@markartland/web", "build"], {
-      env: { ...buildEnv, MARKARTLAND_NEXT_DIST_DIR: webDistDir },
+    pnpm(["--filter", "@muvka/web", "build"], {
+      env: { ...buildEnv, MUVKA_NEXT_DIST_DIR: webDistDir },
     });
     withPreservedInstallMetadata(() => deployPortableDependencies(webRoot));
     copyDirectory(join(ROOT, "apps", "web", webDistDir), join(webRoot, ".next"));

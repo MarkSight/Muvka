@@ -6,7 +6,7 @@
  * URL 与鉴权全部来自声明式 provider def，不存在可执行的 vendor 代码。
  */
 
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { providerBaseUrl, providerEndpointUrl } from "./baseUrl.js";
 
 /** 一次语音合成的结果。 */

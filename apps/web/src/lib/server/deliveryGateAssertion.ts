@@ -10,7 +10,7 @@
  * 同构：`workflowReviewGate` 把不可达 gate 视为 satisfied，本模块刻意不放宽，改动时同步。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import type { OperationContext } from "./dataObjects/contracts";
 import {
   type DeliveryGateApplicability,
@@ -120,7 +120,7 @@ export function evaluateDeliveryGateAssertion(
  * 证据解析失败属于系统问题，不能当成「无 gate」放行。判定结果不落库，只读。
  */
 export function evaluateProjectDeliveryGateAssertion(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: DeliveryGateAssertionInput,
 ): DeliveryGateAssertionEvaluation {
@@ -138,7 +138,7 @@ export function evaluateProjectDeliveryGateAssertion(
 
 /** 失败即阻断：下游导出、交付资产、交付变体的创建入口都必须先调它，阻断时抛错。 */
 export function assertProjectDeliveryGate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: DeliveryGateAssertionInput,
 ): DeliveryGateAssertionEvaluation {

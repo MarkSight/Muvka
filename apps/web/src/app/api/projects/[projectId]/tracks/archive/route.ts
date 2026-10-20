@@ -14,7 +14,7 @@ import { resolveLocalMedia } from "@/lib/server/localMediaResolve";
 import { allowedMediaRoots } from "@/lib/server/storage";
 import { planTrackArchive } from "@/lib/server/trackArchiveSelection";
 import { type ZipFileEntry, createZipStream, planZipEntries } from "@/lib/server/zipArchive";
-import { scriptEpisodes, videoCandidates, videoTracks } from "@markartland/db";
+import { scriptEpisodes, videoCandidates, videoTracks } from "@muvka/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

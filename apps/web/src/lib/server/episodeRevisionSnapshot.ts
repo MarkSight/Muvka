@@ -13,8 +13,8 @@
  *
  * 边界：只管集级聚合，不鉴权；`projectId` 必须已由上层授权。
  */
-import { type MarkArtLandDb, episodeRevisionHeads, versionSnapshots } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import { type MuvkaDb, episodeRevisionHeads, versionSnapshots } from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { domainFailure, domainSuccess } from "./dataObjects/contracts";
 import { diffEpisodeRevisions } from "./episodeRevisionDiff";
@@ -29,13 +29,10 @@ import {
 export type EpisodeRevisionSnapshotReason = "save_point" | "bulk_edit" | "restore";
 
 /** 本模块需要的连接能力：读、写、删，都在调用方事务里执行。 */
-export type EpisodeRevisionTransactionDb = Pick<
-  MarkArtLandDb,
-  "select" | "insert" | "update" | "delete"
->;
+export type EpisodeRevisionTransactionDb = Pick<MuvkaDb, "select" | "insert" | "update" | "delete">;
 
 /** 读当前修订头；还没有头（从未保存过）返回 undefined，调用方按版本 0 处理。 */
-function currentHead(db: Pick<MarkArtLandDb, "select">, projectId: string, episodeId: string) {
+function currentHead(db: Pick<MuvkaDb, "select">, projectId: string, episodeId: string) {
   return db
     .select()
     .from(episodeRevisionHeads)
@@ -53,7 +50,7 @@ function currentHead(db: Pick<MarkArtLandDb, "select">, projectId: string, episo
  * 「最近一版快照 → 当前状态」的 diff（快照或当前状态读不出来时 `diffHint` 为 null）。
  */
 function conflict(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   episodeId: string,
   currentVersion: number,
@@ -89,7 +86,7 @@ function conflict(
  * `version_conflict`（含 diff 提示）。不写任何行。
  */
 export function checkEpisodeRevisionVersion(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   episodeId: string,
   expectedVersion?: number,
@@ -140,7 +137,7 @@ export function snapshotEpisodeBeforeMutation(
     return domainFailure("invalid_input", "note must not exceed 200 characters");
 
   // 命令 owner 共用根连接的查询表面；事务类型缺的 `$client` 本模块不用。
-  const transactionalDb = db as MarkArtLandDb;
+  const transactionalDb = db as MuvkaDb;
   const snapshot = serializeEpisodeRevision(transactionalDb, projectId, episodeId);
   // 快照取不到等于剧集不存在或不属于本项目：返回 not_found，不推进版本。
   if (!snapshot) return domainFailure("not_found", "Episode not found");

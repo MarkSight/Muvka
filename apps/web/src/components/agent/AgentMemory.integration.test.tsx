@@ -13,10 +13,10 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { LlmCallInput, LlmResponse } from "@markartland/agent";
-import { applyCacheMarkers, recentTail } from "@markartland/agent";
+import type { LlmCallInput, LlmResponse } from "@muvka/agent";
+import { applyCacheMarkers, recentTail } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentContextPins,
   agentDecisionCandidates,
   agentSessions,
@@ -25,8 +25,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -100,7 +100,7 @@ const noUsage = { promptTokens: 0, completionTokens: 0 };
 // vitest 给这些客户端组件做 SSR 时走的是 classic JSX runtime，得自己把 React 挂到 globalThis。
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrations);
   db.insert(users)
@@ -136,7 +136,7 @@ function makeDb(): MarkArtLandDb {
 }
 
 function seedSession(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   id: string,
   messages: Array<{ id: string; role: string; content: string; parts?: unknown[] }>,

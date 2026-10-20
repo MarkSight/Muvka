@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import type { MarkArtLandDb } from "./client.js";
+import type { MuvkaDb } from "./client.js";
 import { ensureCommerceSchema } from "./commerceSchema.js";
 import { ensureLegacySchemaCompatibility } from "./legacySchema.js";
 import {
@@ -26,7 +26,7 @@ import {
 } from "./migrations.js";
 
 /** 建两个热路径索引（任务按状态+时间取、候选按恢复时间扫）；`IF NOT EXISTS`，老库补跑安全。 */
-export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
+export function ensurePerformanceIndexes(db: MuvkaDb): void {
   db.$client.exec(`
     CREATE INDEX IF NOT EXISTS tasks_state_created_idx ON tasks(state, created_at);
     CREATE INDEX IF NOT EXISTS candidates_state_recover_idx ON video_candidates(state, recover_after);
@@ -39,7 +39,7 @@ export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
  * 列缺失才补，重启安全。最小化的旧库/测试库可以没有 `tasks` 表，此时直接返回——
  * 兼容钩子不能把本来可用的库弄失败（与 `ensureCreationScopeBackfill` 的空报告约定一致）。
  */
-export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
+export function ensureTaskExecutionLeaseSchema(db: MuvkaDb): void {
   const columns = db.$client.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
   if (columns.length === 0) return;
   if (!columns.some((column) => column.name === "worker_owner")) {
@@ -63,7 +63,7 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
  * 幂等：清过之后 WHERE 条件不再命中。表或列缺失的旧库直接跳过——兼容钩子不能把
  * 本来可用的库弄失败（与 `ensureTaskExecutionLeaseSchema` 的空表约定一致）。
  */
-export function clearStaleTaskFailureReasons(db: MarkArtLandDb): void {
+export function clearStaleTaskFailureReasons(db: MuvkaDb): void {
   if (!columnExists(db, "tasks", "failure_reason")) return;
   db.$client
     .prepare(
@@ -77,13 +77,13 @@ export function clearStaleTaskFailureReasons(db: MarkArtLandDb): void {
  *
  * `migrationsFolder` 省略时用包内的 `drizzle` 目录（`dist` 同级）。已应用的迁移由 drizzle
  * 自己的 `__drizzle_migrations` 记录，重复调用不会重跑。
- * 目录不存在时抛错并提示先跑 `pnpm --filter @markartland/db generate`，不静默跳过迁移。
+ * 目录不存在时抛错并提示先跑 `pnpm --filter @muvka/db generate`，不静默跳过迁移。
  */
-export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
+export function runMigrations(db: MuvkaDb, migrationsFolder?: string) {
   const folder = migrationsFolder ?? join(dirname(fileURLToPath(import.meta.url)), "..", "drizzle");
   if (!existsSync(folder)) {
     throw new Error(
-      `Migrations folder not found at ${folder}. Run \`pnpm --filter @markartland/db generate\` first.`,
+      `Migrations folder not found at ${folder}. Run \`pnpm --filter @muvka/db generate\` first.`,
     );
   }
   reconcileLegacyMigrations(db, folder);
@@ -120,7 +120,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
  *
  * 只动结构：既有行保持 NULL，不碰媒体文件、哈希与选中状态。
  */
-export function ensureMediaCandidateFrozenInputSchema(db: MarkArtLandDb): void {
+export function ensureMediaCandidateFrozenInputSchema(db: MuvkaDb): void {
   if (!tableExists(db, "media_candidates")) return;
   db.$client.transaction(() => {
     if (!columnExists(db, "media_candidates", "generation_snapshot_ref")) {
@@ -138,7 +138,7 @@ export function ensureMediaCandidateFrozenInputSchema(db: MarkArtLandDb): void {
  * 仓库把历史迁移压平成了单一 baseline，老库在 baseline hash 调和之后要靠这里补形状。
  * 没标注角色的老账号一律成为普通用户；管理员由应用启动流程显式指定，不从数据里猜。
  */
-export function ensureSecuritySchema(db: MarkArtLandDb): void {
+export function ensureSecuritySchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     const columns = db.$client.prepare("PRAGMA table_info(users)").all() as { name: string }[];
     if (!columns.some((column) => column.name === "role")) {
@@ -182,7 +182,7 @@ export function ensureSecuritySchema(db: MarkArtLandDb): void {
  *
  * 新列可空或带契约规定的安全默认值（`pending`、空串），老行因此仍是待审核状态，不会被误判为已确认。
  */
-export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
+export function ensureChapterEventSourceAnchorSchema(db: MuvkaDb): void {
   if (!tableExists(db, "chapter_events")) return;
 
   const columns = [
@@ -209,7 +209,7 @@ export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
  * 全新 baseline 库与已登记压平 baseline 的旧库都走这里。所有语句共用同一个 SQLite 事务，
  * 历史表形状异常时不会留下升级到一半的 schema。
  */
-export function ensureAgentMemorySchema(db: MarkArtLandDb): void {
+export function ensureAgentMemorySchema(db: MuvkaDb): void {
   db.$client.transaction(() => {
     const memoryColumns = db.$client.prepare("PRAGMA table_info(creative_memory)").all() as {
       name: string;
@@ -289,7 +289,7 @@ export function ensureAgentMemorySchema(db: MarkArtLandDb): void {
  * 只有「前一条迁移已应用且 continuity 形状已经开始出现」时才动手：否则会把一个从没跑过
  * continuity 的库强行推成 0004 的形状。
  */
-function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string): void {
+function ensureContinuitySchemaCompatibility(db: MuvkaDb, folder: string): void {
   const journal = JSON.parse(
     readFileSync(join(folder, "meta", "_journal.json"), "utf8"),
   ) as DrizzleJournal;
@@ -352,7 +352,7 @@ const CONTINUITY_BINDING_COLUMNS = [
  * 因为 SQLite 无法安全地改列，重建会丢数据），空表则先建临时表再改名——
  * 临时表名残留也视为异常并抛错，避免覆盖上次中断的中间产物。
  */
-function convergeContinuityBindingTable(db: MarkArtLandDb): void {
+function convergeContinuityBindingTable(db: MuvkaDb): void {
   if (!tableExists(db, "episode_character_bindings")) {
     createContinuityBindingTable(db, "episode_character_bindings");
     createContinuityBindingIndexes(db);
@@ -399,7 +399,7 @@ function convergeContinuityBindingTable(db: MarkArtLandDb): void {
 }
 
 /** 按给定表名建绑定表；重建时传临时表名，建完再改名（SQLite 不支持直接改列）。 */
-function createContinuityBindingTable(db: MarkArtLandDb, table: string): void {
+function createContinuityBindingTable(db: MuvkaDb, table: string): void {
   db.$client.exec(`
     CREATE TABLE "${table}" (
       id TEXT PRIMARY KEY NOT NULL,
@@ -415,7 +415,7 @@ function createContinuityBindingTable(db: MarkArtLandDb, table: string): void {
 }
 
 /** 建 4 个索引；重建表后必须重跑，因为 DROP TABLE 会一并带走旧索引。 */
-function createContinuityBindingIndexes(db: MarkArtLandDb): void {
+function createContinuityBindingIndexes(db: MuvkaDb): void {
   db.$client.exec(`
     CREATE UNIQUE INDEX ecb_episode_character_unique
       ON episode_character_bindings (script_episode_id, character_asset_id);
@@ -427,7 +427,7 @@ function createContinuityBindingIndexes(db: MarkArtLandDb): void {
 }
 
 /** 0004 的完整契约：绑定表形状 + 剧集两个 continuity 列的类型/非空/默认值。 */
-function continuitySchemaIsComplete(db: MarkArtLandDb): boolean {
+function continuitySchemaIsComplete(db: MuvkaDb): boolean {
   return (
     continuityBindingTableIsComplete(db) &&
     columnDefinitionMatches(db, "script_episodes", "continuity_policy", "TEXT", 1, "'manual'") &&
@@ -440,7 +440,7 @@ function continuitySchemaIsComplete(db: MarkArtLandDb): boolean {
  * `defaultValue` 传 SQLite 原样返回的表达式文本（如 `"'manual'"`，含引号）。
  */
 function columnDefinitionMatches(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   table: string,
   name: string,
   type: string,
@@ -467,7 +467,7 @@ function columnDefinitionMatches(
  * 不完整的表要么被重建（空表）要么让启动抛错（有数据），所以这里必须查得够细——
  * 只看表是否存在会把「结构不对但表在」的库放过去。
  */
-function continuityBindingTableIsComplete(db: MarkArtLandDb): boolean {
+function continuityBindingTableIsComplete(db: MuvkaDb): boolean {
   if (!tableExists(db, "episode_character_bindings")) return false;
   const columns = db.$client.prepare('PRAGMA table_info("episode_character_bindings")').all() as {
     name: string;
@@ -589,7 +589,7 @@ interface DrizzleJournal {
  * 每个条目一个独立判断块，只看形状是否已具备；其中 0004、0009、0010、0011 还要确认前一条
  * 真的已应用——先登记一个更晚的时间戳会让 drizzle 跳过它前面的迁移。
  */
-function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
+function reconcileLegacyMigrations(db: MuvkaDb, folder: string) {
   const client = db.$client;
 
   const tableRow = client
@@ -1169,7 +1169,7 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
  * 读不到 SQL 文件直接抛，不让库停在中间形状。
  */
 function replayRegisteredMigration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   folder: string,
   journal: DrizzleJournal,
   idx: number,
@@ -1208,7 +1208,7 @@ function replayRegisteredMigration(
 
 /** 「只含 ADD COLUMN 的迁移」：目标列已在时跳过该 ADD，其余语句原样重放。 */
 function replayRegisteredAddColumnMigration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   folder: string,
   journal: DrizzleJournal,
   idx: number,
@@ -1231,7 +1231,7 @@ function replayRegisteredAddColumnMigration(
 
 /** 「只含新建表与索引的迁移」：任一目标表已在就改写成 IF NOT EXISTS 重放。 */
 function replayRegisteredCreateTablesMigration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   folder: string,
   journal: DrizzleJournal,
   idx: number,
@@ -1261,7 +1261,7 @@ function replayRegisteredCreateTablesMigration(
  * 这种索引按旧表形状跳过（留 warn 日志，可观测）；其余失败照常抛出让启动失败。
  * 仅在库里已有 `__drizzle_migrations` 记录时执行，空库交给 drizzle 正常跑 baseline。
  */
-function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
+function ensureLegacyBaselineTables(db: MuvkaDb, folder: string): void {
   const hasJournal = db.$client
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
     .get();
@@ -1303,14 +1303,14 @@ function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
 }
 
 /** sqlite_master 里是否有该表。 */
-function tableExists(db: MarkArtLandDb, table: string): boolean {
+function tableExists(db: MuvkaDb, table: string): boolean {
   return Boolean(
     db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
 /** sqlite_master 里是否有该列；表不存在时返回 false。 */
-function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
+function columnExists(db: MuvkaDb, table: string, column: string): boolean {
   const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
   return columns.some((candidate) => candidate.name === column);
 }
@@ -1355,7 +1355,7 @@ export interface CreationScopeBackfillReport {
  * 整个过程在一个事务里，可重复执行（中断后重跑补齐）。
  * 最小化的旧库/测试库没有任务或候选子系统时直接返回零报告，不让库变失败。
  */
-export function ensureCreationScopeBackfill(db: MarkArtLandDb): CreationScopeBackfillReport {
+export function ensureCreationScopeBackfill(db: MuvkaDb): CreationScopeBackfillReport {
   // 老 fixture 可能没有 tasks/media_candidates，或是有表但没有 project_id/scope_id 列；
   // 与任务租约钩子同一契约：兼容钩子不能让本来可用的库失败。
   const ready = (table: string): boolean =>

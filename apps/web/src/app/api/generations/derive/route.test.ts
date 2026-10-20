@@ -35,9 +35,9 @@ const {
   providerConfigs,
   tasks,
   users,
-} = await import("@markartland/db");
+} = await import("@muvka/db");
 const db = createDb(":memory:");
-const { TaskCenter } = await import("@markartland/tasks");
+const { TaskCenter } = await import("@muvka/tasks");
 const taskCenter = new TaskCenter(db);
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db, taskCenter }) }));
 
@@ -57,7 +57,7 @@ const { runCreationGeneration } = await import("@/lib/server/workers");
 const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
-const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@muvka/providers");
 
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
 
@@ -352,7 +352,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.currentUserId.mockResolvedValue("usr_1");
   dataDir = mkdtempSync(join(tmpdir(), "derive-d002-"));
-  process.env.MARKARTLAND_DATA_DIR = dataDir;
+  process.env.MUVKA_DATA_DIR = dataDir;
   // 按外键顺序清表（`foreign_keys=ON`，父表最后清）。
   db.delete(tasks).run();
   db.delete(generationRequestInputs).run();
@@ -368,7 +368,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete process.env.MARKARTLAND_DATA_DIR;
+  delete process.env.MUVKA_DATA_DIR;
   rmSync(dataDir, { recursive: true, force: true });
 });
 

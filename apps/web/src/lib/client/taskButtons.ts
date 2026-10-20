@@ -11,7 +11,7 @@
  * 边界：不发起请求，也不决定按钮该不该存在（那是页面的事）。
  */
 
-import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 
 /** 判定用的任务行；字段大多可选，因为各调用点的任务行形状并不统一。 */
 export interface TaskLike {

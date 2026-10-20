@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { builtinLibraryDir, parseSkillFile } from "@markartland/skills";
+import { builtinLibraryDir, parseSkillFile } from "@muvka/skills";
 import { describe, expect, it } from "vitest";
 import {
   type ArtManualAssetType,

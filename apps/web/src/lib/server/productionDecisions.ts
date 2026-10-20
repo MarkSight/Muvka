@@ -9,14 +9,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
+import { type MuvkaDb, productionEvents, productionRuns } from "@muvka/db";
 import {
   type DecisionAnswer,
   type ResolveRunDecisionInput,
   type RunDecision,
   RunDecisionSchema,
   applyDecisionAnswer,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type DomainResult,
@@ -63,7 +63,7 @@ function contextActorId(context: OperationContext, explicit?: string): string | 
  * 按 `context.projectId` 取运行并校验归属；缺项目返回 `invalid_input`，
  * 运行不存在或不属于该项目统一返回 `not_found`。
  */
-function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
+function ownedRun(db: MuvkaDb, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
   if (!projectId)
     return { error: domainFailure("invalid_input", "projectId is required") } as const;
@@ -103,7 +103,7 @@ function requestedDecisionHash(input: RequestProductionDecisionInput): string {
  * payload 未过 schema、答案不是对象、套用答案失败都归到这里，调用方按 `not_found` 处理。
  */
 function decisionFromEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   runId: string,
   decisionId: string,
 ): { decision: RunDecision; event: typeof productionEvents.$inferSelect } | null {
@@ -181,7 +181,7 @@ function validateRequest(input: RequestProductionDecisionInput): DomainResult<Ru
  * 内容不同则 `version_conflict`。响应里的 `event` 是该决策当前代表事件的序号/类型/请求 id。
  */
 export function requestProductionDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: RequestProductionDecisionInput,
 ): DomainResult<ProductionDecisionResult> {
@@ -270,7 +270,7 @@ export function requestProductionDecision(
  * 决策不存在或事件损坏都返回 `not_found`（错误信息里说明了这两种可能）。
  */
 export function readProductionDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   runId: string,
   decisionId: string,
@@ -301,7 +301,7 @@ export function readProductionDecision(
  * 两个参数都失败时返回不可重试错误。
  */
 export function resolveRunDecision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ResolveRunDecisionInput,
   authenticatedActorId?: string,

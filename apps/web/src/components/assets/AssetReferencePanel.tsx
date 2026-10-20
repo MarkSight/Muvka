@@ -174,6 +174,7 @@ export function AssetReferencePanel({
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },

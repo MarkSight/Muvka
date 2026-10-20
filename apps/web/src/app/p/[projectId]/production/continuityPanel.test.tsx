@@ -297,7 +297,11 @@ describe("Production 连贯性闭环集中验证", () => {
   it("运行时确认后仅重试 confirmation_required 的失败轨", async () => {
     const confirm = vi.fn(async () => true);
     const retry = vi.fn();
-    const text = { message: "confirm continuity", confirmLabel: "Confirm and generate" };
+    const text = {
+      message: "confirm continuity",
+      confirmLabel: "Confirm and generate",
+      dictionary: DICTIONARIES.en,
+    };
     await retryContinuityConfirmationFailures(
       {
         taskIds: ["track-ok"],
@@ -311,7 +315,9 @@ describe("Production 连贯性闭环集中验证", () => {
       text,
       retry,
     );
-    expect(confirm).toHaveBeenCalledWith(text);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmLabel: text.confirmLabel }),
+    );
     expect(retry).toHaveBeenCalledOnce();
     expect(retry).toHaveBeenCalledWith({ trackIds: ["track-confirm"], confirmed: true });
   });
@@ -339,7 +345,11 @@ describe("Production 连贯性闭环集中验证", () => {
       },
       { trackIds: ["track-confirm"], confirmed: false },
       confirm,
-      { message: "confirm continuity", confirmLabel: "Confirm and generate" },
+      {
+        message: "confirm continuity",
+        confirmLabel: "Confirm and generate",
+        dictionary: DICTIONARIES.en,
+      },
       retry,
       acknowledge,
     );

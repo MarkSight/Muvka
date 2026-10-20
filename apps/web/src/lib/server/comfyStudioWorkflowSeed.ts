@@ -13,8 +13,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type MarkArtLandDb, and, eq, providerConfigs } from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { type MuvkaDb, and, eq, providerConfigs } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { adaptComfyWorkflow } from "./comfyAdapt";
 import {
   comfyWorkflowStableId,
@@ -39,7 +39,7 @@ const WORKFLOW_DIR_SEGMENTS = ["packages", "providers", "comfy-workflows"] as co
  * 工作流为进程共享资源，只判断是否存在已启用的内置 ComfyUI，不读取任何凭证。
  * 登记失败只留下固定分类日志，目录仍按实际存在性判定，不阻断宿主或连接保存。
  */
-export function restoreEnabledBuiltinStudioWorkflows(db: MarkArtLandDb): void {
+export function restoreEnabledBuiltinStudioWorkflows(db: MuvkaDb): void {
   const enabled = db
     .select({ id: providerConfigs.id })
     .from(providerConfigs)
@@ -92,10 +92,10 @@ function readBundledWorkflow(file: string): string | null {
  * 走默认读取；后者缺省为真实适配流程。
  */
 export function ensureBuiltinStudioWorkflows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options: {
     readWorkflowJson?: (file: string) => string | null | undefined;
-    adapt?: (db: MarkArtLandDb, fileId: string) => Promise<unknown>;
+    adapt?: (db: MuvkaDb, fileId: string) => Promise<unknown>;
   } = {},
 ): BuiltinStudioWorkflowResult {
   const adapt = options.adapt ?? adaptComfyWorkflow;

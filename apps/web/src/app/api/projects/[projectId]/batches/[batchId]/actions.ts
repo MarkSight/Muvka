@@ -15,7 +15,7 @@ import { serverContext } from "@/lib/server/context";
 import { requestPromoBatchStop } from "@/lib/server/dataObjects/promoBatchCommands";
 import { requireProject } from "@/lib/server/guard";
 import { replayPromoBatchHandoffs } from "@/lib/server/promoBatchOrchestrator";
-import { promoBatchRuns } from "@markartland/db";
+import { promoBatchRuns } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

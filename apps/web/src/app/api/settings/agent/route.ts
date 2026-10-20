@@ -10,7 +10,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { readAgentSettings, writeAgentSettings } from "@/lib/server/agentSettings";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { AgentSettingsSchema } from "@markartland/shared";
+import { AgentSettingsSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

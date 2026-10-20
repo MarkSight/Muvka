@@ -12,8 +12,8 @@ import type {
   GenerationCapabilityConflict,
   GenerationRecipe,
   projectGenerationCapabilityForUi,
-} from "@markartland/shared";
-import { GenerationCapabilityConflictCodeSchema } from "@markartland/shared";
+} from "@muvka/shared";
+import { GenerationCapabilityConflictCodeSchema } from "@muvka/shared";
 import { requestJson } from "../api";
 import type {
   CreationModelCatalogEntry,

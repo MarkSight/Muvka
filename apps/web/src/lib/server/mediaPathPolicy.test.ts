@@ -11,7 +11,7 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isProjectMediaRef, parseSingleByteRangeHeader } from "./mediaPathPolicy";
@@ -22,7 +22,7 @@ vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
 import { GET } from "../../app/api/projects/[projectId]/media/route";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-media-authority-")));
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 const foreignRef = "storage/images/private.png";
 const ownRef = "storage/images/own.png";
 const legacyRef = "storage/images/legacy.png";
@@ -40,7 +40,7 @@ function read(ref: string, headers: HeadersInit = {}) {
 describe("旧媒体入口的真实授权", () => {
   beforeEach(() => {
     db?.$client.close();
-    process.env.MARKARTLAND_DATA_DIR = scratch;
+    process.env.MUVKA_DATA_DIR = scratch;
     db = createDb(":memory:");
     runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
     for (const id of ["usr_a", "usr_b"])
@@ -94,8 +94,8 @@ describe("旧媒体入口的真实授权", () => {
 
   afterAll(() => {
     db?.$client.close();
-    if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+    if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = previousDataDir;
     rmSync(scratch, { recursive: true, force: true });
   });
 
@@ -226,8 +226,8 @@ describe("旧媒体入口的真实授权", () => {
     expect((await read(ownRef)).status).toBe(404);
     db.update(projects).set({ deletedAt: 2 }).where(eq(projects.id, "prj_a")).run();
     expect((await read(ownRef)).status).toBe(403);
-    writeFileSync(join(scratch, "markartland.sqlite"), "database");
-    expect((await read("markartland.sqlite")).status).toBe(403);
+    writeFileSync(join(scratch, "muvka.sqlite"), "database");
+    expect((await read("muvka.sqlite")).status).toBe(403);
   });
 });
 
@@ -236,7 +236,7 @@ describe("project media path policy", () => {
     expect(isProjectMediaRef("storage/images/render.png", "project-a")).toBe(true);
     expect(isProjectMediaRef("projects/project-a/uploads/input.png", "project-a")).toBe(true);
     expect(isProjectMediaRef("projects/project-b/uploads/input.png", "project-a")).toBe(false);
-    expect(isProjectMediaRef("markartland.sqlite", "project-a")).toBe(false);
+    expect(isProjectMediaRef("muvka.sqlite", "project-a")).toBe(false);
     expect(isProjectMediaRef("projects/project-a/notes.txt", "project-a")).toBe(false);
   });
 });

@@ -19,12 +19,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import type { LlmCallInput, LlmResponse } from "@markartland/agent";
-import {
-  type AssetFeatureCard,
-  type AssetVisualSpec,
-  AssetVisualSpecSchema,
-} from "@markartland/shared";
+import type { LlmCallInput, LlmResponse } from "@muvka/agent";
+import { type AssetFeatureCard, type AssetVisualSpec, AssetVisualSpecSchema } from "@muvka/shared";
 import { z } from "zod";
 import { type FfmpegCommandRunner, runFfmpeg } from "./ffmpeg";
 import { parseJsonObjectWithSchema } from "./novelGeneration";

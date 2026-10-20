@@ -1,12 +1,5 @@
 import { join } from "node:path";
-import {
-  createDb,
-  projects,
-  providerConfigs,
-  runMigrations,
-  settings,
-  users,
-} from "@markartland/db";
+import { createDb, projects, providerConfigs, runMigrations, settings, users } from "@muvka/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount } from "./commerce";
 import { buildRecordingLlmClient } from "./llm";

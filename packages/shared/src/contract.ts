@@ -6,7 +6,7 @@ import { ModelKind, VideoPromptFormat } from "./enums.js";
 import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
 /**
- * `@markartland/providers` 的 `project` 引擎读取这些声明，将角色化素材映射到模型所需字段。
+ * `@muvka/providers` 的 `project` 引擎读取这些声明，将角色化素材映射到模型所需字段。
  * 契约中没有供应商提供的可执行代码，适配规则由统一投影器解释。
  */
 

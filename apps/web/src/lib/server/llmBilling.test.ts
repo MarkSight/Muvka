@@ -1,14 +1,7 @@
 import { join } from "node:path";
-import { AgentSession, FrozenPrompt, LlmExecutionError, ToolRegistry } from "@markartland/agent";
-import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
-import {
-  createDb,
-  projects,
-  providerConfigs,
-  runMigrations,
-  settings,
-  users,
-} from "@markartland/db";
+import { AgentSession, FrozenPrompt, LlmExecutionError, ToolRegistry } from "@muvka/agent";
+import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@muvka/agent";
+import { createDb, projects, providerConfigs, runMigrations, settings, users } from "@muvka/db";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance } from "./commerce";
 import { buildRecordingLlmClient } from "./llm";

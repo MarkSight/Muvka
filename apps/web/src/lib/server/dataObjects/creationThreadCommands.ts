@@ -15,9 +15,9 @@
  */
 
 import { createHash } from "node:crypto";
-import type { MarkArtLandDb } from "@markartland/db";
-import { creationScopes, creationThreads, settings } from "@markartland/db";
-import { type CreationScopeSelection, newId, now } from "@markartland/shared";
+import type { MuvkaDb } from "@muvka/db";
+import { creationScopes, creationThreads, settings } from "@muvka/db";
+import { type CreationScopeSelection, newId, now } from "@muvka/shared";
 import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { type DomainResult, domainFailure, domainSuccess } from "./contracts.js";
 
@@ -83,7 +83,7 @@ export function toCreationThreadDto(
  * 回读也拿不到才返回可重试的 `operation_failed`。
  */
 export function resolveCreationScope(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   selection: CreationScopeSelection,
 ): DomainResult<{ id: string; kind: "private" | "project"; projectId: string | null }> {
@@ -175,7 +175,7 @@ export interface CreateCreationThreadInput {
  * 指纹与线程行同一 immediate 事务提交；同键异内容拒绝，原会话删除后保留墓碑不重建。
  */
 export function createCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CreateCreationThreadInput,
 ): DomainResult<CreationThreadDto> {
   if (input.requestId === undefined) return insertCreationThread(db, input);
@@ -228,7 +228,7 @@ export function createCreationThread(
 
 /** 线程行与幂等指纹在调用方事务中一起提交；无键调用仍生成随机 ID。 */
 function insertCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CreateCreationThreadInput,
   id = newId("thr"),
 ): DomainResult<CreationThreadDto> {
@@ -346,7 +346,7 @@ export function decodeCreationThreadCursor(
  * 分页游标比较的是 `(lastSubmittedAt, id)` 元组，多取一条来判断还有没有下一页。
  */
 export function listCreationThreads(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ListCreationThreadsInput,
 ): DomainResult<CreationThreadListPage> {
   const limit = Math.min(Math.max(input.limit, 1), 50);
@@ -427,7 +427,7 @@ export function listCreationThreads(
 
 /** 单条会话读取，带归属校验；看不见的会话一律按 `not_found` 返回。 */
 export function getCreationThreadForUser(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   options: { includeDeleted?: boolean } = {},
@@ -468,7 +468,7 @@ export interface PatchCreationThreadInput {
  * 改标题会把 `titleSource` 置为 `user`，自动标题此后不得覆盖。
  */
 export function patchCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   patch: PatchCreationThreadInput,
@@ -490,7 +490,7 @@ export function patchCreationThread(
 
 /** 软删除只把会话从列表里藏起来；它引用的媒体版本保持原样（D-015）。 */
 export function softDeleteCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
 ): DomainResult<{ deleted: true }> {
@@ -541,7 +541,7 @@ export function deriveAutoTitle(promptText: string): string {
  * 会话不存在时静默返回，调用方（提交路径）不需要为此处理错误。
  */
 export function touchThreadOnSubmission(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   threadId: string,
   promptText: string,
   submittedAt: number,
@@ -561,7 +561,7 @@ export function touchThreadOnSubmission(
 
 /** 跨作用域续聊的入口（D-004）：新建一条会话并记录来源，绝不改来源会话。 */
 export function forkCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CreateCreationThreadInput & { sourceThreadId: string },
 ): DomainResult<CreationThreadDto> {
   return createCreationThread(db, {
@@ -574,7 +574,7 @@ export function forkCreationThread(
  * 数该用户私人作用域下未删除的会话数，供测试与工具使用；刻意保持轻量，不读转写。
  * 没有私人作用域时返回 0（不建行）。
  */
-export function countUserCreationThreads(db: MarkArtLandDb, userId: string): number {
+export function countUserCreationThreads(db: MuvkaDb, userId: string): number {
   const privateScope = db
     .select({ id: creationScopes.id })
     .from(creationScopes)

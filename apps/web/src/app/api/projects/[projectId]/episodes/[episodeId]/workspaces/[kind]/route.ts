@@ -14,8 +14,8 @@ import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands"
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
-import { ProductionWorkspaceKind } from "@markartland/shared";
+import { episodeProductionWorkspaces, scriptEpisodes } from "@muvka/db";
+import { ProductionWorkspaceKind } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

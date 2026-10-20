@@ -9,7 +9,7 @@
  *
  * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  */
-import type { SkillRouteDimension, SkillRouteSlot } from "@markartland/shared";
+import type { SkillRouteDimension, SkillRouteSlot } from "@muvka/shared";
 
 /** 一个 slot 的声明：是否必需、访问顺序（阶梯）与消费方清单。 */
 export interface SkillRouteSlotDeclaration {

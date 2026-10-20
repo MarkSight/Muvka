@@ -1,4 +1,4 @@
-import * as schema from "@markartland/db";
+import * as schema from "@muvka/db";
 import { isTable } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { DATA_OBJECT_OWNERSHIP, ownershipByTable } from "./ownership";

@@ -1,7 +1,7 @@
 /**
  * 版本号自增：把根与各工作区包 `package.json` 的 `version` 同步推进一个 patch 或 minor。
  *
- * 进程角色：构建/发布辅助脚本。调用方是 `scripts/markartland.mjs` 的 `commitPatchVersionBump`
+ * 进程角色：构建/发布辅助脚本。调用方是 `scripts/muvka.mjs` 的 `commitPatchVersionBump`
  * （提交集成时随 PR 一起做 patch 自增），也可直接 `node scripts/version.mjs patch|minor`。
  * 生成物就是被改写的 `package.json` 本身：只替换 `version` 字段的文本，保留键顺序与格式。
  *

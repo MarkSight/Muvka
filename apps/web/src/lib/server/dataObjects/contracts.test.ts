@@ -1,4 +1,4 @@
-import { projectChange } from "@markartland/shared";
+import { projectChange } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type DomainErrorCode,

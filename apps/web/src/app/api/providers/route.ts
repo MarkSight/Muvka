@@ -10,8 +10,8 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { maskedProviderInputValues, providerSetKeys } from "@/lib/server/secrets";
-import { isNull, providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { isNull, providerConfigs } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import { NextResponse } from "next/server";
 
 /**

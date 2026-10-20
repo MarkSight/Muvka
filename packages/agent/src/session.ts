@@ -19,7 +19,7 @@ import {
   type ScenarioWorkflowModel,
   collectProjectChanges,
   stableStringify,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { applyCacheMarkers } from "./cacheMarkers.js";
 import {
   type ChunkRef,
@@ -1526,6 +1526,14 @@ export class AgentSession {
       },
       invocationStack,
       workflowRoute: this.turnWorkflowRoute ?? undefined,
+      resolveObjectWorkflowRoute: (input) =>
+        resolveWorkflowIntent({
+          ...input,
+          text: input.taskType === "prompt_generation" ? "生成提示词" : "",
+          surface: this.turnWorkflowRoute?.surface,
+          capabilities: { textModelAvailable: Boolean(this.model) },
+          scenarioModel: this.scenarioModel,
+        }),
       runSubagent: async (systemPrompt, task, options, skillName) => {
         // 隔离子会话：全新历史，除状态读取外不带核心工具，任何内容都不回流主对话。
         const activeSkill = skillName ? this.skills.find(skillName) : undefined;

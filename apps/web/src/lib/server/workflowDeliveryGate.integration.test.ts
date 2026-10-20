@@ -16,20 +16,13 @@
  * 迁移目录指向仓库真实 drizzle 目录，保证读的是真实表结构。
  */
 import { join } from "node:path";
-import {
-  type MarkArtLandDb,
-  createDb,
-  projects,
-  runMigrations,
-  tasks,
-  users,
-} from "@markartland/db";
+import { type MuvkaDb, createDb, projects, runMigrations, tasks, users } from "@muvka/db";
 import {
   type CreativePlan,
   type QualityEvidence,
   type ScenarioProductionModule,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type DeliveryGateResolution,
@@ -64,7 +57,7 @@ const gateIdentity = {
 };
 
 /** 内存库 + 真实迁移 + 一个 game_promo 项目；`context.projectId` 就是它的 id。 */
-function dbFixture(): MarkArtLandDb {
+function dbFixture(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationFolder);
   db.insert(users)
@@ -94,7 +87,7 @@ function dbFixture(): MarkArtLandDb {
  * 用户 approve 决策。任何命令返回失败都直接抛，免得后续断言在空值上得出假结论。
  */
 function currentResolution(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   status: "pass" | "pending" | "fail" | "manual" = "pass",
 ): DeliveryGateResolution {
   const created = createOrReuseDeliveryGateRun(db, context, gateIdentity);

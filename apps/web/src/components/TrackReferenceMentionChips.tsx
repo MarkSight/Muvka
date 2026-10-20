@@ -8,8 +8,8 @@
  * `audio` 引用解析不到时退回纯文本标签 `t.audio`，不隐藏。
  * 响应式：chip 容器用 `flex-wrap` 自行换行，无断点分支。无动画。
  */
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
-import { resolveAssetLabel } from "@markartland/shared/assetMentions";
+import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
+import { resolveAssetLabel } from "@muvka/shared/assetMentions";
 import React from "react";
 import type { Dict } from "../lib/i18n/dictionaries";
 import { AssetMentionText } from "./AssetMentionText";

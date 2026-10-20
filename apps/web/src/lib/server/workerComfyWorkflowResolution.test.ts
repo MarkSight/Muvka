@@ -16,18 +16,18 @@ import {
   resolveDataPath,
   runMigrations,
   users,
-} from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { afterAll, describe, expect, it } from "vitest";
 import { recordMediaCandidate } from "./mediaCandidates";
 import { detectDuplicateImageOutput, resolveComfyWorkflow } from "./workers";
 
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tmpdir(), "comfy-resolution-data-"));
-process.env.MARKARTLAND_DATA_DIR = dataDir;
+process.env.MUVKA_DATA_DIR = dataDir;
 afterAll(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
   rmSync(dataDir, { recursive: true, force: true });
 });
 

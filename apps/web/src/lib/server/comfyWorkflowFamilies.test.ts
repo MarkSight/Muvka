@@ -1,4 +1,4 @@
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { describe, expect, it } from "vitest";
 import {
   COMFY_IMAGE_FAMILY_LEGACY_CONFIG_A,

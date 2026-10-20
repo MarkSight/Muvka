@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 const { createDb, runMigrations, creationScopes, creationThreads, projects, settings, users } =
-  await import("@markartland/db");
+  await import("@muvka/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 

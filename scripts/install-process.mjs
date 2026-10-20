@@ -2,7 +2,7 @@
  * 安装类子进程的执行器：限时、实时回显、可整棵进程树取消。
  *
  * 进程角色：库。调用方只有首次安装路径——`scripts/electron-runtime.mjs` 的准备子进程、
- * `scripts/markartland.mjs` 的依赖 fetch/install 与 SQLite 预编译准备；应用启动路径不用它
+ * `scripts/muvka.mjs` 的依赖 fetch/install 与 SQLite 预编译准备；应用启动路径不用它
  * （启动不安装、不修复依赖）。
  * 失败语义：不抛异常，一律 resolve `{ status, stdout, stderr, timedOut, cancelled, error }`，
  * 由调用方按标志判断；`status` 为 `null` 表示没拿到退出码（spawn 出错或杀树失败）。

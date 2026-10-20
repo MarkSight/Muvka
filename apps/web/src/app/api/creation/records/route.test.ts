@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 const { createDb, runMigrations, comfyApiFiles, generationRequests, users } = await import(
-  "@markartland/db"
+  "@muvka/db"
 );
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
@@ -26,7 +26,7 @@ const { createGenerationRequest } = await import(
 const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
-const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@muvka/providers");
 const { eq } = await import("drizzle-orm");
 
 runMigrations(db);

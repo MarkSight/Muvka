@@ -1,7 +1,7 @@
 /**
  * 桌面窗口的 Electron 主进程：开一个单实例窗口，窗口背后是独立 Node 进程里的本地服务。
  *
- * 进程角色：Electron main。调用方是启动器 `node scripts/markartland.mjs start-desktop`
+ * 进程角色：Electron main。调用方是启动器 `node scripts/muvka.mjs start-desktop`
  * （已准备的 Electron 二进制加载本文件），打包版由便携外壳直接启动。
  * 数据通道：本进程 spawn `scripts/desktop-runtime.mjs`（stdio 第 4 个 fd 走 IPC）→
  * 收到 `ready` 后把窗口指向它给的 origin；窗口关闭时先断开 IPC，让后端自己收尾。
@@ -21,17 +21,17 @@ import { decideNavigation, resolveRuntimeLayout } from "./runtime-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 打包后带上随包 Node（宿主文件系统路径 `resources/node/node[.exe]`）；开发态用启动器
-// 注入的 `MARKARTLAND_RUNTIME_NODE`。后端必须是这个独立 Node，不能用 Electron 自己。
+// 注入的 `MUVKA_RUNTIME_NODE`。后端必须是这个独立 Node，不能用 Electron 自己。
 const node = app.isPackaged
   ? join(process.resourcesPath, "node", process.platform === "win32" ? "node.exe" : "node")
-  : process.env.MARKARTLAND_RUNTIME_NODE;
+  : process.env.MUVKA_RUNTIME_NODE;
 // 自动化验证的结果文件路径：设置后进入 smoke 模式——不显示窗口、不弹错误框，改把结果与截图写盘。
-const smokePath = process.env.MARKARTLAND_DESKTOP_SMOKE_RESULT;
+const smokePath = process.env.MUVKA_DESKTOP_SMOKE_RESULT;
 const layout = resolveRuntimeLayout({ root });
-app.setName("MarkArtLand");
+app.setName("Muvka");
 // 桌面 profile 放在 data root 下，与浏览器壳共用同一份数据；data root 的判定只由 runtime-host 负责。
 app.setPath("userData", join(layout.dataRoot, "desktop-profile"));
-if (process.platform === "win32") app.setAppUserModelId("land.markart.app");
+if (process.platform === "win32") app.setAppUserModelId("land.muvka.app");
 let window;
 let backend;
 let origin;
@@ -47,7 +47,7 @@ let backendReadyTimer;
 function fail(message) {
   if (closing) return;
   if (smokePath) writeFileSync(smokePath, JSON.stringify({ ok: false, message }));
-  else dialog.showErrorBox("MarkArtLand 启动失败", message);
+  else dialog.showErrorBox("幕咔启动失败", message);
   app.quit();
 }
 
@@ -65,12 +65,12 @@ function focus() {
 /**
  * 启动桌面工作区：校验运行环境、建窗口、拉起后端、等就绪后载入页面。
  *
- * 前置条件：smoke 模式必须显式指定 `MARKARTLAND_DATA_DIR`（隔离的 data root），
+ * 前置条件：smoke 模式必须显式指定 `MUVKA_DATA_DIR`（隔离的 data root），
  * 否则会写到真实用户数据上。任一前置条件不满足就抛错，由调用方交给 {@link fail}。
  * 副作用：创建 BrowserWindow，spawn 一个常驻后端子进程；失败时同样走 {@link fail}。
  */
 async function openWorkspace() {
-  if (smokePath && !process.env.MARKARTLAND_DATA_DIR)
+  if (smokePath && !process.env.MUVKA_DATA_DIR)
     throw new Error("Desktop smoke checks require an explicit isolated Data Root.");
   if (!node || !existsSync(node))
     throw new Error("Standalone Node runtime is missing; startup will not install it.");
@@ -83,7 +83,7 @@ async function openWorkspace() {
     height: 900,
     minWidth: 1000,
     minHeight: 650,
-    title: "MarkArtLand",
+    title: "Muvka",
     backgroundColor: "#101014",
     show: !smokePath,
     autoHideMenuBar: true,
@@ -124,9 +124,9 @@ async function openWorkspace() {
   window.webContents.on("render-process-gone", (_event, details) =>
     fail(`Window process exited: ${details.reason}`),
   );
-  // 后端强制绑回环：桌面壳只服务本机，不继承外部环境里可能设成 0.0.0.0 的 MARKARTLAND_HOST。
+  // 后端强制绑回环：桌面壳只服务本机，不继承外部环境里可能设成 0.0.0.0 的 MUVKA_HOST。
   // 清掉 ELECTRON_RUN_AS_NODE，防止该标记随环境传给子进程；后端要求自己是普通 Node。
-  const env = { ...process.env, MARKARTLAND_RUNTIME_NODE: node, MARKARTLAND_HOST: "127.0.0.1" };
+  const env = { ...process.env, MUVKA_RUNTIME_NODE: node, MUVKA_HOST: "127.0.0.1" };
   Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
   backend = spawn(node, [join(root, "scripts", "desktop-runtime.mjs")], {
     cwd: root,

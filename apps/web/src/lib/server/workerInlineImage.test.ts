@@ -6,7 +6,14 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { imageFlows, mediaCandidates, providerConfigs, resolveDataPath } from "@markartland/db";
+import {
+  assets,
+  derivedAssets,
+  imageFlows,
+  mediaCandidates,
+  providerConfigs,
+  resolveDataPath,
+} from "@muvka/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeVoiceDb, voiceTask } from "./__fixtures__/voiceWorkerKit";
 import { encodeModelRef } from "./llm";
@@ -14,16 +21,28 @@ import { encodeModelRef } from "./llm";
 const replies = vi.hoisted(() => ({
   body: {} as Record<string, unknown>,
   downloads: 0,
+  requests: [] as Record<string, unknown>[],
+  enforceProSize: false,
 }));
 const png = Buffer.from("89504e470d0a1a0a0000000049454e44", "hex");
 
-vi.mock("@markartland/shared", async () => ({
-  ...(await vi.importActual<typeof import("@markartland/shared")>("@markartland/shared")),
+vi.mock("@muvka/shared", async () => ({
+  ...(await vi.importActual<typeof import("@muvka/shared")>("@muvka/shared")),
   MAX_GENERATED_MEDIA_BYTES: 128,
 }));
 vi.mock("./outboundPolicy", () => {
   const fake = async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") return Response.json(replies.body);
+    if (init?.method === "POST") {
+      const request = JSON.parse(String(init.body)) as Record<string, unknown>;
+      replies.requests.push(request);
+      if (replies.enforceProSize && request.size === "4K") {
+        return Response.json(
+          { error: { message: "The parameter size is not valid" } },
+          { status: 400 },
+        );
+      }
+      return Response.json(replies.body);
+    }
     replies.downloads++;
     return new Response(Buffer.from("89504e470d0a1a0a0000000049454e44", "hex"), {
       headers: { "content-type": "image/png" },
@@ -34,22 +53,24 @@ vi.mock("./outboundPolicy", () => {
 import { runImageGeneration } from "./workers";
 
 const root = mkdtempSync(join(tmpdir(), "worker-inline-image-"));
-const previousRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   vi.stubGlobal("fetch", () => {
     throw new Error("unexpected_global_network");
   });
 });
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (previousRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousRoot;
+  if (previousRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousRoot;
   rmSync(root, { recursive: true, force: true });
 });
 beforeEach(() => {
   replies.body = {};
   replies.downloads = 0;
+  replies.requests = [];
+  replies.enforceProSize = false;
 });
 
 const model = encodeModelRef("doubao-seedream", "doubao-seedream-5-0-pro-260628");
@@ -122,4 +143,59 @@ describe("同步图片响应保存", () => {
     await runImageGeneration(db, task, "image_flow");
     expect(replies.downloads).toBe(1);
   });
+});
+
+// 原始失败：Pro 未指定尺寸时提交 4K，主图和派生图都被 HTTP 400 拒绝。
+// 复盘：docs/fixlog/2026-10-20-seedream-pro-size.md。
+describe("Seedream Pro 默认尺寸", () => {
+  it.each(["asset", "derived_asset", "image_flow"] as const)(
+    "regression: %s 默认尺寸不再被生成服务拒绝（2026-10-20）",
+    async (kind) => {
+      const { db } = setup();
+      db.insert(assets)
+        .values({
+          id: "size_asset",
+          projectId: "prj_1",
+          type: "prop",
+          name: "cup",
+          prompt: "a blue cup",
+          promptStatus: "authored",
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      db.insert(derivedAssets)
+        .values({
+          id: "size_derived",
+          projectId: "prj_1",
+          baseAssetId: "size_asset",
+          kind: "pose",
+          name: "cup detail",
+          prompt: "a close-up of a blue cup",
+          promptStatus: "authored",
+          createdAt: 1,
+        })
+        .run();
+      const id =
+        kind === "asset" ? "size_asset" : kind === "derived_asset" ? "size_derived" : "flow";
+      const type =
+        kind === "asset"
+          ? "asset_image_generation"
+          : kind === "derived_asset"
+            ? "derived_asset_generation"
+            : "image_flow_generation";
+      const task = voiceTask(type, { kind, id }, model);
+      replies.enforceProSize = true;
+      replies.body = { data: [{ url: "https://fake.test/pro-2k.png" }] };
+      await runImageGeneration(db, task, kind);
+      expect(replies.requests).toHaveLength(1);
+      expect(replies.requests[0]).toMatchObject({
+        model: "doubao-seedream-5-0-pro-260628",
+        size: "2K",
+      });
+      const candidate = db.select().from(mediaCandidates).get();
+      expect(candidate?.state).toBe("succeeded");
+      expect(readFileSync(resolveDataPath(candidate?.filePath as string))).toEqual(png);
+    },
+  );
 });

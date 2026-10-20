@@ -17,7 +17,7 @@ import {
   TaskType,
   allTaskCapabilities,
   taskCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 
 /** 被扫描的 worker 注册源码（含注释）；新增任务类型时这里会失败，改前先读本文件。 */

@@ -1,4 +1,4 @@
-import type { ComfyGraph } from "@markartland/providers";
+import type { ComfyGraph } from "@muvka/providers";
 import { describe, expect, it } from "vitest";
 import { buildComfyAdaptMeta } from "./comfyAdapt";
 

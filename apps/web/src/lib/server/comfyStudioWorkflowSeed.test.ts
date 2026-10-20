@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { comfyApiFiles, createDb, eq, runMigrations } from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { comfyApiFiles, createDb, eq, runMigrations } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { describe, expect, it, vi } from "vitest";
 import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 

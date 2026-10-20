@@ -6,7 +6,7 @@
  * 单一 owner：项目选择器、agent 控制台与管理端 section 都用这里的口径。
  */
 
-import type { ScenarioConfig } from "@markartland/shared";
+import type { ScenarioConfig } from "@muvka/shared";
 import type { Scenario } from "./registry";
 
 /** `GET /api/scenarios` 单条的场景线上形状。 */

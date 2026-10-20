@@ -15,7 +15,7 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_STATE_PAGE_ITEMS } from "./projectStateContract";
 

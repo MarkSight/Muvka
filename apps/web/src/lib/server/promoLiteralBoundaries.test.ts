@@ -14,8 +14,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BUILTIN_PROVIDERS, parseLtxTierConfigRows } from "@markartland/providers";
-import { GamePromoStrategySchema, LoopRecipeSchema } from "@markartland/shared";
+import { BUILTIN_PROVIDERS, parseLtxTierConfigRows } from "@muvka/providers";
+import { GamePromoStrategySchema, LoopRecipeSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE } from "./exportFilename";
 import { validatePromoAssetUpload } from "./promoAssetUpload";

@@ -29,7 +29,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { LOGIN_BODY_MAX_BYTES, RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import { type SessionEvent, isToolResultError } from "@markartland/agent";
+import { type SessionEvent, isToolResultError } from "@muvka/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

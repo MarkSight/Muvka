@@ -84,7 +84,7 @@ describe("ffmpeg runtime detection", () => {
 
 describe("EOF-safe last-frame artifacts", () => {
   it("samples duration-epsilon, retries a bounded fallback, and atomically publishes", async () => {
-    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-"));
+    const root = mkdtempSync(join(tmpdir(), "muvka-last-frame-"));
     try {
       const outputPath = join(root, "last-frame.png");
       const calls: Array<{ command: string; args: string[]; timeoutMs?: number }> = [];
@@ -133,7 +133,7 @@ describe("EOF-safe last-frame artifacts", () => {
   });
 
   it("does not publish output or retain temporary files when every sample is empty", async () => {
-    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-empty-"));
+    const root = mkdtempSync(join(tmpdir(), "muvka-last-frame-empty-"));
     try {
       const outputPath = join(root, "last-frame.png");
       await expect(
@@ -158,7 +158,7 @@ describe("EOF-safe last-frame artifacts", () => {
   });
 
   it("enforces timeout and cancellation before publishing an artifact", async () => {
-    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-abort-"));
+    const root = mkdtempSync(join(tmpdir(), "muvka-last-frame-abort-"));
     try {
       const outputPath = join(root, "last-frame.png");
       const runner = async (

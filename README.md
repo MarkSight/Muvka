@@ -1,6 +1,6 @@
-# MarkArtLand
+# Muvka（幕咔）
 
-MarkArtLand is a local-first creative production workspace for turning long-form stories into
+Muvka（幕咔） is a local-first creative production workspace for turning long-form stories into
 structured short-drama and comic-video projects.
 
 It helps creators move from source text to production-ready materials: story breakdowns, episode
@@ -28,7 +28,7 @@ without scattering decisions across chats, documents, spreadsheets, and folders.
 
 ## Who It Is For
 
-MarkArtLand is built for small creative teams, solo producers, adaptation writers, storyboard
+Muvka is built for small creative teams, solo producers, adaptation writers, storyboard
 artists, and short-drama studios that need a repeatable production pipeline from story to video.
 
 It is especially useful when a project has many episodes, repeated characters, visual continuity
@@ -36,7 +36,7 @@ requirements, and multiple rounds of production planning.
 
 ## Product Philosophy
 
-MarkArtLand treats a creative project as a living production package, not a loose pile of prompts.
+Muvka treats a creative project as a living production package, not a loose pile of prompts.
 Each step should leave durable state behind: what happened in the story, which characters appear,
 what each episode needs, which assets are canonical, which variations are approved, and which
 video tracks are ready to generate or review.
@@ -56,6 +56,6 @@ The workspace is designed around three principles:
 
 ## Status
 
-MarkArtLand is under active development. The current focus is the local production workflow:
+Muvka is under active development. The current focus is the local production workflow:
 story adaptation, asset continuity, storyboard planning, task orchestration, and installer
 packaging.

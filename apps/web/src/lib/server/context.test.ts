@@ -1,10 +1,10 @@
-import { assets, eq, projects, tasks, users } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { assets, eq, projects, tasks, users } from "@muvka/db";
+import { now } from "@muvka/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serverContext } from "./context.js";
 
 const globalRef = globalThis as unknown as {
-  __markartland?: { db: unknown; taskCenter: { stop: () => void } };
+  __muvka?: { db: unknown; taskCenter: { stop: () => void } };
 };
 
 /**
@@ -21,13 +21,13 @@ const globalRef = globalThis as unknown as {
  */
 describe("serverContext startup", () => {
   beforeAll(() => {
-    delete globalRef.__markartland;
+    delete globalRef.__muvka;
   });
 
   afterAll(() => {
-    const ctx = globalRef.__markartland;
+    const ctx = globalRef.__muvka;
     if (ctx) ctx.taskCenter.stop();
-    delete globalRef.__markartland;
+    delete globalRef.__muvka;
   });
 
   it("initializes db + task center without throwing", () => {
@@ -43,7 +43,7 @@ describe("serverContext startup", () => {
 
   it("系统启动后 globalThis 单例已挂载（dev reload 不重复初始化）", () => {
     const ctx = serverContext();
-    expect(globalRef.__markartland).toBe(ctx);
+    expect(globalRef.__muvka).toBe(ctx);
   });
 
   it("重复 serverContext() 返回同一实例，不重复跑 migrations / start", () => {

@@ -15,7 +15,7 @@
  * 边界：不鉴权、不查配额、不入队任务；鉴权由路由的 `requireProject` 负责，提示词自动生成
  * 在事务提交后由调用方执行。
  */
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   assets,
   derivedAssets,
@@ -24,8 +24,8 @@ import {
   storyboardAssets,
   storyboards,
   videoTracks,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { deriveAsset } from "./dataObjects/assetCommands";
 import { createStoryboard, linkStoryboardAsset } from "./dataObjects/storyboardCommands";
@@ -68,7 +68,7 @@ export class CanvasNodeCreationError extends Error {
  *
  * @throws {CanvasNodeCreationError} 剧集、上游或下游行写入失败时。
  */
-export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCanvasNodeInput) {
+export function createConnectedCanvasNode(db: MuvkaDb, input: ConnectedCanvasNodeInput) {
   return db.transaction((tx) => {
     const episode = tx
       .select({ id: scriptEpisodes.id, episode: scriptEpisodes.episode })

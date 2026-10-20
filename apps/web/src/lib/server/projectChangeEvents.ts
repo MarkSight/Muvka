@@ -7,7 +7,7 @@
  * 不需要补偿。订阅集合是模块级状态，SSE 连接断开必须调用返回的退订函数。
  */
 
-import type { ProjectChange } from "@markartland/shared";
+import type { ProjectChange } from "@muvka/shared";
 
 /** 一条广播：`changes` 是同一个项目内需要失效的域（见 `ProjectChange` 的构造入口 `projectChange`）。 */
 export interface ProjectChangeEvent {

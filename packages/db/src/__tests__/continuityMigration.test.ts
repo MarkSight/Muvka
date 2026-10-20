@@ -35,7 +35,7 @@ function continuityEntry(): JournalEntry {
 }
 
 function previousReleaseMigrations(): string {
-  const folder = mkdtempSync(join(tmpdir(), "markartland-continuity-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-continuity-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   const legacyEntries = journal().entries.filter((entry) => entry.idx < continuityEntry().idx);

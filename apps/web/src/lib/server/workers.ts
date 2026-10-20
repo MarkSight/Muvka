@@ -47,9 +47,9 @@ import {
 import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
+import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   chapters,
   characterBios,
@@ -85,7 +85,7 @@ import {
   videoTracks,
   type voiceProfiles,
   worldbuilding,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   AsyncJobGenerationFailedError,
   AsyncJobPendingError,
@@ -116,14 +116,14 @@ import {
   runVendorVideoJob,
   specializeDefForModel,
   submitVendorVideoJob,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import type {
   CompiledVideoJobInput,
   ContinuityCarrierPlanFailure,
   VendorPollResult,
   VendorVideoTransport,
   VideoJobParams,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   AssetFeatureCardSchema,
   type AssetMentionCatalogItem,
@@ -163,8 +163,8 @@ import {
   splitNegativeSegment,
   taskCapability,
   truncatedVisualListPaths,
-} from "@markartland/shared";
-import { type TaskCenter, type TaskRow, recordTaskOutputDiagnostic } from "@markartland/tasks";
+} from "@muvka/shared";
+import { type TaskCenter, type TaskRow, recordTaskOutputDiagnostic } from "@muvka/tasks";
 import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -489,7 +489,7 @@ function registerAuditedWorker(
  * `registerAuditedWorker` 的调用形态是 `workerCoverage.test.ts` / `registry.test.ts` 的判定输入，
  * 新增 `TaskType` 时同步补一条注册。
  */
-export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
+export function registerWorkers(db: MuvkaDb, taskCenter: TaskCenter): void {
   registerAuditedWorker(taskCenter, "creative_document_generation", (task, signal) =>
     runCreativeDocumentGeneration(db, task, signal, async (input) => {
       // 动态 import：避免 serverContext → workers → agent → serverContext 的模块初始化环。
@@ -611,7 +611,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
  * 真实 worker 体。
  */
 export async function runProductionOperationTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   servicesOverride?: ProductionServices,
@@ -815,7 +815,7 @@ function productionOutputRefsFromOutputs(outputs: Record<string, unknown>): stri
  * 远端回执接收器送进会阻塞的 provider 端口。
  */
 export function buildProductionServices(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   execution?: ProductionExecutionContext,
 ): ProductionServices {
@@ -928,11 +928,7 @@ const CompositeTaskPayloadSchema = z.object({
  * 通用路径跑完 ffmpeg 后：带 `candidateId` 就把该 candidate 置为成功并指向输出文件；
  * 否则在任务关联对象是视频轨时新建一条合成 candidate。两条路都不改视频轨状态。
  */
-async function runVideoComposite(
-  db: MarkArtLandDb,
-  task: TaskRow,
-  signal: AbortSignal,
-): Promise<void> {
+async function runVideoComposite(db: MuvkaDb, task: TaskRow, signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw new Error("composite_cancelled");
   const payload = CompositeTaskPayloadSchema.parse(task.payload);
   await runFfmpeg(
@@ -1004,7 +1000,7 @@ const DeliveryGatePayloadSchema = z.object({
  * 完整结论 JSON 存进 `errorReason`（导出用它判断是否已过门禁）。判定为 `fail` 时抛错，
  * 让任务进 failed——失败码用固定原因或 `delivery_gate_failed`。
  */
-async function runDeliveryGateCheck(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runDeliveryGateCheck(db: MuvkaDb, task: TaskRow): Promise<void> {
   const payload = DeliveryGatePayloadSchema.parse(task.payload);
   const result = evaluateDeliveryGate(payload);
   if (payload.candidateId) {
@@ -1109,7 +1105,7 @@ function uniqueExportFileName(directory: string, fileName: string): string {
  * 并把 `exportResult` 追加回任务 payload 供 UI 展示。
  */
 export async function runExport(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   options: ExportWorkerOptions = {},
@@ -1343,7 +1339,7 @@ function requireNarrativeWrite<T>(result: DomainResult<T>): T {
  * 取消由 `taskTerminalEffects` 的 `chapter_event_cancel` 兜底。
  */
 async function runChapterEventExtraction(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -1537,7 +1533,7 @@ const BIBLE_FALLBACK_SYSTEM = `你是资深小说总策划。根据用户的创�
  * 成功后小说状态推到 `bible`。
  */
 async function runStoryBibleGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -1667,7 +1663,7 @@ const OUTLINE_FALLBACK_SYSTEM = `你是小说分章大纲设计师。基于"故�
  *（向已完成的书追加时回到 `writing`）。
  */
 export async function runChapterOutlineGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   options: { llm?: LlmClient; streamRegistry?: GenerationStreamRegistry } = {},
@@ -1883,7 +1879,7 @@ const MEMORY_DELTA_SYSTEM = `你是小说连续性记录员。读完本章正文
  * 失败置 failed 并写原因；取消由 `taskTerminalEffects` 的 `chapter_write_cancel` 兜底。
  */
 async function runChapterWriting(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   signal?: AbortSignal,
@@ -2184,11 +2180,7 @@ function composeSystem(skillName: string, fallback: string, styleIds: string | s
  * 小说创作任务要加载的风格包 id：项目题材对应的 `genre-<题材>`，外加旧的按小说存的风格 id。
  * `legacyNovelStyleId` 来自 `novels.styleId`，只为兼容旧数据保留，新书为空串。
  */
-function novelPromptStyleIds(
-  db: MarkArtLandDb,
-  projectId: string,
-  legacyNovelStyleId = "",
-): string[] {
+function novelPromptStyleIds(db: MuvkaDb, projectId: string, legacyNovelStyleId = ""): string[] {
   const project = db
     .select({ genre: projects.genre })
     .from(projects)
@@ -2201,7 +2193,7 @@ function novelPromptStyleIds(
  * 创作类 prompt 的参数包：项目名、简介、题材、画风与导演风格 id，供提示词模板占位；
  * 缺项目返回 `{}`。
  */
-function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<string, string> {
+function projectNovelParameters(db: MuvkaDb, projectId: string): Record<string, string> {
   const project = db
     .select({
       projectName: projects.name,
@@ -2226,7 +2218,7 @@ function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<st
 
 /** 按小说 upsert 故事设定圣经；`upsertStoryBible` 拒绝时抛出它的错误 code。 */
 function upsertBible(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   novelId: string,
   patch: Partial<typeof storyBible.$inferInsert>,
@@ -2245,7 +2237,7 @@ function upsertBible(
  * 每章最多截 2,000 字，正文优先，其次大纲、再其次梗概。
  */
 function sampleChapters(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   novelId: string,
   limitChars = 12_000,
@@ -2271,7 +2263,7 @@ function sampleChapters(
 
 /** 「目前写到哪」的紧凑上下文（每章的标题 + 梗概或大纲，各截 200 字），
  * 用于给已有小说追加新章节大纲时说明不要重复的部分。 */
-function chapterContextSoFar(db: MarkArtLandDb, projectId: string, novelId: string): string {
+function chapterContextSoFar(db: MuvkaDb, projectId: string, novelId: string): string {
   const rows = db
     .select()
     .from(chapters)
@@ -2284,7 +2276,7 @@ function chapterContextSoFar(db: MarkArtLandDb, projectId: string, novelId: stri
 }
 
 /** 读小说的前情记忆；还没有记忆行时返回空的初始状态，而不是抛错。 */
-function loadMemory(db: MarkArtLandDb, novelId: string): NovelMemoryState {
+function loadMemory(db: MuvkaDb, novelId: string): NovelMemoryState {
   const row = db.select().from(novelMemory).where(eq(novelMemory.novelId, novelId)).get();
   if (!row) return emptyMemory();
   return {
@@ -2297,7 +2289,7 @@ function loadMemory(db: MarkArtLandDb, novelId: string): NovelMemoryState {
 
 /** 覆盖写小说的前情记忆；`upsertNovelMemory` 拒绝时抛出它的错误 code。 */
 function saveMemory(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   novelId: string,
   state: NovelMemoryState,
@@ -2498,7 +2490,7 @@ async function materializeFeatureCardImage(
  * 幂等：卡片按「图片 hash + 视觉模型 + prompt 版本」缓存，命中即复用，不重复调模型。
  */
 async function runAssetFeatureExtraction(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -2798,7 +2790,7 @@ function extractionPrompt(chunks: readonly AssetExtractionChunk[]): string {
  *（`enqueuePrompts` 为 false 时跳过）。
  */
 export async function runAssetExtraction(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   signal?: AbortSignal,
@@ -3233,7 +3225,7 @@ const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
  * docs/designs/2026-08-20-用户绑定LLM连接隔离.md），保证一个用户的生成不会跑在另一个用户的 key 上。
  */
 export function resolveJobProvider(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: "image" | "video" | "tts",
   modelRef?: string | null,
@@ -3246,7 +3238,7 @@ export function resolveJobProvider(
  * （例如私有创建域没有项目行可推导 owner，见 `runCreationGeneration`）。
  */
 export function resolveJobProviderForOwner(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   ownerId: string | null,
   kind: "image" | "video" | "tts",
   modelRef?: string | null,
@@ -3359,7 +3351,7 @@ export function declaredImageReferenceLimit(model: ModelDef): number {
  *   - 契约派生抛错（非法组合；派发时会在同一处契约校验失败）。
  */
 export function imageModelReferenceLimit(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   modelRef: string,
 ): number | null {
@@ -3413,7 +3405,7 @@ async function submitAndPoll(
  * 提交观察者拿到 URL 或固定的内联标记，用于区分已收到结果与尚未提交，不伪造可恢复作业号。
  */
 async function runOpenAiImageJob(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   resolved: ResolvedJobProvider,
   kind: "image" | "video",
   intent: GenerationIntent,
@@ -3579,7 +3571,7 @@ function buildJobPayload(
  * 会执行请求从未选过的东西。
  */
 export function resolveComfyWorkflow(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   kind: "image" | "video",
   fileId?: string,
   providedReferenceImages?: number,
@@ -3687,7 +3679,7 @@ const DUPLICATE_OUTPUT_MAX_COMPARED = 50;
  * 绝不因判重失败影响出图。只读，不改库。
  */
 export function detectDuplicateImageOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; candidateId: string; nowMs?: number; windowMs?: number },
 ): {
   sha256: string;
@@ -3741,7 +3733,7 @@ export function detectDuplicateImageOutput(
  * 把重复出图告警写进任务诊断（`payload.outputDiagnostics.duplicateOutput`）并记审计事件；
  * best-effort，判重或写诊断失败都不影响这张图的交付。
  */
-function recordDuplicateImageOutput(db: MarkArtLandDb, task: TaskRow, candidateId: string): void {
+function recordDuplicateImageOutput(db: MuvkaDb, task: TaskRow, candidateId: string): void {
   try {
     const duplicate = detectDuplicateImageOutput(db, { projectId: task.projectId, candidateId });
     if (!duplicate) return;
@@ -3820,7 +3812,7 @@ function effectiveVideoDurationSec(
  * 因此重试或恢复的 dispatch 不会为同一份工作重复付费。
  */
 async function billedMediaDispatch<T>(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   resolved: ResolvedJobProvider,
   kind: "image" | "video" | "tts",
@@ -3981,7 +3973,7 @@ async function dispatchCompiledVendorVideo(
  * 通用异步作业路径把首帧/尾帧角色改写成 `identity_ref` 后再投影到输入契约。
  */
 export async function dispatchJob(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   resolved: ResolvedJobProvider,
   kind: "image" | "video",
   intent: GenerationIntent,
@@ -4167,10 +4159,7 @@ function productionVideoContract(
  * ComfyUI 还会记下工作流 id 与内容 hash，profileId 里带 hash 前 12 位，
  * 让「换了工作流」在画像层面可见。仅用于本次编译，不落库。
  */
-function videoCapabilityProfile(
-  db: MarkArtLandDb,
-  resolved: ResolvedJobProvider,
-): CapabilityProfile {
+function videoCapabilityProfile(db: MuvkaDb, resolved: ResolvedJobProvider): CapabilityProfile {
   const model = resolved.def.models.find(
     (candidate): candidate is Extract<ModelDef, { kind: "video" }> =>
       candidate.kind === "video" && candidate.modelName === resolved.modelName,
@@ -4301,7 +4290,7 @@ function withDialogueAudio(
  * 由 `planContinuityCarriers` 退回到没有关键帧的规划。
  */
 async function qualifiedTrackKeyframe(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackId: string,
   continuity: CompiledContinuityMaterials,
@@ -4427,7 +4416,7 @@ export interface ContinuityQualityWiring {
  * 返回的 `visionModelId` 优先用接线方指定的值，否则用解析出的文本模型。
  */
 function continuityQualityDependencies(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   wiring: ContinuityQualityWiring | undefined,
 ): {
@@ -4471,7 +4460,7 @@ const CONTINUITY_SUBJECT_KINDS = {
  * 衍生资产回落到基础资产。读不到或格式不可用时返回 null，该主体不参与对比。
  */
 function subjectVisualSpec(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   subjectId: string,
 ): ContinuityQualitySubject["visualSpec"] | null {
@@ -4505,7 +4494,7 @@ function subjectVisualSpec(
  * 主体。没有规范化证据的主体跳过——它们的素材只作为文本约束，不算静默通过。
  */
 export function continuityQualitySubjects(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   manifest: MaterialManifest,
 ): ContinuityQualitySubject[] {
@@ -4555,7 +4544,7 @@ interface GeneratedCandidateSelection {
  * 评估失败会向上抛（调用方在 catch 里决定对象终态）。
  */
 async function assessGeneratedCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId: string;
     candidateKind: "media_candidate" | "video_candidate";
@@ -4650,7 +4639,7 @@ function carrierPlanFailureReason(failure: ContinuityCarrierPlanFailure): string
  * 解除调度槽位：提交给远端后按 provider 策略回调 `onProviderSubmitted`（本地 ComfyUI 不释放）。
  */
 export async function runImageGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   targetKind: ImageTargetKind,
   signal?: AbortSignal,
@@ -4917,7 +4906,7 @@ interface ImageTargetHandle {
 /** 统一访问四张图片目标表的状态与结果列；对象不存在时抛「找不到」。
  * `finish(url, select)` 在 `select` 为真时才把结果写进对象的结果列，否则只收尾状态。 */
 function imageTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: ImageTargetKind,
   id: string,
@@ -5056,7 +5045,7 @@ function imageTarget(
 }
 
 /** 视频提示词与参考素材共用的分镜资产目录：基础资产 + 衍生资产（衍生项的 type 继承基础资产）。 */
-function assetMentionCatalog(db: MarkArtLandDb, projectId: string): AssetMentionCatalogItem[] {
+function assetMentionCatalog(db: MuvkaDb, projectId: string): AssetMentionCatalogItem[] {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
   const baseById = new Map(base.map((row) => [row.id, row]));
   const derived = db
@@ -5083,7 +5072,7 @@ function assetMentionCatalog(db: MarkArtLandDb, projectId: string): AssetMention
 /** 汇总一个分镜挂接的资产引用与可作为参考图的本地路径。产出 `refs`（引用清单，含未出图的项）
  * 与 `material`（只含有可用图片路径的项，`label` 是资产名，供提示词里区分主体）。 */
 function storyboardReferenceMaterial(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string,
 ): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
@@ -5154,7 +5143,7 @@ function storyboardReferenceMaterial(
  * 留给准入/选择 owner。
  */
 export async function runVideoGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
@@ -5892,10 +5881,7 @@ function creationVideoPromptText(recipe: GenerationRecipe): string {
  * 两种模态都能用，这点与只支持厂商路径的 `compileCreationVideoParams` 不同。
  * 输入媒体版本被删时抛 `input_version_missing`（永久失败，不重试）。
  */
-function compileCreationGenerationIntent(
-  db: MarkArtLandDb,
-  recipe: GenerationRecipe,
-): GenerationIntent {
+function compileCreationGenerationIntent(db: MuvkaDb, recipe: GenerationRecipe): GenerationIntent {
   const material: { role: string; value: string }[] = [];
   const orderedInputs = [...recipe.inputs].sort((a, b) => a.ordinal - b.ordinal);
   for (const input of orderedInputs) {
@@ -5936,7 +5922,7 @@ function compileCreationGenerationIntent(
  * 不做 provider 名分支——厂商差异留在 transport 层。
  */
 async function compileCreationVideoParams(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   recipe: GenerationRecipe,
   wireModelName: string,
   requestKey: string,
@@ -6048,7 +6034,7 @@ async function compileCreationVideoParams(
  * 若被重试会立刻撞上 `attempt_terminal`。
  */
 export async function runCreationGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   options: CreationGenerationWorkerOptions = {},
@@ -6805,7 +6791,7 @@ export async function runCreationGeneration(
  * 终态副作用：`taskTerminalEffects` 对 `video_lipsync` 是 `none`——候选只在成功时产生。
  */
 async function runVideoLipsync(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
@@ -6914,7 +6900,7 @@ async function runVideoLipsync(
  * 返回生成好的提示词文本；reviewMode 下调用方用它做候选展示，不落库。
  */
 async function runVideoPromptGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   videoAspectInstruction?: string | null,
 ): Promise<string | undefined> {
@@ -7001,7 +6987,7 @@ function shotFactLine(index: number, fact: TrackShotFact): string {
  * 没有文本模型时直接返回 undefined——不阻塞纯视频项目，只是描述退回通用句。
  */
 async function englishVisibleDescriptionForShot(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   desc: ReturnType<typeof VideoDescSchema.parse>,
   assetIds: string[],
@@ -7061,7 +7047,7 @@ async function englishVisibleDescriptionForShot(
  * 叙事缺失必须表现为任务失败。
  */
 async function synthesizeTrackNarrative(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: { shots: TrackShotFact[]; styleText: string | null; totalDurationSec: number },
 ): Promise<string> {
@@ -7101,7 +7087,7 @@ async function synthesizeTrackNarrative(
  * 轨的 busy/idle/failed 状态由调用方负责。
  */
 async function buildTrackVideoPrompt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   track: typeof videoTracks.$inferSelect,
   videoAspectInstruction?: string | null,
@@ -7305,7 +7291,7 @@ function voiceTransport(resolved: ResolvedJobProvider) {
  * 本地写入在计费边界内——写文件失败会让预留保持 pending，而不是为丢失的音频扣分。
  */
 async function synthesizeToStorage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   resolved: ResolvedJobProvider,
   transport: ReturnType<typeof createTtsTransport>,
@@ -7345,7 +7331,7 @@ function voiceContext(task: TaskRow) {
   };
 }
 
-function characterAssetOrThrow(db: MarkArtLandDb, task: TaskRow) {
+function characterAssetOrThrow(db: MuvkaDb, task: TaskRow) {
   const assetId = task.relatedObject?.id;
   if (!assetId) throw new Error("Task has no related character asset");
   const asset = db
@@ -7358,11 +7344,7 @@ function characterAssetOrThrow(db: MarkArtLandDb, task: TaskRow) {
 }
 
 /** 角色设定里的性别 / 年龄等事实；性别先取 `character_bios.gender`，为空再从资产描述推断。 */
-function characterVoiceFacts(
-  db: MarkArtLandDb,
-  projectId: string,
-  asset: typeof assets.$inferSelect,
-) {
+function characterVoiceFacts(db: MuvkaDb, projectId: string, asset: typeof assets.$inferSelect) {
   const bio = db
     .select()
     .from(characterBios)
@@ -7373,7 +7355,7 @@ function characterVoiceFacts(
 }
 
 function setVoiceBindState(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   assetId: string,
   state: "generating" | "idle" | "succeeded" | "failed",
@@ -7407,7 +7389,7 @@ const ANCHOR_LANGUAGE = "Chinese";
  * 计费：只有预设锚点合成产生费用（`voice_binding:<taskId>:anchor`）。
  */
 export async function runVoiceBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   deps: VoiceWorkerDeps = {},
 ): Promise<void> {
@@ -7527,7 +7509,7 @@ export async function runVoiceBinding(
 
 /** 预设 profile 的锚点：CustomVoice 预设合成试听脚本 → 质检 → 待选锚点 → 确认就绪。 */
 async function anchorPresetProfile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   resolved: ResolvedJobProvider,
   ttsModel: TtsModelDef,
@@ -7563,7 +7545,7 @@ async function anchorPresetProfile(
 }
 
 /** 试听文本：固定试听脚本加本角色台词里最长的一句（有的话）；整段同时是锚点转写。 */
-function auditionTranscript(db: MarkArtLandDb, projectId: string, assetId: string): string {
+function auditionTranscript(db: MuvkaDb, projectId: string, assetId: string): string {
   let longest = "";
   const rows = db
     .select({ videoDesc: storyboards.videoDesc })
@@ -7587,7 +7569,7 @@ const DEFAULT_DESIGN_CANDIDATES = 3;
 const MAX_DESIGN_CANDIDATES = 4;
 
 async function defaultDescribeVoice(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   prompt: { system: string; user: string },
 ): Promise<string> {
@@ -7616,7 +7598,7 @@ async function defaultDescribeVoice(
  * 取消：合成间隙检查 signal，抛 `cancelled`，已落的候选保留。
  */
 export async function runVoiceDesign(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   deps: VoiceWorkerDeps = {},
@@ -7758,7 +7740,7 @@ function buildVoiceSamplePreprocessArgs(input: string, output: string): string[]
  * 用户确认后走 {@link confirmVoiceProfileAnchor}。计费：只有试听合成（`voice_clone_prepare:<taskId>:audition`）。
  */
 export async function runVoiceClonePrepare(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   deps: VoiceWorkerDeps = {},
@@ -7874,7 +7856,7 @@ export async function runVoiceClonePrepare(
  * 条目留在素材库里等人工处理），ffmpeg 不可用则任务失败。
  */
 export async function runSoundRecipeRender(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   deps: RecipeInstallerDeps = {},
@@ -7914,7 +7896,7 @@ interface LineAnchor {
  * `voice_profile_not_ready`（profile 不是就绪态），调用方据此不合成任何一句。
  */
 function resolveDialogueAnchors(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   lines: readonly ShotAudioLine[],
 ): LineAnchor[] {
@@ -7995,7 +7977,7 @@ function resolveDialogueAnchors(
  * worker 在动手前失败的情况。
  */
 export async function runTtsGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal?: AbortSignal,
   deps: VoiceWorkerDeps = {},

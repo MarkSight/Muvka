@@ -5,7 +5,7 @@
  * 720p 项目的成片因此全部落在 480×864。口径与创建页的档位别名一致（720P 兼容 768P、1080P 兼容 2K，
  * 见 2026-10-07-video-resolution-fixed.md D-2）；客户端模块服务端不直接导入，所以别名表在这里独立一份。
  */
-import { type ResolutionTier, normalizeResolution } from "@markartland/shared/projectOptions";
+import { type ResolutionTier, normalizeResolution } from "@muvka/shared/projectOptions";
 
 /** 各画质档对应的 profile 档位写法（小写比较）。 */
 const TIER_ALIASES: Record<ResolutionTier, readonly string[]> = {

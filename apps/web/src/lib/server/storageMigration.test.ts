@@ -10,7 +10,7 @@ import {
   runMigrations,
   skillRegistry,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { storageStats } from "./storage";
@@ -29,8 +29,8 @@ describe("migrateRemoteMediaToStorage", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mal-storage-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = root;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = root;
     originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async () => {
       return new Response(new Uint8Array([1, 2, 3]), {
@@ -41,8 +41,8 @@ describe("migrateRemoteMediaToStorage", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     rmSync(root, { recursive: true, force: true });
   });
 

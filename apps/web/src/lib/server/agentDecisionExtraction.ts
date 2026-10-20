@@ -11,9 +11,9 @@
  */
 
 import { createHash } from "node:crypto";
-import type { LlmClient, LlmResponse } from "@markartland/agent";
-import type { MarkArtLandDb } from "@markartland/db";
-import type { ProjectChange } from "@markartland/shared";
+import type { LlmClient, LlmResponse } from "@muvka/agent";
+import type { MuvkaDb } from "@muvka/db";
+import type { ProjectChange } from "@muvka/shared";
 import { z } from "zod";
 import {
   type DomainResult,
@@ -234,7 +234,7 @@ function acceptedResponse(response: LlmResponse): boolean {
  * `assistantText` 归一化后为空时直接成功返回空结果，不发起调用。
  */
 export async function extractDecisionCandidatesFromPersistedTurn(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   llm: Pick<LlmClient, "call">,
   input: PersistedCompletedDecisionTurn,
 ): Promise<DomainResult<DecisionExtractionResult>> {

@@ -4,14 +4,8 @@ import {
   buildAgentToolRegistry,
   createToolApprovalCredential,
   toolApprovalArgsHash,
-} from "@markartland/agent";
-import {
-  type MarkArtLandDb,
-  createDb,
-  productionEvents,
-  productionRuns,
-  runMigrations,
-} from "@markartland/db";
+} from "@muvka/agent";
+import { type MuvkaDb, createDb, productionEvents, productionRuns, runMigrations } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtureContext = vi.hoisted(() => ({ db: undefined as unknown }));
@@ -23,7 +17,7 @@ import { controlRun } from "./productionRunCommands";
 
 const migrations = join(__dirname, "../../../../../../packages/db/drizzle");
 const secret = "audit-control-fixture-secret";
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function context(projectId: string): ToolContext {
   return {

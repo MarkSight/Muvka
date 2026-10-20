@@ -36,7 +36,7 @@ import {
   computeNormalizeGainDb,
 } from "@/lib/server/soundLibrary/soundNormalize";
 import { discardStoredFile, storageRoot, storeBytes } from "@/lib/server/storage";
-import { materializeForProvider, toDataRef } from "@markartland/db";
+import { materializeForProvider, toDataRef } from "@muvka/db";
 import {
   MUSIC_BUCKET_IDS,
   SOUND_LICENSE_KINDS,
@@ -44,7 +44,7 @@ import {
   getSoundCategory,
   newId,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /** 标题等短文本字段的长度上限（字符）。 */

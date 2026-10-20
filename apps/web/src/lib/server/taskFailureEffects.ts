@@ -1,5 +1,5 @@
-import type { MarkArtLandDb } from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+import type { MuvkaDb } from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { applyTaskTerminalEffects } from "./taskTerminalEffects";
 
 /**
@@ -14,7 +14,7 @@ import { applyTaskTerminalEffects } from "./taskTerminalEffects";
  * 兼容入口：聚焦测试与旧的内部导入仍用它。策略与写入都归 {@link applyTaskTerminalEffects}；
  * 活动的 `onTaskChange` 钩子直接调用那个统一所有者。
  */
-export function applyTaskFailureEffects(db: MarkArtLandDb, task: TaskRow): void {
+export function applyTaskFailureEffects(db: MuvkaDb, task: TaskRow): void {
   if (task.state !== "failed") return;
   applyTaskTerminalEffects(db, task);
 }

@@ -12,7 +12,7 @@
  * 响应式：三个方向控件恒为三列栅格，窄屏不折叠，无断点分支；无动画。
  */
 import { useI18n } from "@/lib/i18n/provider";
-import type { MotionRegion } from "@markartland/shared";
+import type { MotionRegion } from "@muvka/shared";
 import React from "react";
 
 /** 方向强度可选项，与 `MotionRegionSchema` 的 `multipleOf(50)` 取值域一致（-100～100）。 */

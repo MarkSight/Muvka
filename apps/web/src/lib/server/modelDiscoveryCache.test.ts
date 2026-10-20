@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import { createDb, runMigrations } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import type { ProviderConfig } from "@markartland/shared";
+import { createDb, runMigrations } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import type { ProviderConfig } from "@muvka/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cachedModelDiscovery, modelDiscoveryCacheKey } from "./modelDiscoveryCache";
 
@@ -34,7 +34,7 @@ describe("cachedModelDiscovery", () => {
     expect(models.map((model) => model.modelName)).toEqual(["qwen"]);
 
     // 把缓存负载的时间戳改到 TTL 之外，制造过期。
-    const { settings } = await import("@markartland/db");
+    const { settings } = await import("@muvka/db");
     const { eq } = await import("drizzle-orm");
     const row = db
       .select()

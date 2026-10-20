@@ -6,7 +6,7 @@ description: Shape a game promotion clip as a cinematic teaser with controlled m
 metadata:
   slot: genre_pack
   budget: one style-guided clip plan per invocation
-markartland:
+muvka:
   stage: script
   stages: [script]
   roles: [executor]

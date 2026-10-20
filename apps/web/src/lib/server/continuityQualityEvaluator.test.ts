@@ -1,4 +1,4 @@
-import { AssetVisualSpecSchema } from "@markartland/shared";
+import { AssetVisualSpecSchema } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ContinuityFrameObservation,

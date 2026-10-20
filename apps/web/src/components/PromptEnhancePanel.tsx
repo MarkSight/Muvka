@@ -15,7 +15,7 @@
 
 import { usePromptEnhancement } from "@/lib/client/usePromptEnhancement";
 import { useI18n } from "@/lib/i18n/provider";
-import type { PromptTargetKind } from "@markartland/shared";
+import type { PromptTargetKind } from "@muvka/shared";
 import {
   GenerationBar,
   type GenerationBarModelOption,

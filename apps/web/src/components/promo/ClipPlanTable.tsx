@@ -14,7 +14,7 @@
 
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import type { ClipBrief } from "@markartland/shared";
+import type { ClipBrief } from "@muvka/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
 

@@ -18,13 +18,13 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   comfyApiFiles,
   derivedAssets,
   materializeForProvider,
   modelBindings,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type VendorVideoTransport,
   type VideoJobParams,
@@ -37,7 +37,7 @@ import {
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
@@ -60,7 +60,7 @@ import {
   productionOk,
   validateCreativePlan,
   validateMaterialManifest,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { runComfyJob } from "./comfyClient";
 import type { OperationActor, OperationSource } from "./dataObjects/contracts";
@@ -144,7 +144,7 @@ function fail<T>(message: string, details: Record<string, unknown> = {}): Produc
  * 生成与冻结快照不一致。
  */
 function planFor(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   ref: { planId: string; revision: number },
 ): ProductionResult<CreativePlan> {
@@ -257,7 +257,7 @@ function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
  * 返回 null 表示各路径字段都为空（生成图、参考图、原文件依次取第一个非空）。所有查询都带 `projectId`，
  * 别的项目的资产查不到。
  */
-function assetLocation(db: MarkArtLandDb, projectId: string, assetId: string): string | null {
+function assetLocation(db: MuvkaDb, projectId: string, assetId: string): string | null {
   const asset = db
     .select({
       generatedImagePath: assets.generatedImagePath,
@@ -287,7 +287,7 @@ function assetLocation(db: MarkArtLandDb, projectId: string, assetId: string): s
  * 不跳过——少一个素材的生成结果不可用。
  */
 function materialLocations(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   snapshot: GenerationSnapshot,
 ): ProductionResult<Record<string, string>> {
@@ -330,7 +330,7 @@ function roleForSnapshot(
  * kind 为 `video`、`modelName` 等于 `profile.modelId` 的模型。找不到返回 null，调用方据此失败。
  * 凭证在这一步从配置解析（个人连接或系统连接），不在这里落任何状态。
  */
-function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: CapabilityProfile) {
+function resolveVideoProvider(db: MuvkaDb, projectId: string, profile: CapabilityProfile) {
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId);
   // 按 owner 取定义（D-005）：个人连接只要声明了同一个视频模型，就能满足冻结的能力 profile，
@@ -366,7 +366,7 @@ function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: Cap
  * 已提交但随后被取消时不回滚远端任务，靠回执让它可被后续步骤接管。
  */
 async function submitFrozenGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: SubmitInput,
   ctx: ProductionExecutionContext = {},
@@ -589,7 +589,7 @@ export interface ProductionExecutionContext {
  * 端口只负责把输入变成输出，重试与状态推进由调用方（生产运行的操作处理器）负责。
  */
 export function createProductionWorkerServices(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   execution: ProductionExecutionContext = {},
 ): ProductionServices {
@@ -676,7 +676,7 @@ export function createProductionWorkerServices(
       const planResult = planFor(db, projectId, input.planRef);
       if (!planResult.ok) return planResult;
       const slice = extended.slice ?? sliceForGroup(planResult.value, input.groupId);
-      const { compileGenerationRequest } = await import("@markartland/providers");
+      const { compileGenerationRequest } = await import("@muvka/providers");
       const compiled = compileGenerationRequest({
         planSlice: slice,
         manifest: input.manifest,
@@ -803,7 +803,7 @@ export function parseProductionSnapshot(
  * 不是「最近注册的工作流」（D-004）。
  */
 export function resolveProductionExecutionProfile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
 ): CapabilityProfile | null {
   const ownerId = resolveOwnerIdForProject(db, projectId);
@@ -827,7 +827,7 @@ export function resolveProductionExecutionProfile(
 const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 
 /** 管理员全局默认视频模型绑定指向的 workflow 行；返回它的 id 与内容 hash。 */
-function resolveBoundVideoWorkflow(db: MarkArtLandDb): { id: string; hash: string } | null {
+function resolveBoundVideoWorkflow(db: MuvkaDb): { id: string; hash: string } | null {
   const binding = db
     .select()
     .from(modelBindings)

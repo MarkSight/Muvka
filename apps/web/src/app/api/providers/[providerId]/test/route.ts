@@ -13,9 +13,9 @@ import { serverContext } from "@/lib/server/context";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import { hydrateProviderConfig, providerInputValuesFingerprint } from "@/lib/server/secrets";
-import { providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS, checkConnection, storedTestOkForState } from "@markartland/providers";
-import { now } from "@markartland/shared";
+import { providerConfigs } from "@muvka/db";
+import { BUILTIN_PROVIDERS, checkConnection, storedTestOkForState } from "@muvka/providers";
+import { now } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

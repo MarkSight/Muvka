@@ -1,4 +1,4 @@
-import type { BudgetView, CreativePlan, QualityEvidence } from "@markartland/shared";
+import type { BudgetView, CreativePlan, QualityEvidence } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { proposeRepair } from "./productionRepairPlanner";
 

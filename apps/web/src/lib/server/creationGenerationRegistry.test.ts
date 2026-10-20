@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import {
+  BUILTIN_PROVIDERS,
   COMFYUI_LOCAL_GENERATION_PROFILES,
   COMFYUI_LOCAL_WORKFLOW_FILES,
   COMFYUI_LOCAL_WORKFLOW_IDS,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import { describe, expect, it } from "vitest";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
@@ -175,16 +176,25 @@ describe("creation generation registry", () => {
       "doubao-seedream-4-5-251128",
       "doubao-seedream-4-0-250828",
     ]);
-    // Flash declares 1K/2K only; the rest carry the full K ladder.
+    // Pro 与 Flash 上限均为 2K；其他模型维持已有目录契约。
     for (const profile of seedream) {
       const textMode = profile.modes.find((mode) => mode.mode === "text");
       expect(textMode).toBeDefined();
       const tiers = (textMode?.resolutionDurations ?? []).map((entry) => entry.resolution);
-      const expected =
-        profile.modelName === "doubao-seedream-5-0-flash-260915"
-          ? ["1K", "2K"]
-          : ["1K", "2K", "4K"];
+      const expected = [
+        "doubao-seedream-5-0-pro-260628",
+        "doubao-seedream-5-0-flash-260915",
+      ].includes(profile.modelName)
+        ? ["1K", "2K"]
+        : ["1K", "2K", "4K"];
       expect(tiers).toEqual(expected);
+      const declared = BUILTIN_PROVIDERS.find(
+        (provider) => provider.id === profile.providerId,
+      )?.models.find((model) => model.modelName === profile.modelName);
+      expect(declared?.kind === "image" ? declared.aspectRatios : []).toEqual(expected);
+      for (const mode of profile.modes) {
+        expect(mode.resolutionDurations.map((entry) => entry.resolution)).toEqual(expected);
+      }
       expect(profile.modes.map((mode) => mode.mode)).toEqual(["text", "first", "reference"]);
     }
   });

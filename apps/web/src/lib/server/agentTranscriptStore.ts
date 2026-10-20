@@ -7,7 +7,7 @@
  * 边界：不自己读写数据库，`save` 由调用方提供（路由把它绑到具体会话行）。
  */
 
-import type { SessionEvent } from "@markartland/agent";
+import type { SessionEvent } from "@muvka/agent";
 import {
   type AgentTranscriptSnapshot,
   type AgentTranscriptUsage,

@@ -7,8 +7,8 @@
  */
 
 import { join } from "node:path";
-import { assets, createDb, eq, projects, runMigrations, users, videoTracks } from "@markartland/db";
-import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
+import { assets, createDb, eq, projects, runMigrations, users, videoTracks } from "@muvka/db";
+import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { verifyFrozenVideoSnapshot } from "../videoRemoteRecovery";
 import {

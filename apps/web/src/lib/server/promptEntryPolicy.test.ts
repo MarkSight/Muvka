@@ -21,7 +21,7 @@ import {
   type GenerationSnapshot,
   computeSnapshotCanonicalHash,
   defaultStableHash,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   PromptEntryPolicyError,

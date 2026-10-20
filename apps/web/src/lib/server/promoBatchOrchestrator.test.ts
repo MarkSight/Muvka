@@ -20,9 +20,9 @@ import {
   scriptWorkspaces,
   tasks,
   users,
-} from "@markartland/db";
-import { newId } from "@markartland/shared";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { newId } from "@muvka/shared";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { observePromoBatchTaskChange } from "./promoBatchOrchestrator";
 

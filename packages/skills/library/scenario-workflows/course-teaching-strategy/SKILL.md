@@ -1,7 +1,7 @@
 ---
 name: course-teaching-strategy
 description: Produce the teaching strategy workspace for a video course: delivery order, cognitive load, demo/practice ratio, on-screen presentation, and pacing per lesson.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

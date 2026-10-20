@@ -491,9 +491,9 @@ async function screenshot(page: Page, file: string): Promise<void> {
  * 运行独占的 Data Root 写入一行 queued request，再由真实页面渲染 timeline。
  */
 function seedActiveGeneration(threadTitle: string, state: "queued" | "running"): string {
-  const dataDir = process.env.MARKARTLAND_DATA_DIR;
-  if (!dataDir) throw new Error("MARKARTLAND_DATA_DIR is not set for the test process");
-  const db = new Database(join(dataDir, "markartland.sqlite"));
+  const dataDir = process.env.MUVKA_DATA_DIR;
+  if (!dataDir) throw new Error("MUVKA_DATA_DIR is not set for the test process");
+  const db = new Database(join(dataDir, "muvka.sqlite"));
   try {
     // 守住两个进程对同一 Data Root 的约定（见 playwright.home.config.ts）：这张表不在，
     // 说明测试进程打开的库与 dev server 不是同一个，绝不是产品故障。
@@ -502,7 +502,7 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
       .get() as { name: string } | undefined;
     if (!table) {
       throw new Error(
-        `fixture Data Root mismatch: ${join(dataDir, "markartland.sqlite")} has no creation_threads table`,
+        `fixture Data Root mismatch: ${join(dataDir, "muvka.sqlite")} has no creation_threads table`,
       );
     }
     const thread = db
@@ -713,7 +713,7 @@ test("regression: 确认删除候选后仍残留，刷新又出现（2026-10-08�
   });
   const threadId = created.body.thread.id;
   const requestId = seedActiveGeneration(title, "queued");
-  const db = new Database(join(process.env.MARKARTLAND_DATA_DIR!, "markartland.sqlite"));
+  const db = new Database(join(process.env.MUVKA_DATA_DIR!, "muvka.sqlite"));
   const versionId = `${requestId}-media`;
   const readyId = `${requestId}-ready`;
   const failedId = `${requestId}-failed`;
@@ -823,7 +823,7 @@ test("regression: 确认删除候选后仍残留，刷新又出现（2026-10-08�
     await expect(page.locator(`[data-request-id="${requestId}"]`)).toHaveCount(0);
     await screenshot(page, `ui-empty-result-${theme}.png`);
   }
-  const stored = new Database(join(process.env.MARKARTLAND_DATA_DIR!, "markartland.sqlite"));
+  const stored = new Database(join(process.env.MUVKA_DATA_DIR!, "muvka.sqlite"));
   try {
     expect(
       stored
@@ -1203,7 +1203,7 @@ test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creat
   await page.context().clearCookies();
   await page.goto("/", { waitUntil: "networkidle" });
   await page.waitForURL("**/login", { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "MarkArtLand" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Muvka" })).toBeVisible();
 
   // ---- 7b: 登录后展示 creation shell 与核心元素 ----
   await login(page);

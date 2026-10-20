@@ -3,7 +3,7 @@ import {
   type ToolCall,
   type ToolContext,
   buildAgentToolRegistry,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import { describe, expect, it } from "vitest";
 import { normalizeAgentStoryboardRows } from "./agent";
 import { createAgentStoryboardStreamBridge } from "./agentStoryboardStream";
@@ -172,7 +172,8 @@ describe("write_storyboard_rows host contract", () => {
     expect(writes).toEqual([
       {
         kind: "storyboards",
-        action: "replace",
+        // 是否整集替换由宿主按镜头ID裁决，工具保留带ID行的原地修订语义。
+        action: "upsert",
         data: {
           scriptEpisodeId: "episode_2",
           storyboardSchemaVersion: 1,

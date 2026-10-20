@@ -12,7 +12,7 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { deleteScenarioConfig, saveScenarioConfig } from "@/lib/server/scenarios";
-import { SCENARIO_ID_RE, ScenarioConfigUpdateSchema } from "@markartland/shared";
+import { SCENARIO_ID_RE, ScenarioConfigUpdateSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 type Params = { params: Promise<{ id: string }> };

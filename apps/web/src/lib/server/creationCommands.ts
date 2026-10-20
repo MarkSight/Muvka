@@ -12,14 +12,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { type MarkArtLandDb, projects, scriptWorkspaces } from "@markartland/db";
+import { type MuvkaDb, projects, scriptWorkspaces } from "@muvka/db";
 import {
   type CreativePlan,
   type PlanScenario,
   newId,
   now,
   validateCreativePlan,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { commitProductionPlanProposal } from "./creativeDocumentTasks";
 import {
@@ -205,7 +205,7 @@ function requestHash(input: {
  * 调用方负责隔离。
  */
 function readRequestRecord(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   requestId: string,
 ): { projectId: string; plan: CreativePlan; workspaceId: string } | null {
@@ -235,7 +235,7 @@ function readRequestRecord(
  * 没有命中返回 null，调用方据此真正新建。
  */
 function existingProjectForRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   requestId: string,
 ): { projectId: string; plan: CreativePlan; workspaceId: string } | null {
@@ -301,7 +301,7 @@ function validateInitialPlan(plan: CreativePlan): DomainResult<CreativePlan> {
  * 真正新建时先生成骨架、校验通过后才提交，提交失败原样返回命令错误。
  */
 export function createPlanForProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: {
     projectId: string;
@@ -394,7 +394,7 @@ export function createPlanForProject(
  * 项目名取标题；没有标题就用简介首行的前 80 个字符，仍为空则用 `New Production`。
  */
 export function createProjectWithPlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: {
     userId: string;

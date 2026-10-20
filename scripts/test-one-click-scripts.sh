@@ -30,43 +30,43 @@ assert_contains() {
   grep -Fq "$text" "$path" || fail "$path does not contain: $text"
 }
 
-assert_executable "$ROOT_DIR/markartland.command"
-assert_file "$ROOT_DIR/markartland.cmd"
-assert_executable "$ROOT_DIR/scripts/markartland.mjs"
+assert_executable "$ROOT_DIR/muvka.command"
+assert_file "$ROOT_DIR/muvka.cmd"
+assert_executable "$ROOT_DIR/scripts/muvka.mjs"
 
 # regression: launcher imports before --help dispatch (2026-09-23)
 # Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
-"$ROOT_DIR/scripts/markartland.mjs" --help | grep -Fq "Usage:" ||
-  fail "scripts/markartland.mjs --help does not print usage"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "提交当前工作到 main" ||
+"$ROOT_DIR/scripts/muvka.mjs" --help | grep -Fq "Usage:" ||
+  fail "scripts/muvka.mjs --help does not print usage"
+"$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "提交当前工作到 main" ||
   fail "menu does not expose PR merge workflow"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "启动 Web 应用" ||
+"$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "启动 Web 应用" ||
   fail "menu does not expose Web launch"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "启动桌面应用（固定 Electron）" ||
+"$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "启动桌面应用（固定 Electron）" ||
   fail "menu does not expose desktop launch"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "创建工作分支" &&
+"$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "创建工作分支" &&
   fail "work branch creation should be internal, not a menu item"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "冲突后继续" &&
+"$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "冲突后继续" &&
   fail "conflict resume should be internal, not a menu item"
 
-assert_contains "$ROOT_DIR/markartland.command" "scripts/markartland.mjs"
-assert_contains "$ROOT_DIR/markartland.cmd" "scripts\\markartland.mjs"
+assert_contains "$ROOT_DIR/muvka.command" "scripts/muvka.mjs"
+assert_contains "$ROOT_DIR/muvka.cmd" "scripts\\muvka.mjs"
 
 # Failure containment (一键脚本失败处理): the interactive menu must survive
 # any failed action, and the double-click window must stay open afterwards.
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "runMenuAction"
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "操作失败，已返回主菜单"
-assert_contains "$ROOT_DIR/markartland.cmd" "pause"
-assert_contains "$ROOT_DIR/markartland.command" "press any key"
-if grep -Eq '^set -[A-Za-z]*e' "$ROOT_DIR/markartland.command"; then
-  fail "markartland.command must not use set -e: a failed node run would close the window before the pause"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "runMenuAction"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "操作失败，已返回主菜单"
+assert_contains "$ROOT_DIR/muvka.cmd" "pause"
+assert_contains "$ROOT_DIR/muvka.command" "press any key"
+if grep -Eq '^set -[A-Za-z]*e' "$ROOT_DIR/muvka.command"; then
+  fail "muvka.command must not use set -e: a failed node run would close the window before the pause"
 fi
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "Uncommitted changes were auto-committed so pull-main can proceed safely"
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "git rebase --continue"
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "rebase in progress"
-assert_contains "$ROOT_DIR/.gitattributes" "/CHANGELOG.md merge=markartland-document"
-assert_contains "$ROOT_DIR/.gitattributes" "/docs/**/*.md merge=markartland-document"
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "documentMergeGitConfig"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "Uncommitted changes were auto-committed so pull-main can proceed safely"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "git rebase --continue"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "rebase in progress"
+assert_contains "$ROOT_DIR/.gitattributes" "/CHANGELOG.md merge=muvka-document"
+assert_contains "$ROOT_DIR/.gitattributes" "/docs/**/*.md merge=muvka-document"
+assert_contains "$ROOT_DIR/scripts/muvka.mjs" "documentMergeGitConfig"
 
 for entry in \
   install.sh install.command install.cmd \
@@ -91,4 +91,4 @@ done
 
 assert_absent "$ROOT_DIR/scripts/windows-bin"
 
-printf 'markartland launcher contract ok\n'
+printf 'muvka launcher contract ok\n'

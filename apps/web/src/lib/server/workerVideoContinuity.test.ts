@@ -37,8 +37,8 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -106,9 +106,8 @@ vi.mock("./outboundPolicy", () => ({
  * 只换掉 `runVendorVideoJob`，保留包内其他真实实现（模型/能力表仍按真实数据解析）；
  * 第 4 个参数是载荷、第 5 个参数带 `onSubmitted` 回调，按真实签名取用。
  */
-vi.mock("@markartland/providers", async () => {
-  const actual =
-    await vi.importActual<typeof import("@markartland/providers")>("@markartland/providers");
+vi.mock("@muvka/providers", async () => {
+  const actual = await vi.importActual<typeof import("@muvka/providers")>("@muvka/providers");
   return {
     ...actual,
     runVendorVideoJob: vi.fn(async (...args: unknown[]) => {
@@ -146,7 +145,7 @@ vi.mock("./storage", async () => {
 });
 
 // 故意写在 mock 声明之后：worker 依赖上面替换掉的出站、provider 与存储入口。
-import { AsyncJobPendingError } from "@markartland/providers";
+import { AsyncJobPendingError } from "@muvka/providers";
 import { pollComfyJobResult, runComfyJob } from "./comfyClient";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance, saveCommerceConfig } from "./commerce";
@@ -170,16 +169,16 @@ const migrationsDirectory = join(
 );
 /** 临时 Data Root；原值先存下来，`afterAll` 里恢复，避免影响同进程的其他测试。 */
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-video-continuity-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 
 /** 环境变量恢复成原样（原本没有就删掉）并删掉临时目录。 */
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
@@ -1230,7 +1229,7 @@ describe("回收续跑：先对账再决定接管 / 重提 / 转人工（D-211 /
 
   /** 官方计费连接：配置无 userId、成员账户有 100 积分、视频 1 积分 / 秒（6 秒轨预占 6）。 */
   function makeBilled(db: ReturnType<typeof makeDb>) {
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "official");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "official");
     db.update(providerConfigs).set({ userId: null }).run();
     db.insert(users)
       .values({

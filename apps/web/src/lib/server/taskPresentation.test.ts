@@ -6,8 +6,8 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { withDisplayTaskModels } from "./taskPresentation";
 

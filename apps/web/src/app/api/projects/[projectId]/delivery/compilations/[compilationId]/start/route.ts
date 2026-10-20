@@ -17,7 +17,7 @@ import {
 import { getDeliveryCompilation } from "@/lib/server/deliveryCompilation";
 import { requireProject } from "@/lib/server/guard";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 export async function POST(

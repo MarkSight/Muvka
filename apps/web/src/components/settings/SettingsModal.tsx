@@ -33,7 +33,7 @@ import {
   VIDEO_RATIO_OPTIONS,
   calculateVideoDimensions,
   normalizeResolution,
-} from "@markartland/shared/projectOptions";
+} from "@muvka/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,

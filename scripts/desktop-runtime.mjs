@@ -29,8 +29,8 @@ import {
 export function assertDesktopResources(layout) {
   const required = [layout.node, layout.nextBin, join(layout.webDir, ".next", "BUILD_ID")];
   const require = createRequire(join(layout.webDir, "package.json"));
-  const dbRoot = resolve(require.resolve("@markartland/db"), "..", "..");
-  const skillRoot = resolve(require.resolve("@markartland/skills"), "..");
+  const dbRoot = resolve(require.resolve("@muvka/db"), "..", "..");
+  const skillRoot = resolve(require.resolve("@muvka/skills"), "..");
   required.push(join(dbRoot, "drizzle", "meta", "_journal.json"), join(skillRoot, "library"));
   for (const path of required)
     if (!existsSync(path)) throw new Error(`Desktop runtime resource missing: ${path}`);

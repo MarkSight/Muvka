@@ -9,8 +9,8 @@
  * `PromptGenerationError` 变成不透明的 500，成功体又缺标准任务计数；
  * 见 docs/fixlog/20260622-单对象提示词入口与依赖闭包统一.md。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import type { TaskCenter } from "@markartland/tasks";
+import type { MuvkaDb } from "@muvka/db";
+import type { TaskCenter } from "@muvka/tasks";
 import { NextResponse } from "next/server";
 import { PromptGenerationError, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { singleTaskSubmission } from "./taskSubmission";
@@ -68,7 +68,7 @@ export function extractModerationDetail(error: unknown): ModerationDetail | null
  * 本函数只包装调用结果：入队、判重与错误抛出都在 `enqueueObjectPromptGeneration` 里。
  */
 export function respondToPromptGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   input: unknown,

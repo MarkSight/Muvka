@@ -22,7 +22,7 @@ import {
   findBuiltinScenario,
   getScenario,
 } from "@/lib/scenarios/registry";
-import { type MarkArtLandDb, scenarioConfigs } from "@markartland/db";
+import { type MuvkaDb, scenarioConfigs } from "@muvka/db";
 import {
   type ScenarioConfig,
   type ScenarioConfigInput,
@@ -37,7 +37,7 @@ import {
   findUnknownBindingTaskTypes,
   findUnknownObjectIds,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { isKnownStageId } from "../scenarios/catalog";
 
@@ -86,7 +86,7 @@ function rowToConfig(row: typeof scenarioConfigs.$inferSelect): ScenarioConfig {
  * 未放出的场景也会返回（管理 UI 要能看到），筛选由调用方按 `config.published` 做；
  * 纯读，无副作用。
  */
-export function listScenarioSummaries(db: MarkArtLandDb): ScenarioSummary[] {
+export function listScenarioSummaries(db: MuvkaDb): ScenarioSummary[] {
   const rows = db.select().from(scenarioConfigs).all();
   const byId = new Map(rows.map((row) => [row.id, row]));
   const summaries: ScenarioSummary[] = [];
@@ -121,7 +121,7 @@ export function listScenarioSummaries(db: MarkArtLandDb): ScenarioSummary[] {
  * 见文件头的不变量。
  */
 export function resolveProjectScenario(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectType: string | null | undefined,
 ): Scenario {
   const row = projectType
@@ -142,7 +142,7 @@ export function resolveProjectScenario(
  * 创建入口的闸门：只有已放出且至少有一个 stage 的场景才能建项目，其余返回 `null`
  * （route 据此回 400 `invalid_project_type`，见 D6）。纯读。
  */
-export function resolveCreatableScenario(db: MarkArtLandDb, projectType: string): Scenario | null {
+export function resolveCreatableScenario(db: MuvkaDb, projectType: string): Scenario | null {
   const summary = listScenarioSummaries(db).find((s) => s.config.id === projectType);
   if (!summary || !summary.config.published || !summary.available) return null;
   return composeScenario(summary.config, {
@@ -156,7 +156,7 @@ export function resolveCreatableScenario(db: MarkArtLandDb, projectType: string)
  * 只做告警：创建项目时提示用户去配连接，不阻止创建。场景不存在时返回空数组。
  */
 export function checkProviderPrerequisites(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectType: string,
   configuredProviderKinds: Set<string>,
 ): string[] {
@@ -186,7 +186,7 @@ export type ScenarioSaveError =
  * 按 id upsert 所以重复提交同一配置是幂等的。
  */
 export function saveScenarioConfig(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   config: ScenarioConfig,
 ): { error: ScenarioSaveError } | { config: ScenarioConfig } {
   const parsed = ScenarioConfigSchema.parse(config);
@@ -252,7 +252,7 @@ export function saveScenarioConfig(
 /**
  * 删除一条自建场景，或删掉内置场景的覆盖行把它重置回代码默认；没有对应行时返回 `false`。
  */
-export function deleteScenarioConfig(db: MarkArtLandDb, id: string): boolean {
+export function deleteScenarioConfig(db: MuvkaDb, id: string): boolean {
   const row = db.select().from(scenarioConfigs).where(eq(scenarioConfigs.id, id)).get();
   if (!row) return false;
   db.delete(scenarioConfigs).where(eq(scenarioConfigs.id, id)).run();

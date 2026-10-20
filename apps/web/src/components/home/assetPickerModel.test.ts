@@ -1,4 +1,4 @@
-import type { GenerationInputRole } from "@markartland/shared";
+import type { GenerationInputRole } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   ASSET_PICKER_PAGE_SIZE,

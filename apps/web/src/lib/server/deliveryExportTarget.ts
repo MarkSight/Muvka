@@ -9,11 +9,11 @@
  * 边界：只读，不写库；失败抛 {@link ExportTargetError}（`code` 稳定，调用方原样映射）。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryTimelineItems,
   type mediaCandidates,
   scriptEpisodes,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, asc, eq } from "drizzle-orm";
 import type { OperationContext } from "./dataObjects/contracts";
 import { getDeliveryCompilation } from "./deliveryCompilation";
@@ -52,7 +52,7 @@ function aspectOf(raw: string): "9:16" | "16:9" {
   return raw as "9:16" | "16:9";
 }
 
-function timelineDurationSec(db: MarkArtLandDb, projectId: string, timelineId: string): number {
+function timelineDurationSec(db: MuvkaDb, projectId: string, timelineId: string): number {
   const items = db
     .select({ inMs: deliveryTimelineItems.inMs, outMs: deliveryTimelineItems.outMs })
     .from(deliveryTimelineItems)
@@ -69,7 +69,7 @@ function timelineDurationSec(db: MarkArtLandDb, projectId: string, timelineId: s
 
 /** 校验并解析导出目标；任何一步不满足都抛 {@link ExportTargetError}。 */
 export function resolveExportTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   candidate: typeof mediaCandidates.$inferSelect,
 ): ResolvedExportTarget {

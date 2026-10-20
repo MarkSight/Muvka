@@ -9,19 +9,19 @@
  */
 import { createHash } from "node:crypto";
 import { SKELETON_PROGRESS_FORMAT, skeletonProgress } from "@/lib/skeletonProgress";
-import { LlmExecutionError } from "@markartland/agent";
-import type { LlmStreamHandlers, ProjectStateAccess } from "@markartland/agent";
+import { LlmExecutionError } from "@muvka/agent";
+import type { LlmStreamHandlers, ProjectStateAccess } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   chapterEvents,
   chapters,
   eq,
   projects,
   scriptWorkspaces,
-} from "@markartland/db";
-import { projectChangeResult } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { projectChangeResult } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { saveScriptWorkspace } from "./dataObjects/documentCommands";
@@ -85,6 +85,11 @@ export interface BackgroundDocumentSkillInput {
   workflowTarget?: { kind: string; id?: string };
   writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
   stateOverride?: Pick<ProjectStateAccess, "read" | "write">;
+  storyboardRepair?: {
+    episodeId: string;
+    sourceFingerprint: string;
+    onCommitted: (kind: "storyboards" | "workspace") => void;
+  };
   generationStage?: SkeletonGenerationStage;
   skillStreamHandlers?: LlmStreamHandlers;
 }
@@ -132,7 +137,7 @@ function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function workspace(db: MarkArtLandDb, projectId: string) {
+function workspace(db: MuvkaDb, projectId: string) {
   return db
     .select()
     .from(scriptWorkspaces)
@@ -140,12 +145,12 @@ function workspace(db: MarkArtLandDb, projectId: string) {
     .get();
 }
 
-export function isSkeletonComplete(db: MarkArtLandDb, projectId: string): boolean {
+export function isSkeletonComplete(db: MuvkaDb, projectId: string): boolean {
   const row = workspace(db, projectId);
   return Boolean(row?.content.trim()) && (skeletonProgress(row?.structured)?.completed ?? true);
 }
 
-function sourceMaterial(db: MarkArtLandDb, projectId: string) {
+function sourceMaterial(db: MuvkaDb, projectId: string) {
   const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
   const sourceChapters = db
     .select()
@@ -241,7 +246,7 @@ function isSkeletonStopError(error: unknown): boolean {
  * 已保存段落由检查点保护，不会重复写库。测试可经 `options.pause` 注入零等待。
  */
 export async function runSkeletonGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   skill: string,

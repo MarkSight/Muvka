@@ -9,14 +9,14 @@
  *   不得静默回退到付费的官方源。`unavailable` 为 true 的条目调用方必须失败。
  * 边界：只存选择，不存凭证；凭证在 provider 配置行里，由 `providerConfigResolution` 分层。
  */
-import { type DbTransaction, type MarkArtLandDb, settings } from "@markartland/db";
+import { type DbTransaction, type MuvkaDb, settings } from "@muvka/db";
 import {
   type ModelKind,
   type ProviderConfig,
   ProviderConfigSchema,
   type ProviderDef,
   isPersonalProviderId,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { encodeModelRef, parseModelRef } from "./modelRef";
@@ -63,7 +63,7 @@ function settingsKey(userId: string): string {
  * 处理并走全局链——调用方不要把它当成「用户清空过」。
  */
 function readDefaults(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   userId: string,
 ): Partial<Record<ModelKind, PersonalModelDefault>> {
   const row = db
@@ -81,7 +81,7 @@ function readDefaults(
 
 /** 覆盖写一个用户的默认选择整行（`settings.key` 是主键）。 */
 function writeDefaults(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   defaults: Partial<Record<ModelKind, PersonalModelDefault>>,
 ): void {
@@ -94,7 +94,7 @@ function writeDefaults(
 
 /** 读一个用户某类模型的显式默认；没存过返回 null（调用方继续走全局链）。 */
 export function personalDefaultForKind(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   kind: ModelKind,
 ): PersonalModelDefault | null {
@@ -156,7 +156,7 @@ export class OwnerModelSourceError extends Error {
  * 通过后整行改写：只动这一个 kind，其余 kind 的原值保留。
  */
 export function setPersonalModelDefault(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   input: {
     kind: ModelKind;
@@ -201,11 +201,7 @@ export function setPersonalModelDefault(
 }
 
 /** 清掉某类模型的显式默认，之后这一类回到全局解析链；其余 kind 不动。 */
-export function clearPersonalModelDefault(
-  db: MarkArtLandDb,
-  userId: string,
-  kind: ModelKind,
-): void {
+export function clearPersonalModelDefault(db: MuvkaDb, userId: string, kind: ModelKind): void {
   const defaults = readDefaults(db, userId);
   delete defaults[kind];
   writeDefaults(db, userId, defaults);
@@ -226,7 +222,7 @@ export interface OwnerModelSource {
  * `unavailable` 只表示连接当前不可用，不代表这条默认被清除。
  */
 export function ownerDefaultModelSource(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
 ): OwnerModelSource | null {
@@ -251,7 +247,7 @@ export function ownerDefaultModelSource(
  * 所以换一个同 provider 的模型仍按显式默认处理。
  */
 export function ownerDefaultUnavailable(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
   modelRef: string | null | undefined,

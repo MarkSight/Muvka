@@ -1,4 +1,4 @@
-import type { GenerationCapabilityProfile, GenerationRecipe } from "@markartland/shared";
+import type { GenerationCapabilityProfile, GenerationRecipe } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { resolveGenerationProfile } from "../profileResolver.js";
 

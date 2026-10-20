@@ -25,9 +25,9 @@ import {
   videoCandidates,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
+import type { TaskRow } from "@muvka/tasks";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeModelRef } from "./llm";
 
@@ -84,13 +84,13 @@ const migrationsDirectory = join(
   "drizzle",
 );
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-lipsync-route-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 beforeEach(() => {

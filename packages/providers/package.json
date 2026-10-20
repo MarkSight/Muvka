@@ -1,6 +1,6 @@
 {
-  "name": "@markartland/providers",
-  "version": "0.2.121",
+  "name": "@muvka/providers",
+  "version": "0.2.122",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -20,7 +20,7 @@
     "@ai-sdk/anthropic": "^4.0.0",
     "@ai-sdk/minimax": "^3.0.30",
     "@ai-sdk/openai-compatible": "^3.0.0",
-    "@markartland/shared": "workspace:*",
+    "@muvka/shared": "workspace:*",
     "ai": "^7.0.0",
     "zod": "^3.25.0"
   },

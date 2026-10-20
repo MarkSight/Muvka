@@ -11,7 +11,7 @@
  * @see docs/designs/2026-09-03-minimax-h3提示词适配.md
  * @see docs/designs/2026-08-06-游戏宣发视频制作流程设计.md（LTX 提示词预算）
  */
-import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@markartland/shared";
+import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { ProviderRegistry } from "../registry.js";

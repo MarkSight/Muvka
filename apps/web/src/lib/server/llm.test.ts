@@ -18,9 +18,9 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+} from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   createLifecyclePerformanceCollector,

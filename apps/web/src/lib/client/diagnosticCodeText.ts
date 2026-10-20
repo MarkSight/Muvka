@@ -109,6 +109,7 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   // 创作文档的准入与落库完成码：入队前 409 / 404 拒绝，或技能跑完却没通过落库校验。
   // 三个码复用既有词条（同一件事不写第二遍文案）：内容已存在、项目简介缺失、请求体非法。
   content_exists: { key: "contentAlreadyExists" },
+  version_conflict: { key: "diagnosticCode_version_conflict" },
   project_brief_required: { key: "projectBriefRequired" },
   invalid_input: { key: "errInvalidInput" },
   // 片段计划的 409 判据是骨架未完成（`isSkeletonComplete`），与「世界观」无关：服务端旧名

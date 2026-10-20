@@ -23,7 +23,7 @@ import {
   assertTaskCreatable,
   scenarioWorkflowStage,
   workflowStage,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { Skill } from "./skills.js";
 
 /** 用户请求来自哪块界面；`chat` 没有对应阶段，只作兜底。 */
@@ -137,8 +137,8 @@ export type WorkflowSideEffectPolicy =
     };
 
 /**
- * 技能自带的 workflow 归属声明（SKILL.md frontmatter 的 `markartland` 段）。
- * 声明了 `markartland` 就完全按它判；没声明时由描述关键词推断（`inferSkillWorkflowMetadata`）。
+ * 技能自带的 workflow 归属声明（SKILL.md frontmatter 的 `muvka` 段）。
+ * 声明了 `muvka` 就完全按它判；没声明时由描述关键词推断（`inferSkillWorkflowMetadata`）。
  */
 export interface SkillWorkflowMetadata {
   /** 单阶段归属；`all` 表示不限阶段。 */
@@ -262,7 +262,9 @@ function resolveScenarioWorkflowIntent(
 
   // 三条线索各查一遍：文本命中节点标签或输入/输出对象名；taskType 命中能力绑定；目标 kind 命中节点对象。
   const matchedByText = matchScenarioTextStage(input.text, model);
-  const matchedByTask = input.taskType ? matchScenarioTaskStage(input.taskType, model) : null;
+  const matchedByTask = input.taskType
+    ? matchScenarioTaskStage(input.taskType, model, input.target?.kind)
+    : null;
   const matchedByTarget = matchScenarioTargetStage(input.target?.kind, model);
 
   // 优先级：taskType > 文本 > 目标对象 > surface 兜底。
@@ -373,16 +375,28 @@ function matchScenarioTextStage(text: string, model: ScenarioWorkflowModel): str
 }
 
 /**
- * 按任务类型在 `capabilityBindings` 里找节点；同一个任务类型绑到多个节点时取先出现的那个。
- * 没有绑定返回 `null`。
+ * 按任务类型查候选节点；共享任务类型优先匹配目标产出，其次匹配输入，最后取首个绑定。
+ * 没有绑定返回 `null`，不因对象类型猜测一个未声明该任务的节点。
  */
-function matchScenarioTaskStage(taskType: TaskType, model: ScenarioWorkflowModel): string | null {
-  for (const binding of model.capabilityBindings) {
-    if (binding.taskTypes.includes(taskType)) {
-      return binding.nodeId;
+function matchScenarioTaskStage(
+  taskType: TaskType,
+  model: ScenarioWorkflowModel,
+  targetKind?: string,
+): string | null {
+  const candidates = model.capabilityBindings.filter((binding) =>
+    binding.taskTypes.includes(taskType),
+  );
+  if (targetKind) {
+    for (const field of ["outputObjects", "inputObjects"] as const) {
+      const match = candidates.find((binding) =>
+        model.stageGraph.nodes
+          .find((node) => node.id === binding.nodeId)
+          ?.[field].includes(targetKind),
+      );
+      if (match) return match.nodeId;
     }
   }
-  return null;
+  return candidates[0]?.nodeId ?? null;
 }
 
 /**
@@ -502,7 +516,7 @@ function resolveProductionRunIntent(
  *    就回 `workflow_prerequisite_missing` 并把剩余项列给模型，让它先补前置或问用户。
  * 2. `state_write` 只受前置条件约束——写哪些 kind 由工具的 `StateKind` 与宿主校验管。
  * 3. `object_prompt` 要求 `route.stage` 等于提示词目标阶段，或处于 `canvas`（画布上可以
- *    给任意对象重生成提示词）。注意场景节点阶段是 `scn:*`，除画布外都过不了这一关。
+ *    给任意对象重生成提示词）；场景节点必须声明 `prompt_generation` 能力。
  *    错误里的 `taskType` 固定写 `prompt_generation`，因为提示词生成就是这个任务类型。
  * 4. 任务入队：阶段允许 → 能力表允许 agent 入口，缺任一条分别回
  *    `workflow_task_wrong_stage` / `workflow_task_unavailable`。
@@ -526,7 +540,12 @@ export function assertWorkflowSideEffect(
   }
   if (effect.kind === "state_write") return { ok: true };
   if (effect.kind === "object_prompt") {
-    if (route.stage === effect.targetStage || route.stage === "canvas") return { ok: true };
+    if (
+      route.stage === effect.targetStage ||
+      route.stage === "canvas" ||
+      (route.stage.startsWith("scn:") && route.allowedTaskTypes.includes("prompt_generation"))
+    )
+      return { ok: true };
     return {
       ok: false,
       error: {
@@ -584,7 +603,7 @@ export function visibleSkillsForRoute<T extends Skill>(
  *
  * 检查顺序（先便宜的、再需要计算的）：
  *   1. 技能未启用 / 禁止模型调用 / 是概览技能 → 直接拒；
- *   2. 技能没声明 `markartland` 元数据 → 直接放行，元数据按描述推断；这条捷径跳过后面的
+ *   2. 技能没声明 `muvka` 元数据 → 直接放行，元数据按描述推断；这条捷径跳过后面的
  *      阶段、角色、工具契约与完成契约检查，只靠推断结果做展示；
  *   3. 阶段不匹配（`stageAllowed`）→ `wrong_stage`；角色不匹配 → `wrong_role`；
  *   4. `generator` 类技能必须有 `create_generation_task` 或 `generate_object_prompt`，
@@ -639,6 +658,8 @@ export function renderWorkflowRouteInstructions(
   const visibleTasks = visibleTasksForRoute(route);
   const lines = [
     "[Workflow route]",
+    "This route scopes the current discussion and skills. Calls for concrete existing objects are routed by their target and task type through the same scenario. Do not treat the current page as an object operation restriction.",
+    "For prompt revisions, save requested object source changes, call generate_object_prompt, and read its task result before submitting media. Server-managed prompts must be delegated to that service.",
     `stage: ${route.stage}`,
     `surface: ${route.surface}`,
     `role: ${route.role}`,
@@ -807,14 +828,14 @@ function stageAllowed(
 }
 
 /**
- * 取技能显式声明的 workflow 元数据：先看顶层 `markartland`，再退回
- * `metadata.markartland`（SKILL.md 的 frontmatter 解析结果）。都没有返回 `undefined`，
+ * 取技能显式声明的 workflow 元数据：先看顶层 `muvka`，再退回
+ * `metadata.muvka`（SKILL.md 的 frontmatter 解析结果）。都没有返回 `undefined`，
  * 由调用方决定推断还是拒绝。
  */
 function explicitSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata | undefined {
-  const direct = (skill as { markartland?: SkillWorkflowMetadata }).markartland;
+  const direct = (skill as { muvka?: SkillWorkflowMetadata }).muvka;
   if (direct) return direct;
-  return (skill.metadata?.markartland ?? undefined) as SkillWorkflowMetadata | undefined;
+  return (skill.metadata?.muvka ?? undefined) as SkillWorkflowMetadata | undefined;
 }
 
 /**
@@ -838,14 +859,14 @@ function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
 }
 
 /**
- * 没声明 `markartland` 的技能按名字和描述里的关键词推断工作流归属。
+ * 没声明 `muvka` 的技能按名字和描述里的关键词推断工作流归属。
  *
  * 分支顺序即优先级，先命中先返回：supervision/review → storyboard → asset/style →
  * script/adaptation/skeleton → novel/chapter → 兜底 `all` + planner/executor/supervisor。
  * `skillKind` 还看技能声明了哪些工具（能建生成任务的是 generator，能写状态的是 executor），
  * 因此同一个关键词分支下不同技能可能落到不同 kind。
  *
- * 推断只是兜底：技能显式声明 `markartland` 时完全不看这里。
+ * 推断只是兜底：技能显式声明 `muvka` 时完全不看这里。
  */
 function inferSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata {
   const text = `${skill.name} ${skill.description}`.toLowerCase();

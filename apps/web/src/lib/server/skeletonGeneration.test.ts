@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { LlmExecutionError } from "@markartland/agent";
+import { LlmExecutionError } from "@muvka/agent";
 import {
   chapterEvents,
   chapters,
@@ -9,8 +9,8 @@ import {
   runMigrations,
   scriptWorkspaces,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

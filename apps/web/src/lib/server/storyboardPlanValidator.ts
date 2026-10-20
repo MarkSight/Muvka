@@ -1,9 +1,9 @@
 /**
- * 分镜规划只读校验（D-319）：分镜行写库后产出结构化警示，指出台词放不下、说话人缺参考、运镜重复、
+ * 分镜规划只读校验（D-319）：生成候选提交前与已存分镜读取时产出同一份结构化检查结果，指出台词放不下、说话人缺参考、运镜重复、
  * 缺字段、画内文字、剧本密度失衡与场景变体缺失，供制作页与 Agent 读取。
  *
  * 纯函数：不改分镜、不读库、不调用模型；警示只带码与证据数据，文案由展示层按语言生成。
- * 所有阈值与正则都是自评初值，必须用真实分镜校准后再据此做任何拦截，因此全部可注入。
+ * 阈值与正则是可注入的规划估算；生成前检查用于驱动模型修订，不能代替成片实测。
  */
 import {
   DEFAULT_SHOT_AUDIO_TIMING,
@@ -63,8 +63,6 @@ export interface PlanShot {
 }
 
 export interface PlanEpisode {
-  /** 分集剧本字数。 */
-  scriptChars: number;
   /** 项目设定的单集目标时长，秒。 */
   durationSec: number;
 }
@@ -84,23 +82,17 @@ export interface StoryboardPlanOptions {
   textAsContentPattern: RegExp;
   /** 必须存在的 videoDesc 字段；lighting 刻意不在默认里（技能禁写光影，缺失不是缺陷）。 */
   requiredFields: readonly ("shotSize" | "cameraMovement" | "lighting")[];
-  /** 剧本字数 / 单集秒数的上限。 */
-  scriptCharsPerSecondMax: number;
-  /** 剧本字数 / 镜头数的上限。 */
-  scriptCharsPerShotMax: number;
   charsPerSecond: number;
   timing: Partial<ShotTimingOptions>;
 }
 
-/** 自评初值：250 字 / 30 s 来自设计稿 D-319 的剧本侧建议，每镜 150 字为审计样本粗估。 */
+/** 逐镜估算的初值；整集容量直接使用相同时间估算与项目目标，不计动作描述字数。 */
 export const DEFAULT_STORYBOARD_PLAN_OPTIONS: StoryboardPlanOptions = {
   staticRunMin: 3,
   reverseShotPattern: /正反打|反打|过肩|over[- ]the[- ]shoulder|reverse[- ]shot|\bOTS\b/i,
   textAsContentPattern:
     /屏幕(?:上)?(?:显示|写着|弹出)|显示着|(?:白板|黑板)[^，。；]{0,6}(?:写|画)|(?:文件|文档|合同|信件|便签)[^，。；]{0,4}(?:内容|特写)|(?:内容|文字)特写|倒计时/,
   requiredFields: ["shotSize", "cameraMovement"],
-  scriptCharsPerSecondMax: 250 / 30,
-  scriptCharsPerShotMax: 150,
   charsPerSecond: 4.5,
   timing: {},
 };
@@ -113,18 +105,19 @@ function effectiveClipMs(durationSec: number, grid: FrameGrid, fps: number): num
   return Math.max(Math.round(durationSec * 1000), Math.round((grid.min / fps) * 1000));
 }
 
+/** 追加逐镜台词检查，并返回含停顿的总需时（毫秒）；无台词返回 0。 */
 function checkDialogue(
   shot: PlanShot,
   roster: readonly ShotAudioRosterEntry[],
   o: StoryboardPlanOptions,
   out: StoryboardPlanFinding[],
-): void {
+): number {
   const plan = planShotAudio({
     dialogue: shot.dialogue,
     soundEffects: [],
     roster,
   });
-  if (plan.lines.length === 0) return;
+  if (plan.lines.length === 0) return 0;
   const timingOptions = { ...DEFAULT_SHOT_AUDIO_TIMING, ...o.timing };
   const timing = planShotTiming(
     plan.lines.map((l) => ({
@@ -164,6 +157,7 @@ function checkDialogue(
       detail: { missingAssetIds: missing },
     });
   }
+  return timing.needMs;
 }
 
 function checkStaticRuns(
@@ -261,13 +255,17 @@ export function validateStoryboardPlan(
   const o = { ...DEFAULT_STORYBOARD_PLAN_OPTIONS, ...options };
   const shots = [...input.shots].sort((a, b) => a.order - b.order);
   const out: StoryboardPlanFinding[] = [];
+  let dialogueNeedMs = 0;
+  let plannedDurationMs = 0;
+  const timing = { ...DEFAULT_SHOT_AUDIO_TIMING, ...o.timing };
 
   for (const shot of shots) {
     const missingFields = o.requiredFields.filter((f) => isBlank(shot[f]));
     if (missingFields.length > 0) {
       out.push({ code: "schema_incomplete", shotIds: [shot.id], detail: { missingFields } });
     }
-    checkDialogue(shot, input.roster, o, out);
+    dialogueNeedMs += checkDialogue(shot, input.roster, o, out);
+    plannedDurationMs += effectiveClipMs(shot.durationSec, timing.frameGrid, timing.fps);
     if (o.textAsContentPattern.test(`${shot.visual} ${shot.characterAction}`)) {
       out.push({ code: "text_as_content", shotIds: [shot.id], detail: {} });
     }
@@ -277,19 +275,18 @@ export function validateStoryboardPlan(
   checkReverseShots(shots, input.roster, o, out);
 
   const episode = input.episode;
-  if (episode && shots.length > 0) {
-    const perSecond = episode.durationSec > 0 ? episode.scriptChars / episode.durationSec : 0;
-    const perShot = episode.scriptChars / shots.length;
-    if (perSecond > o.scriptCharsPerSecondMax || perShot > o.scriptCharsPerShotMax) {
+  if (episode && episode.durationSec > 0 && shots.length > 0) {
+    const targetMs = Math.round(episode.durationSec * 1000);
+    if (plannedDurationMs > targetMs || dialogueNeedMs > targetMs) {
       out.push({
         code: "script_density",
         shotIds: [],
         detail: {
-          scriptChars: episode.scriptChars,
           durationSec: episode.durationSec,
           shotCount: shots.length,
-          charsPerSecond: Math.round(perSecond * 10) / 10,
-          charsPerShot: Math.round(perShot),
+          plannedDurationMs,
+          dialogueNeedMs,
+          overrunMs: Math.max(plannedDurationMs, dialogueNeedMs) - targetMs,
         },
       });
     }

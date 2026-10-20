@@ -1,4 +1,4 @@
-import type { ProviderDef } from "@markartland/shared";
+import type { ProviderDef } from "@muvka/shared";
 
 /**
  * 返回一份把 `transport` 与 `endpoints` 折叠到指定模型上的 `ProviderDef`。

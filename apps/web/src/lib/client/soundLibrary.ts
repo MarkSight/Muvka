@@ -15,7 +15,7 @@ import type {
   SoundLibraryLayer,
   SoundLibrarySource,
   SoundLicense,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 
 export interface SoundEntryView {

@@ -13,13 +13,13 @@
  * 边界：不鉴权，`projectId` 归属由调用方校验。{@link findCachedFeatureCard} 会扫全表，
  * 只能放在一次性的生成路径上。
  */
-import { type MarkArtLandDb, assets } from "@markartland/db";
+import { type MuvkaDb, assets } from "@muvka/db";
 import {
   type AssetFeatureCard,
   AssetFeatureCardSchema,
   AssetStructuredSchema,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 
 /** 特征卡缓存键；三项全等才复用，任一项变化都视为不同的卡。 */
@@ -105,7 +105,7 @@ function matchesKey(card: AssetFeatureCard, key: FeatureCardCacheKey): boolean {
  * 性能：逐行读 `structured` 并 zod 解析，是 O(资产数) 的线性扫描，别放进列表渲染或高频循环。
  */
 export function findCachedFeatureCard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   key: FeatureCardCacheKey,
 ): FeatureCardLookup | null {
   for (const candidate of db.select().from(assets).all()) {
@@ -123,7 +123,7 @@ export function findCachedFeatureCard(
  * @throws zod 错误：传入的资产行 `structured` 不符合 `AssetStructuredSchema` 时。
  */
 export function persistFeatureCard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   asset: FeatureCardAsset,
   card: AssetFeatureCard,
 ): void {
@@ -144,7 +144,7 @@ export function persistFeatureCard(
  * `fallback` 时原样上抛，不落任何卡。
  */
 export async function getOrCreateFeatureCard(input: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   asset: FeatureCardAsset;
   key: FeatureCardCacheKey;
   create: (key: FeatureCardCacheKey) => Promise<AssetFeatureCard>;

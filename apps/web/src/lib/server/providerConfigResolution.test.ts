@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createDb, projects, providerConfigs, runMigrations, users } from "@markartland/db";
+import { createDb, projects, providerConfigs, runMigrations, users } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   enabledProviderConfigsForOwner,

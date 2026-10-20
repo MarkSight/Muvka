@@ -1,4 +1,4 @@
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   MODEL_METADATA_CATALOG,

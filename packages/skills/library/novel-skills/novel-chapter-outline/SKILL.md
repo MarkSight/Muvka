@@ -3,7 +3,7 @@
 ---
 name: novel-chapter-outline
 description: Turn a story bible into a chapter-by-chapter outline (title + key beats per chapter), with foreshadowing planted and paid off and a clear main-line arc
-markartland:
+muvka:
   stage: novel
   roles: [executor]
   skillKind: executor

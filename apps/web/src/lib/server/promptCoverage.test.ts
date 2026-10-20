@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   eq,
@@ -11,9 +11,9 @@ import {
   tasks,
   users,
   voiceProfiles,
-} from "@markartland/db";
-import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -30,7 +30,7 @@ import { skillSource } from "./skills";
  * skill-reference contract the service depends on.
  */
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(process.cwd(), "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -74,7 +74,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function insertAsset(db: MarkArtLandDb, id: string, type: string) {
+function insertAsset(db: MuvkaDb, id: string, type: string) {
   if (type === "audio")
     db.insert(voiceProfiles)
       .values({

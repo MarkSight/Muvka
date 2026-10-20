@@ -3,7 +3,7 @@
  * 白名单、客户端 IP 解析，以及一个统一的有界 body 读取器。
  *
  * 防的是什么：应用没有 CSRF token 体系，真正的边界是「只有 loopback 能访问这个服务」；远端部署要由运维
- * 显式配置 `MARKARTLAND_ALLOWED_HOSTS` 才放宽，而且不能变成默认值——一旦默认放开，这道边界就不成立了。
+ * 显式配置 `MUVKA_ALLOWED_HOSTS` 才放宽，而且不能变成默认值——一旦默认放开，这道边界就不成立了。
  * 判据（`validateMutationMetadata`，只对 POST/PUT/PATCH/DELETE 生效）：
  *   1. Host 头（缺失时退回请求 URL）必须是 loopback，否则 403 `invalid_host`；
  *   2. 带 Origin 时必须与目标 Host 同源（允许的 hostname、端口与协议一致），否则 403 `invalid_origin`；
@@ -72,13 +72,13 @@ export type RequestSecurityError = {
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
- * 读 `MARKARTLAND_ALLOWED_HOSTS`：逗号分隔的主机名白名单（不含 scheme 与端口）。
+ * 读 `MUVKA_ALLOWED_HOSTS`：逗号分隔的主机名白名单（不含 scheme 与端口）。
  *
  * 只在运维显式 opt-in 放宽 loopback 限制时使用（例如部署在私有 ACL 网络里）；未设时行为与
  * loopback-only 完全一致。
  */
 function allowedRemoteHosts(): ReadonlySet<string> {
-  const raw = process.env.MARKARTLAND_ALLOWED_HOSTS ?? "";
+  const raw = process.env.MUVKA_ALLOWED_HOSTS ?? "";
   return new Set(
     raw
       .split(",")
@@ -318,12 +318,12 @@ export function maxBytesForMediaKind(mediaKind: string): number {
  * 取客户端 IP，用于登录限流与审计。
  *
  * 默认恒返回 `127.0.0.1`：应用只监听 loopback，转发头是调用方可控的。只有运维显式设置
- * `MARKARTLAND_TRUST_PROXY=1`（前面确实有可信代理）时才读 `x-forwarded-for` 的第一段或 `x-real-ip`，
+ * `MUVKA_TRUST_PROXY=1`（前面确实有可信代理）时才读 `x-forwarded-for` 的第一段或 `x-real-ip`，
  * 否则伪造这个头就能绕过按 IP 的限流维度。
  */
 export function clientIp(req: Request): string {
   // 应用只监听 loopback；转发头在运维显式放置可信代理之前都不可信，不能让它悄悄变成限流旁路。
-  if (process.env.MARKARTLAND_TRUST_PROXY !== "1") return "127.0.0.1";
+  if (process.env.MUVKA_TRUST_PROXY !== "1") return "127.0.0.1";
   return (
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
     req.headers.get("x-real-ip") ??

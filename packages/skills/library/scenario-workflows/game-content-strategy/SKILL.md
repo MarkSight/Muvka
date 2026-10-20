@@ -1,7 +1,7 @@
 ---
 name: game-content-strategy
 description: Produce the content and pacing strategy workspace for a game video: footage form, information density, UI treatment, and retention hooks per beat.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

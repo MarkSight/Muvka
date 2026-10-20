@@ -6,11 +6,11 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { defaultModelRefForKind } from "./defaultModels";

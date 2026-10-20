@@ -17,14 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type MarkArtLandDb,
-  createDb,
-  projects,
-  runMigrations,
-  tasks,
-  users,
-} from "@markartland/db";
+import { type MuvkaDb, createDb, projects, runMigrations, tasks, users } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { readProjectWorkflowView } from "./projectWorkflowView";
 
@@ -32,7 +25,7 @@ const root = join(__dirname, "..", "..", "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const drizzlePath = join(root, "..", "..", "packages", "db", "drizzle");
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, drizzlePath);
   db.insert(users)
@@ -52,7 +45,7 @@ function makeDb(): MarkArtLandDb {
 }
 
 function insertTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   override: Partial<{
     id: string;
     type: string;

@@ -18,7 +18,7 @@ import {
   containsOpaqueId,
   safeEnglishVisible,
   visibleActionBeats,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   type RosterMember,
   groundedRosterSentence,

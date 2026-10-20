@@ -21,8 +21,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { dataPath } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { dataPath } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import Database from "better-sqlite3";
 
 /** 一次审计的归属类型：`chat_turn` = 对话回合，`task` = 后台任务。 */
@@ -852,11 +852,11 @@ export function createAuditOwner(options: AuditOwnerOptions = {}): AuditOwner {
  *
  * 测试环境（`VITEST`）自动用 `:memory:` + 同步落盘，避免测试之间互相看到磁盘上的旧审计。
  */
-const globalRef = globalThis as unknown as { __markartlandAuditOwner?: AuditOwner };
-if (!globalRef.__markartlandAuditOwner) {
-  globalRef.__markartlandAuditOwner = createAuditOwner(
+const globalRef = globalThis as unknown as { __muvkaAuditOwner?: AuditOwner };
+if (!globalRef.__muvkaAuditOwner) {
+  globalRef.__muvkaAuditOwner = createAuditOwner(
     process.env.VITEST ? { dbPath: ":memory:", sync: true } : {},
   );
 }
 /** 进程唯一的审计 owner；业务代码通过它写审计，不要另外 `createAuditOwner`。 */
-export const auditOwner: AuditOwner = globalRef.__markartlandAuditOwner;
+export const auditOwner: AuditOwner = globalRef.__muvkaAuditOwner;

@@ -19,7 +19,7 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComfyReconcileResult } from "./comfyClient";
 import { recoverVideoRemoteResults } from "./videoRemoteRecovery";
@@ -103,12 +103,12 @@ const reconcileReturning = (...results: ComfyReconcileResult[]) => {
 describe("无作业号 submission_unknown 对账", () => {
   beforeEach(() => {
     storageRoot = mkdtempSync(join(tmpdir(), "mal-reconcile-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = storageRoot;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = storageRoot;
   });
   afterEach(() => {
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     vi.unstubAllGlobals();
     rmSync(storageRoot, { recursive: true, force: true });
   });

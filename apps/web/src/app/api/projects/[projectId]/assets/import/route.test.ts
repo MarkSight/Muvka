@@ -28,7 +28,7 @@ vi.mock("@/lib/server/context", () => ({
 vi.mock("@/lib/server/dataObjects/assetCommands", () => ({
   importAsset: mocks.importAsset,
 }));
-vi.mock("@markartland/shared", () => ({ newId: () => "op_import" }));
+vi.mock("@muvka/shared", () => ({ newId: () => "op_import" }));
 
 import { POST } from "./route";
 

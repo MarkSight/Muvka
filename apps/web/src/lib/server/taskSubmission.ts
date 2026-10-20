@@ -7,7 +7,7 @@
  * 遗留兼容：老入口的 `taskId` / `state` / `reused` 仍保留在 `singleTaskSubmission` 的返回里，
  * 是超集而不是第二套契约（老调用方还在读）。
  */
-import type { CreateTaskInput, CreateTaskResult } from "@markartland/tasks";
+import type { CreateTaskInput, CreateTaskResult } from "@muvka/tasks";
 
 /** 任务提交响应；`createdTaskIds` 与 `reusedTaskIds` 互斥，合起来就是 `taskIds`。 */
 export interface TaskSubmissionResponse {

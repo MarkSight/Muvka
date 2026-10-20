@@ -9,8 +9,8 @@
  * 边界：尽力而为的实时反馈；数据库内容仍以轮末的权威捕获为准。
  */
 
-import type { ToolCall } from "@markartland/agent";
-import { CAPTURED_TAGS, type CapturedTag } from "@markartland/shared";
+import type { ToolCall } from "@muvka/agent";
+import { CAPTURED_TAGS, type CapturedTag } from "@muvka/shared";
 import { inferEpisodeCaptureRef } from "./agentCapture";
 import {
   type GenerationStreamRegistry,

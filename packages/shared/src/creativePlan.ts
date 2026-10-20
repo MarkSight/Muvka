@@ -988,7 +988,7 @@ export function validateCreativePlan(input: unknown): ProductionResult<CreativeP
 //
 // 新方案以 PlanSlice 作为操作图节点的工作单元；旧 shooting_plan 仍由基础方案字段读取。
 //
-// 消费方从 @markartland/shared 或各自定义模块导入这两个类型。
+// 消费方从 @muvka/shared 或各自定义模块导入这两个类型。
 
 /** 校验补丁结构和非空操作列表；CAS 与针对具体方案的适用性由命令层判断。 */
 export function validatePlanPatch(input: unknown): ProductionResult<PlanPatch> {

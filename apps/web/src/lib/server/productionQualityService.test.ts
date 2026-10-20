@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CreativePlan, GenerationSnapshot } from "@markartland/shared";
+import type { CreativePlan, GenerationSnapshot } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assessMediaQuality,

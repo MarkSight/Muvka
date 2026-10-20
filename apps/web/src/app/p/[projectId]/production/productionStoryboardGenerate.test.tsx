@@ -8,7 +8,7 @@ import "@testing-library/jest-dom/vitest";
  *
  * 渲染真实的制作页分镜表页签，只 mock 网络层、i18n、路由与几个与本路径无关的重型子组件，
  * 这样才能复现「409 `continuity_confirmation_required` 后确认框不出现」这类需要真实 hook
- * 时序的问题。守护的契约：
+ * 时序的问题。回归来源：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。守护的契约：
  *  - 409 后弹出确认框；确认后第二次请求带 `confirmed: true`；取消则不再请求，且给出可见提示。
  *  - 「生成所选图片（N）」一次提交全部所选，不再按 4 个分批要求多次点击。
  *  - 禁用的配音按钮有 title 说明原因；提示词失败的镜头行内高亮并提供「重试此镜」。
@@ -33,14 +33,35 @@ vi.mock("@/lib/i18n/provider", async () => {
 });
 
 vi.mock("@/lib/api", () => ({
+  requestJson: vi.fn(
+    async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
+      harness.posts.push({ path, json: init?.json ?? {} });
+      const next = harness.generateResponses.shift() ?? { ok: true };
+      if ("error" in next)
+        return {
+          ok: false,
+          failure: {
+            status: 409,
+            body: {
+              error: next.error,
+              failures: [
+                {
+                  code: next.error,
+                  details: {
+                    episodeId: "e1",
+                    confirmationWarnings: [{ code: "continuity_clothing_unverifiable" }],
+                  },
+                },
+              ],
+            },
+          },
+        };
+      return { ok: true, data: { taskIds: ["t1"], createdTaskIds: ["t1"], failures: [] } };
+    },
+  ),
   api: vi.fn(async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
     if (init?.method === "POST") {
       harness.posts.push({ path, json: init.json ?? {} });
-      if (path.endsWith("/storyboards/generate")) {
-        const next = harness.generateResponses.shift() ?? { ok: true };
-        if ("error" in next) throw new Error(next.error);
-        return { taskIds: ["t1"], createdTaskIds: ["t1"], failures: [] };
-      }
       return { taskIds: [], failures: [] };
     }
     if (path.endsWith("/workflow/todo")) return { kinds: [] };
@@ -143,7 +164,8 @@ describe("storyboard table image generation", () => {
     const buttons = await screen.findAllByRole("button", { name: "Generate image" });
     fireEvent.click(buttons[0] as HTMLElement);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
-    expect(dialog).toHaveTextContent("Generate anyway?");
+    expect(dialog).toHaveTextContent("Review these continuity warnings before generating:");
+    expect(dialog).toHaveTextContent("Clothing continuity needs manual review before generation.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm and generate" }));
     await waitFor(() => expect(generatePosts()).toHaveLength(2));
     expect(generatePosts()[0]?.json.confirmed).toBe(false);

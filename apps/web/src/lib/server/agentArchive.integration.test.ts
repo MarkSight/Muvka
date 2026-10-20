@@ -7,9 +7,9 @@ import {
   buildAgentToolRegistry,
   runToolLoop,
   skillActivationOptions,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentContextPins,
   agentDecisionCandidates,
   agentSessions,
@@ -18,9 +18,9 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { FileSkillSource, builtinLibraryDir } from "@muvka/skills";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 const archiveWriteFault = vi.hoisted(() => ({ rename: false }));
@@ -40,9 +40,9 @@ const isolated = await vi.hoisted(async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+  const previousDataDir = process.env.MUVKA_DATA_DIR;
   const root = mkdtempSync(join(tmpdir(), "agent archive integration "));
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   return { previousDataDir, root };
 });
 
@@ -57,21 +57,21 @@ import { purgeProject } from "./projectDeletion";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const serverGlobal = globalThis as unknown as {
-  __markartland?: { db: MarkArtLandDb; taskCenter: TaskCenter };
+  __muvka?: { db: MuvkaDb; taskCenter: TaskCenter };
 };
-const previousServerContext = serverGlobal.__markartland;
+const previousServerContext = serverGlobal.__muvka;
 
 type StoredChunk = { path: string; topics: string; createdAt: number };
 
-function makeDb(): { db: MarkArtLandDb; taskCenter: TaskCenter } {
+function makeDb(): { db: MuvkaDb; taskCenter: TaskCenter } {
   const db = createDb(":memory:");
   runMigrations(db, migrations);
   const taskCenter = new TaskCenter(db, { pollMs: 100_000 });
-  serverGlobal.__markartland = { db, taskCenter };
+  serverGlobal.__muvka = { db, taskCenter };
   return { db, taskCenter };
 }
 
-function seedUserAndProjects(db: MarkArtLandDb, projectIds: string[]): void {
+function seedUserAndProjects(db: MuvkaDb, projectIds: string[]): void {
   db.insert(users)
     .values({
       id: "usr_archive",
@@ -111,7 +111,7 @@ function archiveMarkdown(content: string): string {
 }
 
 function seedSession(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     projectId: string;
@@ -138,7 +138,7 @@ function seedSession(
 }
 
 function seedAvailableSession(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     projectId: string;
@@ -170,14 +170,14 @@ function toolContext(projectId: string, sessionId: string, state: ProjectStateAc
 
 afterEach(() => {
   archiveWriteFault.rename = false;
-  serverGlobal.__markartland = previousServerContext;
+  serverGlobal.__muvka = previousServerContext;
 });
 
 afterAll(() => {
-  serverGlobal.__markartland = previousServerContext;
+  serverGlobal.__muvka = previousServerContext;
   rmSync(isolated.root, { recursive: true, force: true });
-  if (isolated.previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = isolated.previousDataDir;
+  if (isolated.previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = isolated.previousDataDir;
 });
 
 describe("Agent 归档集中行为契约", () => {
@@ -230,7 +230,7 @@ describe("Agent 归档集中行为契约", () => {
     seedSession(db, { id: sessionId, projectId, title: "large", chunks: [] });
     const { session } = getAgentSession(projectId, sessionId);
     const host = session as unknown as {
-      llm: import("@markartland/agent").LlmClient;
+      llm: import("@muvka/agent").LlmClient;
       keepRecent: number;
     };
     host.keepRecent = 1;
@@ -289,7 +289,7 @@ describe("Agent 归档集中行为契约", () => {
     });
     const { session } = getAgentSession(projectId, sessionId);
     const host = session as unknown as {
-      llm: import("@markartland/agent").LlmClient;
+      llm: import("@muvka/agent").LlmClient;
       keepRecent: number;
     };
     host.keepRecent = 1;
@@ -461,7 +461,7 @@ describe("Agent 归档集中行为契约", () => {
     const exposed = JSON.stringify({ listed, portableRead, legacyRead });
     expect(exposed).toContain("[local-path-redacted]");
     expect(exposed).not.toContain(isolated.root);
-    expect(exposed).not.toContain(".markartland/projects");
+    expect(exposed).not.toContain(".muvka/projects");
   });
 
   it("拒绝路径穿越、symlink 逃逸、跨 project 引用与跨 project session 读取", () => {

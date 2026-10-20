@@ -8,7 +8,7 @@
  * 边界：尽力而为的实时反馈，行落库仍由工具本身完成；桥自身异常只记日志，不影响轮次。
  */
 
-import type { ToolCall } from "@markartland/agent";
+import type { ToolCall } from "@muvka/agent";
 import {
   type GenerationStreamRegistry,
   generationStream,

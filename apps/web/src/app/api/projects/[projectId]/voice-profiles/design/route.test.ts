@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -27,7 +27,7 @@ const post = (projectId: string, body: unknown) =>
     }),
     ctx(projectId),
   );
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 describe("POST voice-profiles/design", () => {
   beforeEach(() => {

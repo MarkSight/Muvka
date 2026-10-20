@@ -12,9 +12,9 @@ import {
   videoCandidates,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { now } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { applyTaskCancellationEffects } from "../taskCancellationEffects";
 import { recoverVideoRemoteResults, videoTrackInputFingerprint } from "../videoRemoteRecovery";
@@ -50,8 +50,8 @@ const context = {
 describe("media lifecycle", () => {
   it("keeps a cancelled remote completion as an unselected candidate", async () => {
     const dataRoot = mkdtempSync(join(tmpdir(), "mal-media-lifecycle-"));
-    const originalDataRoot = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    const originalDataRoot = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     const db = makeDb();
     const timestamp = now();
     db.insert(providerConfigs)
@@ -147,8 +147,8 @@ describe("media lifecycle", () => {
       db.select().from(videoCandidates).where(eq(videoCandidates.id, "cnd")).get()?.state,
     ).toBe("succeeded");
     vi.unstubAllGlobals();
-    if (originalDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataRoot;
+    if (originalDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataRoot;
     rmSync(dataRoot, { recursive: true, force: true });
   });
 

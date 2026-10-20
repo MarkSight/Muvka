@@ -1,7 +1,7 @@
 /**
  * 固定版 Electron 的路径解析、身份校验与首次准备。
  *
- * 进程角色：库 + CLI。调用方是启动器 `scripts/markartland.mjs`（菜单 1 首次准备、菜单 3 校验后启动）、
+ * 进程角色：库 + CLI。调用方是启动器 `scripts/muvka.mjs`（菜单 1 首次准备、菜单 3 校验后启动）、
  * `scripts/desktop-main.mjs`（读版本号）与 `pnpm desktop:prepare`
  * （`node scripts/electron-runtime.mjs prepare`）。
  * 依据：用户决定 2026-09-20，见 docs/designs/2026-09-20-runtime-install-boundary.md——版本写死，
@@ -11,7 +11,7 @@
  * 路径语义：`layout` 的字段都是宿主文件系统路径（本机状态目录），既不是 data root 也不是 URL。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,24 @@ import { runInstallProcess } from "./install-process.mjs";
 export const ELECTRON_VERSION = "44.4.3";
 export const ELECTRON_UPDATES_ALLOWED = false;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * 解析本机状态目录下的产品根目录，并顺手把改名前的 `MarkArtLand` 目录迁到 `Muvka`。
+ *
+ * 固定版 Electron 只在首次准备时下载；改名后如果直接换路径，用户已准备好的运行时会「丢失」，
+ * 启动器又禁止重装，所以这里先改名复用。改名失败时继续用旧目录，不让应用起不来。
+ */
+function productStateRoot(stateRoot) {
+  const next = resolve(stateRoot, "Muvka");
+  const legacy = resolve(stateRoot, "MarkArtLand");
+  if (existsSync(next) || !existsSync(legacy)) return next;
+  try {
+    renameSync(legacy, next);
+    return next;
+  } catch {
+    return legacy;
+  }
+}
 
 /**
  * 解析固定版 Electron 的安装根目录与文件路径。
@@ -47,7 +65,7 @@ export function electronLayout({
       : platform === "darwin"
         ? join(home, "Library", "Application Support")
         : env.XDG_DATA_HOME || join(home, ".local", "share");
-  const root = resolve(stateRoot, "MarkArtLand", "runtimes");
+  const root = resolve(productStateRoot(stateRoot), "runtimes");
   const dist = join(root, `electron-${ELECTRON_VERSION}-${platform}-${arch}`);
   const relativeExecutable =
     platform === "win32"

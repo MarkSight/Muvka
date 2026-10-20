@@ -5,7 +5,7 @@ import { POST as POST_TEST } from "@/app/api/me/providers/[providerId]/test/rout
 import { GET as GET_ALL, POST } from "@/app/api/me/providers/route";
 import { effectiveConcurrency } from "@/lib/server/schedulerPolicy";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   comfyApiFiles,
   createDb,
   modelBindings,
@@ -14,9 +14,9 @@ import {
   runMigrations,
   settings,
   users,
-} from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +31,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const state: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   userId: string | null;
   fetchStatus: number;
   fetchBody: unknown;
@@ -823,8 +823,8 @@ describe("DELETE /api/me/providers/[providerId]", () => {
   it("blocks deletion while an active task still pins the connection", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;
-    const { tasks } = await import("@markartland/db");
-    const { projects } = await import("@markartland/db");
+    const { tasks } = await import("@muvka/db");
+    const { projects } = await import("@muvka/db");
     state.db
       .insert(projects)
       .values({ id: "prj_a", userId: "uA", name: "P", createdAt: 1, updatedAt: 1 })
@@ -854,8 +854,8 @@ describe("DELETE /api/me/providers/[providerId]", () => {
   it("does not count a FAILED task as a blocking reference", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;
-    const { tasks } = await import("@markartland/db");
-    const { projects } = await import("@markartland/db");
+    const { tasks } = await import("@muvka/db");
+    const { projects } = await import("@muvka/db");
     state.db
       .insert(projects)
       .values({ id: "prj_a", userId: "uA", name: "P", createdAt: 1, updatedAt: 1 })

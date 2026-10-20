@@ -1,19 +1,19 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   personalProviderDefinitions,
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { resolveGenerationProfile } from "@markartland/providers";
+} from "@muvka/db";
+import { resolveGenerationProfile } from "@muvka/providers";
 import {
   type GenerationRecipe,
   type PersonalProviderDefinitionInput,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
@@ -30,7 +30,7 @@ import {
  * 以及提交解析器对钉选自定义模型的放行。
  */
 
-const state: { db: MarkArtLandDb } = { db: undefined as never };
+const state: { db: MuvkaDb } = { db: undefined as never };
 
 const DRIZZLE_DIR = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 

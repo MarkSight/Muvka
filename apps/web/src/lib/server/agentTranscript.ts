@@ -11,7 +11,7 @@
  */
 
 import { type AgentApprovalUiData, normalizeAgentApprovalUiData } from "@/lib/agentUiMessage";
-import type { SessionEvent, UserQuestion } from "@markartland/agent";
+import type { SessionEvent, UserQuestion } from "@muvka/agent";
 
 /** 轮次状态；`running` 与 `waiting_input` 都是未终结态，后四种是终态。 */
 export type AgentTranscriptTurnState =

@@ -18,16 +18,16 @@
 
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryCompilationMembers,
   deliveryCompilations,
   deliveryGateRuns,
   deliveryTimelines,
   mediaCandidates,
   scriptEpisodes,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
-import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
 import {
@@ -106,7 +106,7 @@ function traceWrite(
   });
 }
 
-function ownedCompilation(db: MarkArtLandDb, projectId: string, id: string) {
+function ownedCompilation(db: MuvkaDb, projectId: string, id: string) {
   return db
     .select()
     .from(deliveryCompilations)
@@ -114,7 +114,7 @@ function ownedCompilation(db: MarkArtLandDb, projectId: string, id: string) {
     .get();
 }
 
-function membersOf(db: MarkArtLandDb, projectId: string, compilationId: string) {
+function membersOf(db: MuvkaDb, projectId: string, compilationId: string) {
   return db
     .select()
     .from(deliveryCompilationMembers)
@@ -140,7 +140,7 @@ interface MemberEvidence {
  * 其余不满足（草稿、未成功、画幅或语言不符、输出候选不是成功成片、门禁非 pass）→ `invalid_relation`。
  */
 function memberEvidence(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   compilation: Pick<DeliveryCompilation, "aspectRatio" | "locale">,
   scriptEpisodeId: string,
@@ -219,7 +219,7 @@ function evidenceFingerprint(evidence: MemberEvidence[]): string {
 
 /** 读快照：按成员当前事实重算指纹，成员失去资格或指纹不同即过期。 */
 function readSnapshot(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   compilationId: string,
 ): DomainResult<DeliveryCompilationSnapshot> {
@@ -256,7 +256,7 @@ function readSnapshot(
 
 /** 把合集落库为 stale 并返回失败；条件带原状态，并发下只有一个调用者写成。 */
 function markStale(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilation: DeliveryCompilation,
   reason: string,
@@ -279,7 +279,7 @@ function markStale(
 
 /** 项目里没有进入合集的剧集 id（按剧集序号升序）；无剧集时也算阻断。 */
 function missingEpisodeIds(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   members: DeliveryCompilationMember[],
 ): string[] {
@@ -295,7 +295,7 @@ function missingEpisodeIds(
 }
 
 function seriesBlocked(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   members: DeliveryCompilationMember[],
 ): DomainFailure | null {
@@ -312,7 +312,7 @@ function seriesBlocked(
 
 /** 新建（或按 key 复用）一个空的 preview 合集；同 key 但画幅或语言不同 → `already_exists`。 */
 export function createDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: CreateDeliveryCompilationInput,
 ): DomainResult<DeliveryCompilationSnapshot> {
@@ -366,7 +366,7 @@ export function createDeliveryCompilation(
 
 /** 读一个合集快照；不属于当前项目 → `not_found`。 */
 export function getDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
 ): DomainResult<DeliveryCompilationSnapshot> {
@@ -377,7 +377,7 @@ export function getDeliveryCompilation(
 
 /** 列出项目内的合集行，按更新时间倒序；缺 projectId 返回空数组。 */
 export function listDeliveryCompilations(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
 ): DeliveryCompilation[] {
   const projectId = projectIdFrom(context);
@@ -391,7 +391,7 @@ export function listDeliveryCompilations(
 }
 
 /** 成员变化后重算并写回源指纹；成员此时都满足资格（刚验过），取证失败按过期处理不应发生。 */
-function refreshFingerprint(db: MarkArtLandDb, compilation: DeliveryCompilation): void {
+function refreshFingerprint(db: MuvkaDb, compilation: DeliveryCompilation): void {
   const evidence: MemberEvidence[] = [];
   for (const member of membersOf(db, compilation.projectId, compilation.id)) {
     const current = memberEvidence(
@@ -412,7 +412,7 @@ function refreshFingerprint(db: MarkArtLandDb, compilation: DeliveryCompilation)
 }
 
 /** 两段式重写成员顺序（先写负值避开 `(compilation_id, ord)` 唯一约束）；入参是按新顺序排好的剧集 id。 */
-function rewriteOrder(db: MarkArtLandDb, compilationId: string, episodeIds: string[]): void {
+function rewriteOrder(db: MuvkaDb, compilationId: string, episodeIds: string[]): void {
   const update = (episodeId: string, ord: number) =>
     db
       .update(deliveryCompilationMembers)
@@ -429,7 +429,7 @@ function rewriteOrder(db: MarkArtLandDb, compilationId: string, episodeIds: stri
 }
 
 function editablePreview(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   compilationId: string,
 ): DomainResult<DeliveryCompilation> {
@@ -445,7 +445,7 @@ function editablePreview(
 
 /** 在末尾追加一集成片；不满足资格见 {@link memberEvidence}，已在合集内 → `already_exists`。 */
 export function addCompilationMember(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   input: { scriptEpisodeId: string; timelineId: string },
@@ -453,9 +453,9 @@ export function addCompilationMember(
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   return db.transaction((tx) => {
-    const editable = editablePreview(tx as unknown as MarkArtLandDb, projectId, compilationId);
+    const editable = editablePreview(tx as unknown as MuvkaDb, projectId, compilationId);
     if (isFailure(editable)) return editable;
-    const database = tx as unknown as MarkArtLandDb;
+    const database = tx as unknown as MuvkaDb;
     const compilation = editable.value;
     const existing = membersOf(database, projectId, compilation.id);
     if (existing.some((member) => member.scriptEpisodeId === input.scriptEpisodeId))
@@ -490,7 +490,7 @@ export function addCompilationMember(
 
 /** 移除一集并让顺序重新连续；该集不在合集内 → `not_found`。 */
 export function removeCompilationMember(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   scriptEpisodeId: string,
@@ -498,7 +498,7 @@ export function removeCompilationMember(
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   return db.transaction((tx) => {
-    const database = tx as unknown as MarkArtLandDb;
+    const database = tx as unknown as MuvkaDb;
     const editable = editablePreview(database, projectId, compilationId);
     if (isFailure(editable)) return editable;
     const compilation = editable.value;
@@ -527,7 +527,7 @@ export function removeCompilationMember(
 
 /** 按给定剧集 id 顺序重排成员；入参必须恰好是当前成员集合的一个排列，否则 `invalid_input`。 */
 export function reorderCompilationMembers(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   episodeIds: string[],
@@ -535,7 +535,7 @@ export function reorderCompilationMembers(
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   return db.transaction((tx) => {
-    const database = tx as unknown as MarkArtLandDb;
+    const database = tx as unknown as MuvkaDb;
     const editable = editablePreview(database, projectId, compilationId);
     if (isFailure(editable)) return editable;
     const compilation = editable.value;
@@ -564,7 +564,7 @@ const ACTIVE_STATUSES = ["queued", "running", "succeeded"];
  * `succeeded` 且属于同一任务时幂等返回，属于别的任务 → `already_exists`。
  */
 export function startDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -619,7 +619,7 @@ export function startDeliveryCompilation(
 
 /** worker 读合集：要求任务持有该合集且处于 `queued` / `running`，过期直接失败。 */
 export function readDeliveryCompilationForWorker(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   compilationId: string,
   taskId: string,
@@ -643,7 +643,7 @@ export function readDeliveryCompilationForWorker(
 
 /** worker 状态迁移的公共实现：校验任务归属、过期先标 stale、已是目标状态幂等读回，再带当前状态条件更新。 */
 function workerTransition(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -694,7 +694,7 @@ function workerTransition(
 
 /** `queued → running`，同时记 `startedAt`。 */
 export function markDeliveryCompilationRunning(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -710,7 +710,7 @@ export function markDeliveryCompilationRunning(
  * 直接读回，不再写第二个候选。
  */
 export function completeDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -721,7 +721,7 @@ export function completeDeliveryCompilation(
   if (!projectId || !filePath)
     return domainFailure("invalid_input", "projectId and outputFilePath are required");
   return db.transaction((tx) => {
-    const database = tx as unknown as MarkArtLandDb;
+    const database = tx as unknown as MuvkaDb;
     const current = ownedCompilation(database, projectId, compilationId.trim());
     if (current?.status === "succeeded") return readSnapshot(database, projectId, current.id);
     const candidateId = newId("dcc");
@@ -756,7 +756,7 @@ export function completeDeliveryCompilation(
 
 /** `queued` / `running → failed`，清输出并记错误码与完成时间。 */
 export function failDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -773,7 +773,7 @@ export function failDeliveryCompilation(
 
 /** 取消：`preview` / `queued` / `running` / `failed` 可取消；已是 `cancelled` 幂等；`succeeded` / `stale` 不可。 */
 export function cancelDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
 ): DomainResult<DeliveryCompilationSnapshot> {
@@ -815,7 +815,7 @@ export function cancelDeliveryCompilation(
 
 /** 重试：`failed` / `cancelled → queued`，换绑任务并清上次的输出、错误码与起止时间；过期或缺集不可重试。 */
 export function retryDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
   taskId: string,
@@ -864,7 +864,7 @@ export function retryDeliveryCompilation(
 
 /** 清除合集及其成员；`queued` / `running` 不可清除（先取消）。产物候选行不在这里删，交给媒体回收。 */
 export function deleteDeliveryCompilation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   compilationId: string,
 ): DomainResult<{ compilationId: string }> {

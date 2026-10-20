@@ -12,7 +12,7 @@ import { saveScriptWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { scriptWorkspaces } from "@markartland/db";
+import { scriptWorkspaces } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

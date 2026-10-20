@@ -10,8 +10,8 @@ import {
   runMigrations,
   users,
   workflowDefinitions,
-} from "@markartland/db";
-import { OperationEdgeSchema } from "@markartland/shared";
+} from "@muvka/db";
+import { OperationEdgeSchema } from "@muvka/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   addOperation,

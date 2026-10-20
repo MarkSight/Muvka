@@ -18,7 +18,7 @@ vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 // route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
 const { createDb, runMigrations, comfyApiFiles, providerConfigs, users } = await import(
-  "@markartland/db"
+  "@muvka/db"
 );
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
@@ -27,7 +27,7 @@ const { GET } = await import("./route");
 const { CREATION_NEW_TASK_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
-const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@muvka/providers");
 
 runMigrations(db);
 db.insert(users)

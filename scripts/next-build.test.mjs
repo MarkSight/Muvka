@@ -22,10 +22,10 @@ function buildFixture(
   t,
   { warm = false, fail = false, distDir = ".next", serving = false, servingElsewhere = false } = {},
 ) {
-  const webRoot = mkdtempSync(join(tmpdir(), "markartland-next-cache-"));
+  const webRoot = mkdtempSync(join(tmpdir(), "muvka-next-cache-"));
   t.after(() => rmSync(webRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   // 数据根也隔离：否则开发机真有运行实例时，避让判定会让默认用例意外改道，用例结果随环境波动。
-  const dataRoot = mkdtempSync(join(tmpdir(), "markartland-next-data-"));
+  const dataRoot = mkdtempSync(join(tmpdir(), "muvka-next-data-"));
   t.after(() =>
     rmSync(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
   );
@@ -35,11 +35,11 @@ function buildFixture(
   if (serving || servingElsewhere) {
     writeFileSync(
       join(dataRoot, "runtime-host.json"),
-      JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "t" }),
+      JSON.stringify({ product: "muvka", pid: process.pid, port: 4520, token: "t" }),
     );
   }
   const runtimeWebDir = servingElsewhere
-    ? join(mkdtempSync(join(tmpdir(), "markartland-next-elsewhere-")), "web")
+    ? join(mkdtempSync(join(tmpdir(), "muvka-next-elsewhere-")), "web")
     : webRoot;
   const nextDir = join(webRoot, "node_modules", "next");
   const binDir = join(webRoot, "node_modules", ".bin");
@@ -51,7 +51,7 @@ function buildFixture(
     mkdirSync(join(buildDir, "cache", "webpack"), { recursive: true });
     writeFileSync(join(buildDir, "cache", "webpack", "sentinel"), "compiled-modules");
     writeFileSync(join(buildDir, "BUILD_ID"), "old-build");
-    writeFileSync(join(buildDir, "markartland-build.json"), '{"version":1,"builtAt":"old"}');
+    writeFileSync(join(buildDir, "muvka-build.json"), '{"version":1,"builtAt":"old"}');
   }
   // 框架边界用替身，真实执行 package build 与包装进程；不模拟包装器的缓存处理。
   const nextCli = join(nextDir, "dist", "bin", "next");
@@ -61,11 +61,11 @@ function buildFixture(
     const assert = require("node:assert/strict");
     const fs = require("node:fs");
     const path = require("node:path");
-    const dir = path.join(process.cwd(), process.env.MARKARTLAND_NEXT_DIST_DIR || ".next");
+    const dir = path.join(process.cwd(), process.env.MUVKA_NEXT_DIST_DIR || ".next");
     assert.deepEqual(process.argv.slice(2), ["build"]);
     if (${warm}) assert.equal(fs.readFileSync(path.join(dir, "cache/webpack/sentinel"), "utf8"), "compiled-modules");
     assert.equal(fs.existsSync(path.join(dir, "BUILD_ID")), false);
-    assert.equal(fs.existsSync(path.join(dir, "markartland-build.json")), false);
+    assert.equal(fs.existsSync(path.join(dir, "muvka-build.json")), false);
     if (${fail}) process.exit(7);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "BUILD_ID"), "new-build");
@@ -104,9 +104,9 @@ function buildFixture(
             env: {
               ...process.env,
               PATH: `${binDir}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`,
-              MARKARTLAND_NEXT_DIST_DIR: distDir,
-              MARKARTLAND_DATA_DIR: dataRoot,
-              MARKARTLAND_RUNTIME_WEB_DIR: runtimeWebDir,
+              MUVKA_NEXT_DIST_DIR: distDir,
+              MUVKA_DATA_DIR: dataRoot,
+              MUVKA_RUNTIME_WEB_DIR: runtimeWebDir,
             },
           },
         );
@@ -128,7 +128,7 @@ test("regression: Web 重建保留编译缓存且先废弃旧成功标记（2026
   );
   assert.equal(readFileSync(join(fixture.buildDir, "BUILD_ID"), "utf8"), "new-build");
   assert.equal(
-    JSON.parse(readFileSync(join(fixture.buildDir, "markartland-build.json"), "utf8")).version,
+    JSON.parse(readFileSync(join(fixture.buildDir, "muvka-build.json"), "utf8")).version,
     1,
   );
 });
@@ -140,7 +140,7 @@ test("首次构建没有缓存时仍生成新鲜度元数据", (t) => {
   assert.ok(
     Number.isFinite(
       Date.parse(
-        JSON.parse(readFileSync(join(fixture.buildDir, "markartland-build.json"), "utf8")).builtAt,
+        JSON.parse(readFileSync(join(fixture.buildDir, "muvka-build.json"), "utf8")).builtAt,
       ),
     ),
   );
@@ -151,7 +151,7 @@ test("重建失败保留缓存但不留下旧成功标记", (t) => {
   const result = fixture.run();
   assert.notEqual(result.status, 0);
   assert.equal(existsSync(join(fixture.buildDir, "BUILD_ID")), false);
-  assert.equal(existsSync(join(fixture.buildDir, "markartland-build.json")), false);
+  assert.equal(existsSync(join(fixture.buildDir, "muvka-build.json")), false);
   assert.equal(
     readFileSync(join(fixture.buildDir, "cache/webpack/sentinel"), "utf8"),
     "compiled-modules",
@@ -164,7 +164,7 @@ test("隔离输出目录的缓存与元数据均归该目录", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(fixture.buildDir, "BUILD_ID"), "utf8"), "new-build");
   assert.equal(
-    JSON.parse(readFileSync(join(fixture.buildDir, "markartland-build.json"), "utf8")).version,
+    JSON.parse(readFileSync(join(fixture.buildDir, "muvka-build.json"), "utf8")).version,
     1,
   );
 });
@@ -177,7 +177,7 @@ test("regression: 运行实例存活时构建改道 .next-verify 不覆盖服务
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(fixture.verifyDir, "BUILD_ID"), "utf8"), "new-build");
   assert.equal(
-    JSON.parse(readFileSync(join(fixture.verifyDir, "markartland-build.json"), "utf8")).version,
+    JSON.parse(readFileSync(join(fixture.verifyDir, "muvka-build.json"), "utf8")).version,
     1,
   );
   assert.equal(existsSync(join(fixture.webRoot, ".next")), false);

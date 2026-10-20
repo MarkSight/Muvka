@@ -15,8 +15,7 @@ export const DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE =
   "{gameName}_{sequence}_{narrativeStyle}_{durationSec}s_{aspect}.mp4";
 
 /** 项目设置页存放导出模板的浏览器本地存储键。 */
-export const PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY =
-  "markartland.promo.exportFilenameTemplate";
+export const PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY = "muvka.promo.exportFilenameTemplate";
 
 /** 导出画幅，取值域与交付档位一致；渲染进文件名时写成 `16x9`/`9x16`。 */
 export type PromoExportAspect = "16:9" | "9:16";

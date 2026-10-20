@@ -20,9 +20,9 @@ import {
   toDataRef,
   users,
   videoTracks,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
+import type { TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -53,14 +53,14 @@ function hasFfmpeg(): boolean {
 
 const dataRoot = mkdtempSync(join(tmpdir(), "assembly-e2e-"));
 const exportDirectory = join(dataRoot, "user-exports");
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
   mkdirSync(exportDirectory, { recursive: true });
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 

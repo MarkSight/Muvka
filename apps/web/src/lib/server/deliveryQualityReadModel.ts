@@ -9,7 +9,7 @@
  * 设计来源：G-03 场景质量组合与工作流投影，见 `docs/backlogs/2026-09-06-unified-creation/G-backlog.md`。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   type CreativePlan,
   type QualityCheckKind,
@@ -17,7 +17,7 @@ import {
   type QualityVerdict,
   type ScenarioProductionModule,
   resolveQualityVerdict,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { OperationContext } from "./dataObjects/contracts";
 import { listDeliveryGateResults, listDeliveryGateRuns } from "./dataObjects/deliveryGateCommands";
 import {
@@ -179,7 +179,7 @@ export function buildQualityReadModel(
  * 交付页的只读投影。生命周期、门禁、变体记录仍归各自的聚合查询 owner；本适配器只把它们
  * 拼成一个 HTTP 负载，刻意不做写入，也不提升任何状态。
  */
-export function readProjectDeliveryQuality(db: MarkArtLandDb, context: OperationContext) {
+export function readProjectDeliveryQuality(db: MuvkaDb, context: OperationContext) {
   const timelines = listDeliveryTimelines(db, context);
   const gates = listDeliveryGateRuns(db, context);
   const groups = listDeliveryVariantGroups(db, context);

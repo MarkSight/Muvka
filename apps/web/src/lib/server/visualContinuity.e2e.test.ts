@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   deliveryGateRuns,
   derivedAssets,
@@ -18,9 +18,9 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import type { CapabilityProfile, MaterialManifest, MaterialRef } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { CapabilityProfile, MaterialManifest, MaterialRef } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -106,9 +106,8 @@ vi.mock("./outboundPolicy", () => ({
     fakeProvider.fetch(String(url), init),
 }));
 
-vi.mock("@markartland/providers", async () => {
-  const actual =
-    await vi.importActual<typeof import("@markartland/providers")>("@markartland/providers");
+vi.mock("@muvka/providers", async () => {
+  const actual = await vi.importActual<typeof import("@muvka/providers")>("@muvka/providers");
   return {
     ...actual,
     runVendorVideoJob: vi.fn(async (...args: unknown[]) => {
@@ -149,7 +148,7 @@ import {
   type ContinuityKeyframeCandidate,
   planContinuityCarriers,
   resolveCapabilityProfile,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import { stateAccess } from "./agent";
 import { assembleAssetExtractionSources } from "./assetExtractionSources";
 import { resolveAssetIdentity } from "./assetIdentityResolver";
@@ -226,7 +225,7 @@ function analyzerReporting(facet: "match" | "mismatch"): ContinuityVisionAnalyze
 }
 
 function addConnection(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { id: string; providerId: string; baseUrl: string },
 ): void {
   db.insert(providerConfigs)
@@ -242,7 +241,7 @@ function addConnection(
 }
 
 /** 三条假 provider 连接；这里的东西都不会打到真实账号。 */
-function addConnections(db: MarkArtLandDb): void {
+function addConnections(db: MuvkaDb): void {
   addConnection(db, {
     id: "pcf_e2e_hailuo",
     providerId: "hailuo-minimax",
@@ -261,7 +260,7 @@ function addConnections(db: MarkArtLandDb): void {
 }
 
 /** 一条覆盖第 1 集三个镜头、但没有显式帧链接的轨道。 */
-function addReferenceOnlyTrack(db: MarkArtLandDb, model = "MiniMax-H3"): void {
+function addReferenceOnlyTrack(db: MuvkaDb, model = "MiniMax-H3"): void {
   db.insert(videoTracks)
     .values({
       id: REFERENCE_TRACK_ID,
@@ -293,7 +292,7 @@ function addReferenceOnlyTrack(db: MarkArtLandDb, model = "MiniMax-H3"): void {
  * 图片候选，并且门证据合格。候选是受连续性门管理的真实文件候选：冻结快照 + 数据根下的真实字节 +
  * 与二者匹配的门指纹，否则无法验证的旧候选即使 gate pass 也不合格。
  */
-function addQualifiedKeyframe(db: MarkArtLandDb, storyboardId: string): string {
+function addQualifiedKeyframe(db: MuvkaDb, storyboardId: string): string {
   const candidateId = `cnd_keyframe_${storyboardId}`;
   const filePath = `storage/images/${candidateId}.png`;
   const fullPath = resolveDataPath(filePath);
@@ -413,7 +412,7 @@ function admittedProfile(
   return admitted.profile;
 }
 
-function trackMaterials(db: MarkArtLandDb, trackId: string) {
+function trackMaterials(db: MuvkaDb, trackId: string) {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
     target: { kind: "video_track", id: trackId },
@@ -432,7 +431,7 @@ function trackMaterials(db: MarkArtLandDb, trackId: string) {
  * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md。
  */
 function qualifiedKeyframe(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   trackId: string,
   continuity: ReturnType<typeof trackMaterials>,
 ): ContinuityKeyframeCandidate | undefined {
@@ -494,7 +493,7 @@ function qualifiedKeyframe(
 
 /** 一条轨道的生产规划决策，口径与 `runVideoGeneration` 一致。 */
 function trackCarrierPlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   trackId: string,
   profile: CapabilityProfile,
 ): ContinuityCarrierPlan {
@@ -526,7 +525,7 @@ interface FrozenCandidate {
   generationSnapshotRef: string | null;
 }
 
-function latestVideoCandidate(db: MarkArtLandDb, trackId: string): FrozenCandidate {
+function latestVideoCandidate(db: MuvkaDb, trackId: string): FrozenCandidate {
   const row = db
     .select()
     .from(videoCandidates)
@@ -628,7 +627,7 @@ function requiredDropped(input: {
   });
 }
 
-function ledgerRows(db: MarkArtLandDb): number {
+function ledgerRows(db: MuvkaDb): number {
   const row = db.$client.prepare("SELECT COUNT(*) AS count FROM credit_ledger").get() as
     | { count: number }
     | undefined;
@@ -636,15 +635,15 @@ function ledgerRows(db: MarkArtLandDb): number {
 }
 
 const dataRoot = mkdtempSync(join(tmpdir(), "visual-continuity-e2e-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
@@ -658,7 +657,7 @@ beforeEach(() => {
   resetContinuityStalenessCache();
 });
 
-function useFixture(options: { withConnections?: boolean } = {}): MarkArtLandDb {
+function useFixture(options: { withConnections?: boolean } = {}): MuvkaDb {
   const db = createVisualContinuityNovelFixture({ withMediaHashes: true });
   if (options.withConnections !== false) addConnections(db);
   state.db = db;
@@ -1759,7 +1758,7 @@ describe("D-018 两集小说一致性闭环：预生成准入", () => {
    * 给五个没有规范图的镜头各补一张，这样唯一剩下的阻塞性审计发现就只有种下去的那个非法跳变。
    * `shot_ep1_01` 保留 fixture 自带的图，它同时也是合格关键帧的图。
    */
-  function seedShotImages(db: MarkArtLandDb): void {
+  function seedShotImages(db: MuvkaDb): void {
     VISUAL_CONTINUITY_FIXTURE.storyboardIds.forEach((storyboardId, index) => {
       if (storyboardId === "shot_ep1_01") return;
       const path = `https://assets.test/shot-${storyboardId}.png`;
@@ -1921,7 +1920,7 @@ describe("D-018 两集小说一致性闭环：页面 / Agent / 批处理同码�
     return { code: result.error, auditItems: result.admission?.audit.items ?? [] };
   }
 
-  function batchOutcome(db: MarkArtLandDb, confirmed: boolean): EntryOutcome {
+  function batchOutcome(db: MuvkaDb, confirmed: boolean): EntryOutcome {
     const admission = admitGenerationConsumer(db, {
       projectId: PROJECT_ID,
       target: { kind: "video_track", videoTrackId: TRACK_ID },

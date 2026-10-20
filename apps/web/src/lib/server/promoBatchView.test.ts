@@ -7,14 +7,7 @@
  */
 
 import { fileURLToPath } from "node:url";
-import {
-  createDb,
-  eq,
-  promoBatchRuns,
-  runMigrations,
-  scriptEpisodes,
-  tasks,
-} from "@markartland/db";
+import { createDb, eq, promoBatchRuns, runMigrations, scriptEpisodes, tasks } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { loopReconciliation, readPromoBatchView } from "./promoBatchView";
 

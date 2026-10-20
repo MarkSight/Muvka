@@ -4,15 +4,15 @@
  *
  * 跨层：`runComfyJob` → 真实工作流 graph 与 `GenerationIntentSchema` 校验 → 被替换的 `fetch`
  * （模拟 ComfyUI 的 `/upload/image`、`/prompt`、`/history`、`/free` 四个端点）。
- * 真实依赖：Data Root 指向临时目录（`MARKARTLAND_DATA_DIR`），参考图从磁盘真实读入。
+ * 真实依赖：Data Root 指向临时目录（`MUVKA_DATA_DIR`），参考图从磁盘真实读入。
  * 替身：ComfyUI 本身；内存不足、连接失败这些真实故障用假响应与抛错构造，因此不打真实服务。
  * 时间控制：不 sleep，重试与取消都由假响应加一次性抛错驱动。
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ComfyGraph } from "@markartland/providers";
-import { GenerationIntentSchema } from "@markartland/shared";
+import type { ComfyGraph } from "@muvka/providers";
+import { GenerationIntentSchema } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ComfySubmissionError,
@@ -101,20 +101,20 @@ describe("Comfy execution errors", () => {
 });
 
 describe("runComfyJob", () => {
-  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+  const originalDataDir = process.env.MUVKA_DATA_DIR;
 
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = tmpdir();
+    process.env.MUVKA_DATA_DIR = tmpdir();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
   });
 
   it("does not attach cooperative task cancellation to the multipart upload body", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     const controller = new AbortController();
@@ -179,7 +179,7 @@ describe("runComfyJob", () => {
   });
 
   it("stops before queueing a workflow when cancellation arrives during upload", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     const controller = new AbortController();
@@ -222,7 +222,7 @@ describe("runComfyJob", () => {
   });
 
   it("injects project pixel size + sec→frame length into the submitted graph", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     const latentVideoGraph: ComfyGraph = {
@@ -293,7 +293,7 @@ describe("runComfyJob", () => {
   });
 
   it("submits a different SaveVideo filename_prefix for every run of the same workflow", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     const prefixes: unknown[] = [];
@@ -345,7 +345,7 @@ describe("runComfyJob", () => {
   });
 
   it("reports remote submission immediately after ComfyUI accepts the prompt", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     const events: string[] = [];
@@ -450,7 +450,7 @@ describe("runComfyJob", () => {
   // ── 稳健性：网络抖动不能把健康的 ComfyUI 判成离线；真连不上要快速失败并给清楚信息 ────────────────
   // 回归来源：图片视频生成「转半天发不出去/发送失败」（2026-06-23）。
   it("does not silently re-send /prompt after an unconfirmed 'fetch failed' (D-210)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     let promptAttempts = 0;
@@ -522,7 +522,7 @@ describe("runComfyJob", () => {
   });
 
   it("surfaces a clear Chinese connection error (not raw 'fetch failed') when the backend is unreachable", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
 
@@ -562,13 +562,13 @@ function fetchFailed(code?: string): TypeError {
 }
 
 describe("D-210 提交阶段分类", () => {
-  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+  const originalDataDir = process.env.MUVKA_DATA_DIR;
   let dir: string;
   let imagePath: string;
 
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = tmpdir();
-    dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    process.env.MUVKA_DATA_DIR = tmpdir();
+    dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
   });
@@ -577,8 +577,8 @@ describe("D-210 提交阶段分类", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     rmSync(dir, { recursive: true, force: true });
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
   });
 
   const intent = () =>
@@ -748,19 +748,19 @@ describe("D-210 提交阶段分类", () => {
 });
 
 describe("D-211 client_id 与 onBeforeQueue", () => {
-  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+  const originalDataDir = process.env.MUVKA_DATA_DIR;
   let refDir: string;
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = tmpdir();
-    refDir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    process.env.MUVKA_DATA_DIR = tmpdir();
+    refDir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     writeFileSync(join(refDir, "ref.png"), Buffer.from("png-bytes"));
   });
   afterEach(() => {
     rmSync(refDir, { recursive: true, force: true });
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
   });
 
   function stubSuccessfulGateway(order: string[], bodies: unknown[]) {
@@ -831,7 +831,7 @@ describe("D-211 client_id 与 onBeforeQueue", () => {
   });
 
   it("上传阶段失败时 onBeforeQueue 从未调用", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     vi.stubGlobal(

@@ -11,8 +11,8 @@
  */
 
 import { basename, dirname, extname, join } from "node:path";
-import { materializeForProvider, toDataRef } from "@markartland/db";
-import { resolutionShortEdge } from "@markartland/shared";
+import { materializeForProvider, toDataRef } from "@muvka/db";
+import { resolutionShortEdge } from "@muvka/shared";
 import { buildShortEdgeUpscaleFilter, runFfmpeg } from "./ffmpeg";
 
 /**

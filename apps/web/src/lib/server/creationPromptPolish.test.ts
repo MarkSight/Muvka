@@ -1,4 +1,4 @@
-import type { LlmCallInput, LlmClient, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmClient, LlmResponse } from "@muvka/agent";
 import { describe, expect, it, vi } from "vitest";
 
 /*
@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
  * library）+ 内存 SQLite；文本模型用脚本化客户端替身，只断言它收到了什么。
  */
 
-const { createDb, runMigrations } = await import("@markartland/db");
+const { createDb, runMigrations } = await import("@muvka/db");
 const db = createDb(":memory:");
 runMigrations(db);
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));

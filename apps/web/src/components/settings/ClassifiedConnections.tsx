@@ -47,7 +47,7 @@ import {
   personalProviderEndpointDefaults,
   personalProviderInputs,
   transportsForKinds,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,

@@ -9,8 +9,8 @@ import {
   storyboardAssets,
   storyboards,
   users,
-} from "@markartland/db";
-import { storyboardRowInputToWriteRow } from "@markartland/shared";
+} from "@muvka/db";
+import { storyboardRowInputToWriteRow } from "@muvka/shared";
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -234,6 +234,260 @@ describe("storyboard relation commands", () => {
     expect(written.value.planFindings.map((finding) => finding.code)).toContain(
       "dialogue_overflow",
     );
+  });
+
+  it("生成初稿台词超时在写入前返回证据，修订后才成功且保留台词", () => {
+    const db = fixture();
+    const episode = { id: "ep_1", episode: 1 };
+    const original = writeStoryboards(db, context, episode, [structuredRow()], true);
+    expect(original.ok).toBe(true);
+    const before = db.select().from(storyboards).all();
+    const agent = { ...context, actor: "agent" as const, source: "agent_tool" as const };
+    const dialogue = [
+      {
+        characterAssetId: "ast_1",
+        speaker: "Hero",
+        line: "请你现在立刻离开这里不要再回头看我也不要告诉任何人",
+        kind: "dialogue",
+      },
+    ];
+    const rejected = writeStoryboards(db, agent, episode, [structuredRow({ dialogue })], true);
+    expect(rejected).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      details: {
+        planFindings: [
+          expect.objectContaining({
+            code: "dialogue_overflow",
+            shotIds: ["rows[0]"],
+            detail: expect.objectContaining({ needMs: expect.any(Number), clipMs: 5167 }),
+          }),
+        ],
+        repairHints: expect.any(Array),
+      },
+    });
+    expect(db.select().from(storyboards).all()).toEqual(before);
+    const accepted = writeStoryboards(
+      db,
+      agent,
+      episode,
+      [structuredRow({ durationSec: 7, dialogue })],
+      true,
+    );
+    expect(accepted).toMatchObject({ ok: true, value: { planFindings: [] } });
+    const saved = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, "ep_1"))
+      .get()!;
+    expect(saved.videoDesc.dialogue).toEqual(dialogue);
+    expect(saved.durationSec).toBe(7);
+  });
+
+  it("生成时同场多人对话缺少覆盖镜头必须修订，不能当成功返回", () => {
+    const db = fixture();
+    const result = writeStoryboards(
+      db,
+      { ...context, actor: "agent" },
+      { id: "ep_1", episode: 1 },
+      [
+        structuredRow({
+          durationSec: 7,
+          dialogue: [
+            { characterAssetId: "ast_1", speaker: "Hero", line: "走吧", kind: "dialogue" },
+            { characterAssetId: "ast_2", speaker: "Other", line: "等我", kind: "dialogue" },
+          ],
+          characterBindings: [
+            {
+              characterAssetId: "ast_1",
+              effectiveAssetId: "das_1",
+              effectiveAssetKind: "derived_asset",
+              stateNote: "coat",
+            },
+            { characterAssetId: "ast_2", effectiveAssetKind: "asset", stateNote: "" },
+          ],
+          associatedAssetsIds: ["scene_1", "das_1", "ast_2", "prop_1"],
+          axisNote: "Hero left, Other right; camera stays on the entrance side",
+        }),
+      ],
+      true,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      details: {
+        planFindings: expect.arrayContaining([
+          expect.objectContaining({ code: "no_reverse_shot" }),
+        ]),
+      },
+    });
+    expect(
+      db.select().from(storyboards).where(eq(storyboards.scriptEpisodeId, "ep_1")).all(),
+    ).toEqual([]);
+  });
+
+  it("生成时分镜总时长超过目标返回容量证据，不写入分镜", () => {
+    const db = fixture();
+    db.update(scriptEpisodes)
+      .set({ content: "字".repeat(1800) })
+      .where(eq(scriptEpisodes.id, "ep_1"))
+      .run();
+    db.update(projects).set({ episodeDurationSec: 30 }).where(eq(projects.id, "prj_1")).run();
+    const result = writeStoryboards(
+      db,
+      { ...context, actor: "agent" },
+      { id: "ep_1", episode: 1 },
+      Array.from({ length: 7 }, (_, order) => structuredRow({ order, durationSec: 5.2 })),
+      true,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      details: {
+        planFindings: expect.arrayContaining([
+          expect.objectContaining({
+            code: "script_density",
+            detail: expect.objectContaining({ plannedDurationMs: 36400, durationSec: 30 }),
+          }),
+        ]),
+      },
+    });
+    expect(
+      db.select().from(storyboards).where(eq(storyboards.scriptEpisodeId, "ep_1")).all(),
+    ).toEqual([]);
+  });
+
+  it("动作描述很长但实际镜头与台词可容纳时，不因全文字数误拦生成", () => {
+    const db = fixture();
+    db.update(scriptEpisodes)
+      .set({ content: "字".repeat(1800) })
+      .where(eq(scriptEpisodes.id, "ep_1"))
+      .run();
+    const result = writeStoryboards(
+      db,
+      { ...context, actor: "agent" },
+      { id: "ep_1", episode: 1 },
+      [structuredRow()],
+      true,
+    );
+    expect(result).toMatchObject({ ok: true, value: { planFindings: [] } });
+  });
+
+  it("换装衍生角色参考能满足画内说话人引用，候选与落库检查一致", () => {
+    const db = fixture();
+    const result = writeStoryboards(
+      db,
+      { ...context, actor: "agent" },
+      { id: "ep_1", episode: 1 },
+      [
+        structuredRow({
+          durationSec: 7,
+          dialogue: [
+            { characterAssetId: "ast_1", speaker: "Hero", line: "你好", kind: "dialogue" },
+          ],
+        }),
+      ],
+      true,
+    );
+    expect(result).toMatchObject({ ok: true, value: { planFindings: [] } });
+  });
+
+  it("定向修订检查未覆盖的既有镜头，整集重建则只检查新的全集", () => {
+    const db = fixture();
+    const episode = { id: "ep_1", episode: 1 };
+    const dialogue = [
+      { characterAssetId: "ast_1", speaker: "Hero", line: "长".repeat(60), kind: "dialogue" },
+    ];
+    expect(
+      writeStoryboards(
+        db,
+        context,
+        episode,
+        [structuredRow(), structuredRow({ order: 1, dialogue })],
+        true,
+      ).ok,
+    ).toBe(true);
+    const before = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, "ep_1"))
+      .orderBy(asc(storyboards.order))
+      .all();
+    const agent = { ...context, actor: "agent" as const };
+    const partial = writeStoryboards(
+      db,
+      agent,
+      episode,
+      [{ ...structuredRow(), id: before[0]!.id }],
+      false,
+    );
+    expect(partial).toMatchObject({
+      ok: false,
+      details: {
+        planFindings: expect.arrayContaining([
+          expect.objectContaining({ code: "dialogue_overflow", shotIds: [before[1]!.id] }),
+        ]),
+      },
+    });
+    expect(
+      db
+        .select()
+        .from(storyboards)
+        .where(eq(storyboards.scriptEpisodeId, "ep_1"))
+        .orderBy(asc(storyboards.order))
+        .all(),
+    ).toEqual(before);
+    expect(writeStoryboards(db, agent, episode, [structuredRow()], true)).toMatchObject({
+      ok: true,
+      value: { planFindings: [] },
+    });
+    expect(
+      db.select().from(storyboards).where(eq(storyboards.scriptEpisodeId, "ep_1")).all(),
+    ).toHaveLength(1);
+  });
+
+  it("重复槽位按最终写入结果检查，不能借被覆盖的过肩镜头通过自检", () => {
+    const db = fixture();
+    const row = structuredRow({
+      durationSec: 7,
+      characterBindings: [
+        {
+          characterAssetId: "ast_1",
+          effectiveAssetId: "das_1",
+          effectiveAssetKind: "derived_asset",
+          stateNote: "coat",
+        },
+        { characterAssetId: "ast_2", effectiveAssetKind: "asset", stateNote: "" },
+      ],
+      associatedAssetsIds: ["scene_1", "das_1", "ast_2", "prop_1"],
+      axisNote: "Hero left; Other right",
+      dialogue: [
+        { characterAssetId: "ast_1", speaker: "Hero", line: "走吧", kind: "dialogue" },
+        { characterAssetId: "ast_2", speaker: "Other", line: "等我", kind: "dialogue" },
+      ],
+    });
+    const overwritten = {
+      ...row,
+      videoDesc: { ...(row.videoDesc as object), cameraPosition: "过肩，望向 Hero" },
+    };
+    const result = writeStoryboards(
+      db,
+      { ...context, actor: "agent" },
+      { id: "ep_1", episode: 1 },
+      [overwritten, row, { ...row, order: 1 }],
+      true,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      details: {
+        planFindings: expect.arrayContaining([
+          expect.objectContaining({ code: "no_reverse_shot", shotIds: ["rows[1]", "rows[2]"] }),
+        ]),
+      },
+    });
+    expect(
+      db.select().from(storyboards).where(eq(storyboards.scriptEpisodeId, "ep_1")).all(),
+    ).toEqual([]);
   });
 
   it.each([

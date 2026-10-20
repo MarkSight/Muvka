@@ -25,8 +25,8 @@ import {
   REFERENCE_STRENGTH_DEFAULT,
   type ReferenceStrength,
   referenceStrengthPhrase,
-} from "@markartland/shared";
-import type { PromptTargetKind } from "@markartland/shared";
+} from "@muvka/shared";
+import type { PromptTargetKind } from "@muvka/shared";
 import { useState } from "react";
 import { PromptPresetPanel } from "./PromptPresetPanel";
 import { PromptSlotEditor } from "./PromptSlotEditor";

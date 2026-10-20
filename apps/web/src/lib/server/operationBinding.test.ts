@@ -1,4 +1,4 @@
-import type { DeploymentBinding, OperationKind } from "@markartland/shared/operationNode";
+import type { DeploymentBinding, OperationKind } from "@muvka/shared/operationNode";
 import { describe, expect, it, vi } from "vitest";
 import {
   type BindingLookup,

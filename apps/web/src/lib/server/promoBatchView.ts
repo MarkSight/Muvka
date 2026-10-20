@@ -10,14 +10,7 @@
  *   3. 阶段没有任务行时 `taskId` 为 null；任务被删掉后，下次读取也会回到这个未开始的占位状态。
  */
 
-import {
-  type MarkArtLandDb,
-  and,
-  eq,
-  promoBatchRuns,
-  scriptEpisodes,
-  tasks,
-} from "@markartland/db";
+import { type MuvkaDb, and, eq, promoBatchRuns, scriptEpisodes, tasks } from "@muvka/db";
 import {
   PROMO_BATCH_PHASE_STAGES,
   PROMO_CLIP_STAGES,
@@ -278,7 +271,7 @@ function stagesFor(clip: ClipAccumulator): Record<PromoBatchStage, PromoBatchSta
  * 旧式成员关系归位。
  */
 export function readPromoBatchView(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   batchId: string,
 ): PromoBatchView | null {
@@ -664,7 +657,7 @@ function loopParam(batch: typeof promoBatchRuns.$inferSelect, key: string): unkn
  * `productionRunId`）计算，旧式批次该字段为 null。
  */
 export function loopReconciliation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   batchId: string,
 ): LoopReconciliation | null {

@@ -21,12 +21,12 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { allowedMediaRoots } from "@/lib/server/storage";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   creationScopes,
   materializeForProvider,
   mediaAssetMemberships,
   mediaAssetVersions,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
@@ -213,7 +213,7 @@ export async function GET(req: Request, ctx: Params) {
  * 只读；返回 false 表示不可见，不区分「不存在」。
  */
 function isVersionVisibleViaMembership(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   mediaVersionId: string,
 ): boolean {

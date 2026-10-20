@@ -8,9 +8,9 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { TaskType, now } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskType, now } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { TASK_TERMINAL_EFFECT_POLICIES, applyTaskTerminalEffects } from "./taskTerminalEffects";
 

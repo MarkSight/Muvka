@@ -7,8 +7,8 @@
  * 降级：刷新失败保留上一次的状态与时间戳（到点自然过期），首次探测失败才把错误抛给调用方。
  * 单位：所有时间量都是毫秒。
  */
-import { type ConnectionStatus, checkConnection } from "@markartland/providers";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { type ConnectionStatus, checkConnection } from "@muvka/providers";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 
 interface HealthStatusCacheOptions {
   /** 缓存有效期，毫秒；超过就从上游重新探测。 */
@@ -122,7 +122,7 @@ export function createHealthStatusCache(options: HealthStatusCacheOptions): Heal
 }
 
 const sharedHealthCache = createHealthStatusCache({
-  ttlMs: Number(process.env.MARKARTLAND_HEALTH_TTL_MS ?? 30_000),
+  ttlMs: Number(process.env.MUVKA_HEALTH_TTL_MS ?? 30_000),
 });
 
 /**
@@ -139,12 +139,7 @@ export function cachedCheckConnection(
   config: ProviderConfig,
 ): Promise<ConnectionStatus> {
   return sharedHealthCache.get(cacheKey(def, config), () =>
-    checkConnection(
-      def,
-      config,
-      undefined,
-      Number(process.env.MARKARTLAND_HEALTH_TIMEOUT_MS ?? 2500),
-    ),
+    checkConnection(def, config, undefined, Number(process.env.MUVKA_HEALTH_TIMEOUT_MS ?? 2500)),
   );
 }
 
@@ -165,12 +160,7 @@ export function cachedConnectionSnapshot(
       detail: "checking",
     },
     () =>
-      checkConnection(
-        def,
-        config,
-        undefined,
-        Number(process.env.MARKARTLAND_HEALTH_TIMEOUT_MS ?? 2500),
-      ),
+      checkConnection(def, config, undefined, Number(process.env.MUVKA_HEALTH_TIMEOUT_MS ?? 2500)),
   );
 }
 

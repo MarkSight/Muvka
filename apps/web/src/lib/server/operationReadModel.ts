@@ -19,7 +19,7 @@
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   operationEdges,
   operationNodeRevisions,
@@ -27,7 +27,7 @@ import {
   productionOperations,
   productionRuns,
   workflowDefinitions,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type NodeRunState,
   NonNegativeIntSchema,
@@ -44,9 +44,9 @@ import {
   type RunStatus,
   productionError,
   productionOk,
-} from "@markartland/shared";
-import { type GraphValidationResult, validateOperationGraph } from "@markartland/shared";
-import type { ProjectChange } from "@markartland/shared";
+} from "@muvka/shared";
+import { type GraphValidationResult, validateOperationGraph } from "@muvka/shared";
+import type { ProjectChange } from "@muvka/shared";
 import { and, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -393,7 +393,7 @@ function parseEdgesFromPayload(payload: Record<string, unknown>): OperationEdge[
  * 没有运行、没有事件、或快照里节点为空时返回 `null`，由调用方决定降级展示。
  */
 function readLatestGraphSnapshot(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   workflowId: string,
   projectId: string,
 ): { nodeIds: string[]; edges: OperationEdge[] } | null {
@@ -436,7 +436,7 @@ function readLatestGraphSnapshot(
  * `graph.validation` 给出 `definition_snapshot_unavailable`（图仍返回，只是校验不可用）。
  * 隔离：所有查询都带 `projectId`。
  */
-export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionResult<WorkflowView> {
+export function getWorkflowView(db: MuvkaDb, input: unknown): ProductionResult<WorkflowView> {
   const parsed = GetWorkflowViewInputSchema.safeParse(input);
   if (!parsed.success) {
     return productionError("invalid_input", "invalid getWorkflowView input", {
@@ -679,10 +679,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
  * （例如运行被清理）也返回同一个 code。
  * 隔离：操作与运行查询都带 `projectId`。
  */
-export function getOperationView(
-  db: MarkArtLandDb,
-  input: unknown,
-): ProductionResult<OperationView> {
+export function getOperationView(db: MuvkaDb, input: unknown): ProductionResult<OperationView> {
   const parsed = GetOperationViewInputSchema.safeParse(input);
   if (!parsed.success) {
     return productionError("invalid_input", "invalid getOperationView input", {
@@ -821,7 +818,7 @@ function mapOperationStateToNodeRunState(opState: string): NodeRunState {
  * 隔离：主查询与事件查询都带 `projectId`。
  */
 export function getOperationAttempt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: unknown,
 ): ProductionResult<OperationAttemptView> {
   const parsed = GetOperationAttemptInputSchema.safeParse(input);
@@ -898,7 +895,7 @@ export function getOperationAttempt(
  * 隔离：列表查询与计数查询都带 `projectId`。
  */
 export function listOperationAttempts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: unknown,
 ): ProductionResult<PaginatedAttempts> {
   const parsed = ListOperationAttemptsInputSchema.safeParse(input);

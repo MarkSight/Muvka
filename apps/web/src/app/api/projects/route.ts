@@ -9,7 +9,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { createProject, listUserProjects } from "@/lib/server/dataObjects/projectCommands";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { ProjectCreateSchema, newId } from "@markartland/shared";
+import { ProjectCreateSchema, newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

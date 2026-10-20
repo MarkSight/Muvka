@@ -3,7 +3,7 @@
  * thread 创建回执到达即保存，断网或刷新后重试复用同一提交。服务端仍校验身份与所有引用。
  * 成功才清除；编辑配方或显式新建会话表示新的意图。内存副本可覆盖 storage 不可用的场景。
  */
-import { CreationScopeSelectionSchema, GenerationRecipeSchema } from "@markartland/shared";
+import { CreationScopeSelectionSchema, GenerationRecipeSchema } from "@muvka/shared";
 import { z } from "zod";
 
 const IntentSchema = z.object({

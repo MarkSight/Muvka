@@ -19,7 +19,7 @@ import {
   type BlockingActor,
   type PopulatedStoryboardBlocking,
   type StoryboardBlocking,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useState } from "react";
 
 /**

@@ -14,10 +14,10 @@ const root = join(scratch, "data");
 const outside = join(scratch, "outside");
 let roots: string[] = [];
 let hasSymlink = false;
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   mkdirSync(join(root, "storage", "videos"), { recursive: true });
   mkdirSync(join(root, "projects", "prj_1", "uploads"), { recursive: true });
   mkdirSync(outside, { recursive: true });
@@ -34,8 +34,8 @@ beforeAll(() => {
   roots = [root];
 });
 afterAll(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
   rmSync(scratch, { recursive: true, force: true });
 });
 

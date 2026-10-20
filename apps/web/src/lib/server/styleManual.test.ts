@@ -6,8 +6,8 @@
  * 取自 `packages/skills/library/art-skills/<风格包>/SKILL.md` 的标签表原文，改包文案时这里会失败。
  */
 import { join } from "node:path";
-import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
-import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
+import { type MuvkaDb, createDb, projects, runMigrations, users } from "@muvka/db";
+import { FileSkillSource, builtinLibraryDir } from "@muvka/skills";
 import { describe, expect, it } from "vitest";
 import {
   artStyleAnchors,
@@ -17,7 +17,7 @@ import {
   stripAgentScaffolding,
 } from "./styleManual";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -26,10 +26,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function seedProject(
-  db: MarkArtLandDb,
-  patch: { id: string; artStyle?: string; videoRatio?: string },
-) {
+function seedProject(db: MuvkaDb, patch: { id: string; artStyle?: string; videoRatio?: string }) {
   db.insert(projects)
     .values({
       id: patch.id,

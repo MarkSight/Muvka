@@ -10,7 +10,7 @@
  * 无模型推断；续接锚点失联或目标已删时降级）。
  */
 import { readFileSync } from "node:fs";
-import { WORKFLOW_TODO_KINDS, WorkflowTodoResultSchema } from "@markartland/shared";
+import { WORKFLOW_TODO_KINDS, WorkflowTodoResultSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 
 describe("workflow guide panel contracts", () => {

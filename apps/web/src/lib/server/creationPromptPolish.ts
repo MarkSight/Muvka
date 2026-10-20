@@ -12,9 +12,9 @@
  *   2. 不带项目（`projectId` 为 `""`），因此不计费，与线程命名一致；
  *   3. 遵循统一 LLM 契约：声明 purpose、单次输出上限、超时与 AbortSignal；空结果不覆盖草稿。
  */
-import type { LlmClient } from "@markartland/agent";
-import type { MarkArtLandDb } from "@markartland/db";
-import type { CreationGenerationMode, GenerationModality } from "@markartland/shared";
+import type { LlmClient } from "@muvka/agent";
+import type { MuvkaDb } from "@muvka/db";
+import type { CreationGenerationMode, GenerationModality } from "@muvka/shared";
 import {
   type ResolvedText,
   buildRecordingLlmClient,
@@ -151,7 +151,7 @@ export type PolishOutcome =
  * 返回 `empty_result`，两种情况都不动草稿。调用超时/网络错误由调用方（route）按 502 处理。
  */
 export async function polishCreationPrompt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   request: PolishRequest,
   deps: { llm?: LlmClient; signal?: AbortSignal } = {},

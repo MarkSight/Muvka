@@ -14,7 +14,7 @@ import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import { type TaskLike, isActiveTask } from "@/lib/client/taskButtons";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import type { Dict } from "@/lib/i18n/dictionaries";
-import type { VoiceProfileConsent, VoiceProfileQa } from "@markartland/shared";
+import type { VoiceProfileConsent, VoiceProfileQa } from "@muvka/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 

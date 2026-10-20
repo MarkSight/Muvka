@@ -1,5 +1,5 @@
-import { LlmExecutionError } from "@markartland/agent";
-import type { LlmCallInput, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
+import { LlmExecutionError } from "@muvka/agent";
+import type { LlmCallInput, LlmResponse, LlmStreamHandlers } from "@muvka/agent";
 import {
   chapterEvents,
   chapters,
@@ -9,14 +9,14 @@ import {
   providerConfigs,
   scriptWorkspaces,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it, vi } from "vitest";
 
 await vi.hoisted(async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  process.env.MARKARTLAND_DATA_DIR = mkdtempSync(join(tmpdir(), "markartland-skeleton-resume-"));
+  process.env.MUVKA_DATA_DIR = mkdtempSync(join(tmpdir(), "muvka-skeleton-resume-"));
 });
 
 const script = vi.hoisted(() => ({

@@ -7,8 +7,8 @@ import {
   runMigrations,
   storyBible,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

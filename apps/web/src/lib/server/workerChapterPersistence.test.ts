@@ -3,7 +3,7 @@
  * 原始失败与契约见 docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
  */
 import { join } from "node:path";
-import type { LlmCallInput, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmResponse } from "@muvka/agent";
 import {
   chapterEvents,
   chapters,
@@ -15,8 +15,8 @@ import {
   runMigrations,
   tasks,
   users,
-} from "@markartland/db";
-import type { TaskCenter, TaskRow, TaskWorker } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskCenter, TaskRow, TaskWorker } from "@muvka/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generationStream, generationStreamKey } from "./generationStream";
 import { applyTaskTerminalEffects } from "./taskTerminalEffects";

@@ -17,7 +17,7 @@ import {
   listSkillRouteSummaries,
   saveSkillRoute,
 } from "@/lib/server/skillRouting";
-import { SkillRouteUpsertSchema } from "@markartland/shared";
+import { SkillRouteUpsertSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

@@ -11,8 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { type MarkArtLandDb, materializeForProvider, storyboards } from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { type MuvkaDb, materializeForProvider, storyboards } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { encodeModelRef } from "./llm";
 import { planShotTiming } from "./shotAudioPlan";
@@ -44,7 +44,7 @@ export interface DialogueVideoRoute {
  * 台词需时超过帧网格上限时抛 `dialogue_overflow`，不截断台词；是否拆镜由分镜校验与人工决定。
  */
 export function planDialogueVideoRoute(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; trackId: string; modelName: string },
 ): DialogueVideoRoute | null {
   if (input.modelName !== LIPSYNC_SOURCE_MODEL) return null;

@@ -7,7 +7,7 @@
  * 路由依赖的 `serverContext`/`currentUserId` 被 mock 成注入内存库，不发真实请求。
  */
 import { join } from "node:path";
-import { createDb, projects, runMigrations, users } from "@markartland/db";
+import { createDb, projects, runMigrations, users } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COMMERCE_INTEGRATIONS,
@@ -69,7 +69,7 @@ describe("public contract and payment/sync boundaries (D-009)", () => {
   });
 
   it("never leaks credentials or input values through the public catalog", async () => {
-    const { providerConfigs, settings } = await import("@markartland/db");
+    const { providerConfigs, settings } = await import("@muvka/db");
     routeState.db
       .insert(providerConfigs)
       .values({
@@ -115,8 +115,8 @@ describe("public contract and payment/sync boundaries (D-009)", () => {
   });
 
   it("rejects official calls on the local edition with a stable error", async () => {
-    const previousDeployment = process.env.NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT;
-    process.env.NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT = "local";
+    const previousDeployment = process.env.NEXT_PUBLIC_MUVKA_DEPLOYMENT;
+    process.env.NEXT_PUBLIC_MUVKA_DEPLOYMENT = "local";
     try {
       expect(() =>
         reserveCredits(routeState.db, {
@@ -130,8 +130,8 @@ describe("public contract and payment/sync boundaries (D-009)", () => {
         }),
       ).toThrow(/official_server_required/);
     } finally {
-      if (previousDeployment === undefined) delete process.env.NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT;
-      else process.env.NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT = previousDeployment;
+      if (previousDeployment === undefined) delete process.env.NEXT_PUBLIC_MUVKA_DEPLOYMENT;
+      else process.env.NEXT_PUBLIC_MUVKA_DEPLOYMENT = previousDeployment;
     }
   });
 

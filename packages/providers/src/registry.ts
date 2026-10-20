@@ -12,7 +12,7 @@ import {
   type ProviderConfig,
   type ProviderDef,
   ProviderDefSchema,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /**
  * provider 定义与配置的内存注册表。

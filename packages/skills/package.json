@@ -1,6 +1,6 @@
 {
-  "name": "@markartland/skills",
-  "version": "0.2.121",
+  "name": "@muvka/skills",
+  "version": "0.2.122",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -18,8 +18,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@markartland/agent": "workspace:*",
-    "@markartland/shared": "workspace:*",
+    "@muvka/agent": "workspace:*",
+    "@muvka/shared": "workspace:*",
     "zod": "^3.25.0"
   },
   "devDependencies": {

@@ -10,8 +10,8 @@ import {
   settings,
   users,
   videoTracks,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance, reserveCredits } from "./commerce";
 import { encodeModelRef } from "./llm";
@@ -73,16 +73,16 @@ vi.mock("./outboundPolicy", () => ({
     routeToFakeProvider(String(url), init),
 }));
 
-const isolatedDataRoot = mkdtempSync(join(tmpdir(), "markartland-media-billing-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const isolatedDataRoot = mkdtempSync(join(tmpdir(), "muvka-media-billing-"));
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = isolatedDataRoot;
+  process.env.MUVKA_DATA_DIR = isolatedDataRoot;
 });
 
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(isolatedDataRoot, { recursive: true, force: true });
 });
 

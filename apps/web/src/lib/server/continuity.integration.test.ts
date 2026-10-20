@@ -10,7 +10,7 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   derivedAssets,
@@ -24,7 +24,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it, vi } from "vitest";
 import { auditEpisodeContinuity } from "./continuityAudit";
 import {
@@ -67,7 +67,7 @@ const migrationsDirectory = join(
  * 两个项目、两个角色资产与两个派生资产；`ep_1` 用 `manual` 策略 + `off` 强制级别，
  * 保证默认不阻断生成。时间戳固定为 1。
  */
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
   db.insert(users)

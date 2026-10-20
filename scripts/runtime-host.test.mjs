@@ -4,15 +4,24 @@
  * 为什么这样断言：Data Root 优先级与导航判定是纯函数，直接给参数即可；实例复用、启动等待与
  * 停进程要避开真进程与真网络，所以注入 `fetchImpl`/`spawnImpl`/`killImpl` 并手写 lock 文件，
  * 只留判定逻辑。
- * 守护的契约：`MARKARTLAND_DATA_DIR` 覆盖 bootstrap 配置里的 dataRoot；只有 origin 完全一致
+ * 守护的契约：`MUVKA_DATA_DIR` 覆盖 bootstrap 配置里的 dataRoot；只有 origin 完全一致
  * 才留在应用内，`file:` 与非法 URL 一律拒绝；复用只认能自证产品身份的锁；启动挑动态回环端口
- * 且不打扰别的监听者；`MARKARTLAND_HOST` 设了才对外绑定，健康检查与浏览器 origin 始终是
+ * 且不打扰别的监听者；`MUVKA_HOST` 设了才对外绑定，健康检查与浏览器 origin 始终是
  * 127.0.0.1；停进程失败保留锁；以 `reused` 关窗口不碰别人的锁；导入本模块不注册全局崩溃处理器。
  * 版本从根 `package.json` 读（不写死的理由见回归来源），用于伪装健康响应。
  * 回归来源：docs/fixlog/20260812-runtime-host-test-version-drift.md。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +48,7 @@ test("runtime layout preserves Data Root precedence", () => {
   const bootstrap = join(root, "bootstrap.json");
   writeFileSync(bootstrap, JSON.stringify({ dataRoot: join(root, "bootstrap-data") }));
   assert.equal(
-    resolveRuntimeLayout({ root, home, env: { MARKARTLAND_BOOTSTRAP_CONFIG: bootstrap } }).dataRoot,
+    resolveRuntimeLayout({ root, home, env: { MUVKA_BOOTSTRAP_CONFIG: bootstrap } }).dataRoot,
     join(root, "bootstrap-data"),
   );
   assert.equal(
@@ -47,12 +56,30 @@ test("runtime layout preserves Data Root precedence", () => {
       root,
       home,
       env: {
-        MARKARTLAND_BOOTSTRAP_CONFIG: bootstrap,
-        MARKARTLAND_DATA_DIR: join(root, "env-data"),
+        MUVKA_BOOTSTRAP_CONFIG: bootstrap,
+        MUVKA_DATA_DIR: join(root, "env-data"),
       },
     }).dataRoot,
     join(root, "env-data"),
   );
+});
+
+test("runtime layout migrates the legacy home directory and bootstrap file", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const home = join(root, "home");
+  const legacyDir = join(home, ".markartland");
+  const dataDir = join(home, ".muvka");
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(
+    join(home, ".markartland-bootstrap.json"),
+    JSON.stringify({ version: 1, dataRoot: legacyDir }),
+    "utf8",
+  );
+
+  assert.equal(resolveRuntimeLayout({ root, home, env: {} }).dataRoot, dataDir);
+  assert.equal(existsSync(legacyDir), false);
+  assert.equal(existsSync(join(home, ".muvka-bootstrap.json")), true);
+  assert.equal(existsSync(join(home, ".markartland-bootstrap.json")), false);
 });
 
 test("navigation keeps only the exact origin in-app", () => {
@@ -69,22 +96,22 @@ test("regression: runtime host reuses only a lock that proves product identity�
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4567, token: "trusted" }),
   );
   const reused = await acquireRuntimeInstance(layout, {
     fetchImpl: async () =>
       new Response(
-        JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "trusted" }),
+        JSON.stringify({ product: "muvka", version: PACKAGE_VERSION, token: "trusted" }),
         { status: 200 },
       ),
   });
   assert.equal(reused.kind, "reused");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "wrong" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4567, token: "wrong" }),
   );
   await assert.rejects(
     () =>
@@ -113,7 +140,7 @@ test("runtime host selects a dynamic loopback port without touching an unrelated
     throw error;
   }
   const occupied = listener.address().port;
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
   const instance = await acquireRuntimeInstance(layout, { port: occupied });
   assert.equal(instance.kind, "new");
   assert.notEqual(instance.port, occupied);
@@ -127,15 +154,15 @@ test("regression: importing runtime host does not install process-global crash h
   assert.equal(process.listenerCount("uncaughtException"), before);
 });
 
-test("regression: runtime host binds MARKARTLAND_HOST for remote deployments but keeps health checks and origin on loopback（2026-09-05；start-web silently bound 127.0.0.1 on a remote server despite MARKARTLAND_HOST=0.0.0.0 being set, because it never read the variable — matching scripts/next-serve.mjs, which does）", async () => {
+test("regression: runtime host binds MUVKA_HOST for remote deployments but keeps health checks and origin on loopback（2026-09-05；start-web silently bound 127.0.0.1 on a remote server despite MUVKA_HOST=0.0.0.0 being set, because it never read the variable — matching scripts/next-serve.mjs, which does）", async () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
   mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
   writeFileSync(layout.nextBin, "");
-  const previousHost = process.env.MARKARTLAND_HOST;
-  process.env.MARKARTLAND_HOST = "0.0.0.0";
+  const previousHost = process.env.MUVKA_HOST;
+  process.env.MUVKA_HOST = "0.0.0.0";
   try {
     let spawnedArgs;
     const runtime = await startRuntime(
@@ -147,29 +174,28 @@ test("regression: runtime host binds MARKARTLAND_HOST for remote deployments but
           return { exitCode: null, stdout: { on() {} }, stderr: { on() {} } };
         },
         fetchImpl: async () =>
-          new Response(
-            JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "t" }),
-            { status: 200 },
-          ),
+          new Response(JSON.stringify({ product: "muvka", version: PACKAGE_VERSION, token: "t" }), {
+            status: 200,
+          }),
       },
     );
     assert.deepEqual(spawnedArgs.slice(2, 4), ["-H", "0.0.0.0"]);
     assert.equal(runtime.origin, "http://127.0.0.1:4520");
   } finally {
-    if (previousHost === undefined) Reflect.deleteProperty(process.env, "MARKARTLAND_HOST");
-    else process.env.MARKARTLAND_HOST = previousHost;
+    if (previousHost === undefined) Reflect.deleteProperty(process.env, "MUVKA_HOST");
+    else process.env.MUVKA_HOST = previousHost;
   }
 });
 
-test("runtime host defaults to loopback when MARKARTLAND_HOST is unset", async () => {
+test("runtime host defaults to loopback when MUVKA_HOST is unset", async () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
   mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
   writeFileSync(layout.nextBin, "");
-  const previousHost = process.env.MARKARTLAND_HOST;
-  Reflect.deleteProperty(process.env, "MARKARTLAND_HOST");
+  const previousHost = process.env.MUVKA_HOST;
+  Reflect.deleteProperty(process.env, "MUVKA_HOST");
   try {
     let spawnedArgs;
     await startRuntime(
@@ -181,15 +207,14 @@ test("runtime host defaults to loopback when MARKARTLAND_HOST is unset", async (
           return { exitCode: null, stdout: { on() {} }, stderr: { on() {} } };
         },
         fetchImpl: async () =>
-          new Response(
-            JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "t" }),
-            { status: 200 },
-          ),
+          new Response(JSON.stringify({ product: "muvka", version: PACKAGE_VERSION, token: "t" }), {
+            status: 200,
+          }),
       },
     );
     assert.deepEqual(spawnedArgs.slice(2, 4), ["-H", "127.0.0.1"]);
   } finally {
-    if (previousHost !== undefined) process.env.MARKARTLAND_HOST = previousHost;
+    if (previousHost !== undefined) process.env.MUVKA_HOST = previousHost;
   }
 });
 
@@ -225,7 +250,7 @@ test("runtime host keeps the lock when persisted process termination fails", asy
 
 test("missing Next resources release the owned startup lock without attempting installation", async () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-missing-"));
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: root } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: root } });
   const instance = await acquireRuntimeInstance(layout);
   assert.ok(existsSync(layout.lockPath));
   await assert.rejects(startRuntime(layout, instance), /resource missing/);
@@ -244,7 +269,7 @@ test("spawn ENOENT is reported and releases the reserved runtime lock", async ()
   const root = mkdtempSync(join(tmpdir(), "runtime-spawn-"));
   const layout = resolveRuntimeLayout({
     root,
-    env: { MARKARTLAND_DATA_DIR: root, MARKARTLAND_RUNTIME_NODE: join(root, "missing-node.exe") },
+    env: { MUVKA_DATA_DIR: root, MUVKA_RUNTIME_NODE: join(root, "missing-node.exe") },
   });
   mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
   writeFileSync(layout.nextBin, "");
@@ -262,21 +287,21 @@ test("serving lock check returns the lock only while its pid is alive", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-serving-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
-  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const layout = resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
   assert.equal(findServingRuntimeLock(layout), null);
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4520, token: "trusted" }),
   );
   assert.deepEqual(findServingRuntimeLock(layout), {
-    product: "markartland",
+    product: "muvka",
     pid: process.pid,
     port: 4520,
     token: "trusted",
   });
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: 3999999, port: 4520, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: 3999999, port: 4520, token: "trusted" }),
   );
   assert.equal(findServingRuntimeLock(layout), null);
   writeFileSync(
@@ -293,20 +318,20 @@ function reuseLayout(prefix) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
-  return resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  return resolveRuntimeLayout({ root, env: { MUVKA_DATA_DIR: dataRoot } });
 }
 
 /** 造健康响应工厂；版本或 token 给别的值即可测「不复用」与「旧版本标 stale」。 */
 const healthy =
   (version = PACKAGE_VERSION, token = "trusted") =>
   async () =>
-    new Response(JSON.stringify({ product: "markartland", version, token }), { status: 200 });
+    new Response(JSON.stringify({ product: "muvka", version, token }), { status: 200 });
 
 test("regression: a second launch waits for a starting first launch, then reuses it（2026-09-24）", async () => {
   const layout = reuseLayout("runtime-wait-");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 0, token: "starting" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 0, token: "starting" }),
   );
   let waited = 0;
   let announced = 0;
@@ -322,7 +347,7 @@ test("regression: a second launch waits for a starting first launch, then reuses
         writeFileSync(
           layout.lockPath,
           JSON.stringify({
-            product: "markartland",
+            product: "muvka",
             pid: process.pid,
             port: 4600,
             token: "trusted",
@@ -340,7 +365,7 @@ test("an older running version is reused and flagged stale instead of failing", 
   const layout = reuseLayout("runtime-stale-");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4567, token: "trusted" }),
   );
   const instance = await findReusableRuntime(layout, { fetchImpl: healthy("0.0.1") });
   assert.equal(instance.kind, "reused");
@@ -351,7 +376,7 @@ test("a slow first health answer is retried before reuse is refused", async () =
   const layout = reuseLayout("runtime-retry-");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 4567, token: "trusted" }),
   );
   let calls = 0;
   const instance = await findReusableRuntime(layout, {
@@ -370,7 +395,7 @@ test("a lock left by a dead process is cleared and a new instance is reserved", 
   const layout = reuseLayout("runtime-dead-");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: 2147483646, port: 4567, token: "trusted" }),
+    JSON.stringify({ product: "muvka", pid: 2147483646, port: 4567, token: "trusted" }),
   );
   assert.equal(await findReusableRuntime(layout), null);
   assert.equal(existsSync(layout.lockPath), false);
@@ -384,7 +409,7 @@ test("a startup that never finishes ends the wait with a clear message", async (
   const layout = reuseLayout("runtime-timeout-");
   writeFileSync(
     layout.lockPath,
-    JSON.stringify({ product: "markartland", pid: process.pid, port: 0, token: "starting" }),
+    JSON.stringify({ product: "muvka", pid: process.pid, port: 0, token: "starting" }),
   );
   let clock = 0;
   await assert.rejects(
@@ -397,4 +422,85 @@ test("a startup that never finishes ends the wait with a clear message", async (
     }),
     /still starting/,
   );
+});
+
+// 回归来源：docs/fixlog/2026-10-20-runtime-lock-startup.md。
+// 外层进程负责超时，避免锁预约同步空转时连测试自己的定时器也无法触发。
+test("regression: invalid runtime locks cannot hang desktop startup（2026-10-20）", async (t) => {
+  const moduleUrl = new URL("./runtime-host.mjs", import.meta.url).href;
+  const fixtures = [
+    [
+      "old product",
+      JSON.stringify({
+        product: "markartland",
+        pid: process.pid,
+        port: 4520,
+        token: "private-lock-token",
+      }),
+    ],
+    ["damaged JSON", "{broken"],
+    ["missing fields", JSON.stringify({ product: "muvka", token: "private-lock-token" })],
+    ["null", "null"],
+    ["unreadable lock", null],
+  ];
+  for (const [name, contents] of fixtures) {
+    await t.test(name, () => {
+      const root = mkdtempSync(join(tmpdir(), "runtime-invalid-"));
+      try {
+        const lockPath = join(root, "runtime-host.json");
+        if (contents === null) mkdirSync(lockPath);
+        else writeFileSync(lockPath, contents);
+        const script = `
+          const { acquireRuntimeInstance, resolveRuntimeLayout } = await import(${JSON.stringify(moduleUrl)});
+          const layout = resolveRuntimeLayout({ env: { MUVKA_DATA_DIR: process.argv[1] } });
+          try {
+            await acquireRuntimeInstance(layout);
+            console.error("unexpected reservation");
+            process.exitCode = 2;
+          } catch (error) {
+            console.log(error.message);
+          }
+        `;
+        const result = spawnSync(
+          process.execPath,
+          ["--input-type=module", "--eval", script, root],
+          {
+            encoding: "utf8",
+            timeout: 2000,
+            windowsHide: true,
+          },
+        );
+        assert.equal(
+          result.error,
+          undefined,
+          "startup must finish without starving its event loop",
+        );
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /runtime lock/i);
+        assert.ok(result.stdout.includes(lockPath));
+        assert.doesNotMatch(result.stdout + result.stderr, /private-lock-token/);
+        if (contents === null) assert.ok(existsSync(lockPath));
+        else assert.equal(readFileSync(lockPath, "utf8"), contents);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test("an explicitly archived invalid lock permits a fresh reservation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-archived-"));
+  try {
+    const layout = resolveRuntimeLayout({ env: { MUVKA_DATA_DIR: root } });
+    const contents = JSON.stringify({ product: "other", pid: process.pid, port: 4520 });
+    writeFileSync(layout.lockPath, contents);
+    renameSync(layout.lockPath, join(root, "runtime-host.backup.json"));
+    const instance = await acquireRuntimeInstance(layout, { port: 0 });
+    assert.equal(instance.kind, "new");
+    releaseRuntimeReservation(layout, instance);
+    assert.equal(existsSync(layout.lockPath), false);
+    assert.equal(readFileSync(join(root, "runtime-host.backup.json"), "utf8"), contents);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

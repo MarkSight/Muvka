@@ -1,4 +1,4 @@
-import type { TaskRow } from "@markartland/tasks";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { addTaskSubmission, emptyTaskSubmission } from "./taskSubmission";
 

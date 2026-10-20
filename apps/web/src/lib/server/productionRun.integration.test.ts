@@ -26,12 +26,12 @@ import {
   runMigrations,
   tasks,
   users,
-} from "@markartland/db";
-import { GeneratedMediaSchema, productionOk } from "@markartland/shared";
-import type { CreativePlan } from "@markartland/shared";
-import { now } from "@markartland/shared";
-import type { ProductionServices } from "@markartland/shared";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { GeneratedMediaSchema, productionOk } from "@muvka/shared";
+import type { CreativePlan } from "@muvka/shared";
+import { now } from "@muvka/shared";
+import type { ProductionServices } from "@muvka/shared";
+import { TaskCenter } from "@muvka/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import { createOperationContext } from "./dataObjects/contracts";
@@ -1054,11 +1054,11 @@ describe("D-006 production 取消贯通与远端 receipt", () => {
 
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "d006-receipt-"));
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    process.env.MUVKA_DATA_DIR = dataDir;
   });
 
   afterEach(() => {
-    delete process.env.MARKARTLAND_DATA_DIR;
+    delete process.env.MUVKA_DATA_DIR;
     rmSync(dataDir, { recursive: true, force: true });
   });
 

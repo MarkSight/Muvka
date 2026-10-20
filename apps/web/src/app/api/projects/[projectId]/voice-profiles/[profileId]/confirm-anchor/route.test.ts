@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MarkArtLandDb, assets, voiceProfiles } from "@markartland/db";
+import { type MuvkaDb, assets, voiceProfiles } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,7 +40,7 @@ const GOOD_QA = {
   truePeakDb: -3,
   leadingSilenceMs: 0,
 };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function addAnchorCandidate(profileId: string, qa = GOOD_QA, projectId = "prj_1") {
   mkdirSync(join(dataRoot, "storage", "audio"), { recursive: true });
@@ -58,7 +58,7 @@ function addAnchorCandidate(profileId: string, qa = GOOD_QA, projectId = "prj_1"
 
 describe("POST voice-profiles/[profileId]/confirm-anchor", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

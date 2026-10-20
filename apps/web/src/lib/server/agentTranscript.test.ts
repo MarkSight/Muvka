@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@markartland/agent";
+import type { SessionEvent } from "@muvka/agent";
 import { describe, expect, it } from "vitest";
 import {
   beginAgentTranscriptTurn,

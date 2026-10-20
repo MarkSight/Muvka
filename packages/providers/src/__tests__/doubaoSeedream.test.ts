@@ -1,4 +1,4 @@
-import type { ProviderConfig } from "@markartland/shared";
+import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { checkConnection } from "../status.js";

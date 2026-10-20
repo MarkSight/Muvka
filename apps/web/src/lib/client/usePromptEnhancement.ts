@@ -17,8 +17,8 @@
 
 import type { GenerationBarSubmission } from "@/components/GenerationBar";
 import { api } from "@/lib/api";
-import type { PromptTargetKind } from "@markartland/shared";
-import { joinNegativeSegment } from "@markartland/shared";
+import type { PromptTargetKind } from "@muvka/shared";
+import { joinNegativeSegment } from "@muvka/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { pushHistory } from "./genBarHistory";

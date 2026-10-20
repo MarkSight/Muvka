@@ -10,7 +10,7 @@
  *   2. 同样输入必得同样输出；`endPose` 非空且运镜为 `static` 时只报冲突、不改写 `cameraMovement`。
  * 单位：舞台坐标 `x`/`y`、`heightM` 为米（原点在舞台中心），`facingDeg` 为度。
  */
-import type { BlockingCamera, CameraMovement, StoryboardBlocking } from "@markartland/shared";
+import type { BlockingCamera, CameraMovement, StoryboardBlocking } from "@muvka/shared";
 
 /** 运镜强度档位；与 `CameraMovement` 一起决定提示词里的运镜描述。 */
 export type CameraIntensity = "low" | "medium" | "high";

@@ -12,7 +12,7 @@
  * 来源：D-020、D-027；契约实现在 `packages/providers/src/comfy.ts`。
  */
 import { readFileSync } from "node:fs";
-import { type GenerationIntent, GenerationIntentSchema } from "@markartland/shared";
+import { type GenerationIntent, GenerationIntentSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type ComfyGraph,

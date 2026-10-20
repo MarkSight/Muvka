@@ -15,7 +15,7 @@
  * 注释里不得出现调用形态的表写入。
  * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-023/D-024/D-025）
  */
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   creationScopes,
   generationAttempts,
@@ -24,8 +24,8 @@ import {
   generationRequests,
   mediaAssetMemberships,
   mediaAssetVersions,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { appendGenerationEvent } from "./generationRequestCommands.js";
 
@@ -80,7 +80,7 @@ export interface MediaVersionRow {
  * 未命中才插入新行，`reused: false`。版本行此后不再被改写。
  */
 export function materializeMediaVersion(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: MaterializeMediaVersionInput,
 ): MediaVersionRow {
   const existing = db
@@ -161,7 +161,7 @@ export type GenerationOutputResult =
  * （或槽位已终态），调用方必须放弃本次执行。
  */
 export function claimGenerationOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { requestId: string; attemptId: string; ordinal: number },
 ): boolean {
   return (
@@ -189,7 +189,7 @@ export function claimGenerationOutput(
  * `version_not_found`。写入与 `candidate` 事件在同一事务内完成。
  */
 export function completeGenerationOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     requestId: string;
     attemptId: string;
@@ -253,7 +253,7 @@ export function completeGenerationOutput(
  * 失败原因截断到 500 字后存库并随 `partial` 事件发出。
  */
 export function failGenerationOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { requestId: string; attemptId: string; ordinal: number; reason: string },
 ): { ok: true } | { ok: false; kind: "output_not_found" | "output_terminal" } {
   return db.transaction(() => {
@@ -321,7 +321,7 @@ const ATTEMPT_EVENT_BY_STATE: Record<string, string> = {
  * 成功后的请求状态由 {@link settleGenerationRequestOutputs} 按输出聚合决定。
  */
 export function transitionGenerationAttempt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   attemptId: string,
   transition: AttemptTransition,
 ): { ok: true } | { ok: false; kind: "attempt_not_found" | "attempt_terminal" } {
@@ -425,7 +425,7 @@ export function transitionGenerationAttempt(
  * 定案」的那一个。结果交付/槽位定案后立即清掉，恢复路径才能用「回执非空 + 唯一 materializing 槽位」
  * 精确配对，不会把旧作业的结果错交给新槽位，也不会把已交付的作业再轮询一遍。终态 attempt 不改。
  */
-export function clearGenerationAttemptRemoteJob(db: MarkArtLandDb, attemptId: string): void {
+export function clearGenerationAttemptRemoteJob(db: MuvkaDb, attemptId: string): void {
   db.update(generationAttempts)
     .set({ remoteJobId: null, updatedAt: now() })
     .where(eq(generationAttempts.id, attemptId))
@@ -440,7 +440,7 @@ export function clearGenerationAttemptRemoteJob(db: MarkArtLandDb, attemptId: st
  * `quarantined` 计入失败。
  */
 export function settleGenerationRequestOutputs(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   requestId: string,
 ): { succeeded: number; failed: number; total: number } {
   return db.transaction(() => {
@@ -510,7 +510,7 @@ export type MembershipResult =
  * 范围或版本不存在分别返回 `scope_not_found` / `version_not_found`。
  */
 export function ensureScopeMembership(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     scopeId: string;
     mediaVersionId: string;
@@ -577,7 +577,7 @@ export function ensureScopeMembership(
  * 已是 `removed` 时按幂等成功返回 `removed: false`；没有 membership 行返回 `membership_not_found`。
  */
 export function removeScopeMembership(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { scopeId: string; mediaVersionId: string },
 ): { ok: true; removed: boolean } | { ok: false; kind: "membership_not_found" } {
   const existing = db
@@ -601,7 +601,7 @@ export function removeScopeMembership(
 }
 
 /** 取项目的创建范围 id；项目没有范围行时返回 null（调用方按「无项目范围」处理）。 */
-export function projectScopeIdForProject(db: MarkArtLandDb, projectId: string): string | null {
+export function projectScopeIdForProject(db: MuvkaDb, projectId: string): string | null {
   const scope = db
     .select({ id: creationScopes.id })
     .from(creationScopes)

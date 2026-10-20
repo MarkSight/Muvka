@@ -15,7 +15,7 @@
  * 只上报选择，fork 语义由父级决定。
  */
 
-import type { CreationScopeSelection } from "@markartland/shared";
+import type { CreationScopeSelection } from "@muvka/shared";
 
 /** 项目架上一张项目卡片所需的数据（由 shell 备好）。 */
 export interface ScopeShelfProject {

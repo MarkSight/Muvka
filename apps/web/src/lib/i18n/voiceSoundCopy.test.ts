@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIAGNOSTIC_CODES, knownDiagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import { BUILTIN_SOUND_RECIPES } from "@/lib/server/soundLibrary/builtinRecipes";
-import { MUSIC_BUCKET_IDS, SOUND_EFFECT_CATEGORIES } from "@markartland/shared";
+import { MUSIC_BUCKET_IDS, SOUND_EFFECT_CATEGORIES } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES, type Dict, type Locale } from "./dictionaries";
 import type { Glossary } from "./glossaryRules";

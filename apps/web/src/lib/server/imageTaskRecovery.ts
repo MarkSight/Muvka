@@ -3,9 +3,9 @@
  * 受理事实由既有任务诊断 owner 持久化，失败候选尾标补充定位；不新增任务/媒体表。
  * 被 diagnosticCodeRegistry.test.ts 按源码文本扫描。
  */
-import { type MarkArtLandDb, mediaCandidates, tasks } from "@markartland/db";
-import { isAsyncJobSubmissionRejected } from "@markartland/providers";
-import { type TaskRow, recordTaskOutputDiagnostic } from "@markartland/tasks";
+import { type MuvkaDb, mediaCandidates, tasks } from "@muvka/db";
+import { isAsyncJobSubmissionRejected } from "@muvka/providers";
+import { type TaskRow, recordTaskOutputDiagnostic } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { comfySubmissionClass, isUndeliveredSubmission } from "./comfySubmissionError";
 
@@ -16,7 +16,7 @@ function taskMarker(taskId: string): string {
 
 /** 先检查任务受理事实，再查同任务失败候选；两处都没有记录才进入正常准入。 */
 export function imageTaskRetryBlock(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   input: { projectId: string; taskId: string; targetKind: string; targetId: string },
 ): Error | null {
   const row = db
@@ -124,7 +124,7 @@ function safeHint(raw: string): string {
  * accepted/produced 写入失败时前一条事实仍在，不能因失败候选表不可写而丢掉防重提证据。
  */
 export function recordImageTaskProgress(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   phase: "dispatching" | "accepted" | "produced" | "completed" | "not_accepted",
   receipt: { remoteJobId?: string; resultRef?: string } = {},

@@ -6,7 +6,7 @@
  * 本模块只读数据库，不读文件系统，也不决定 Data Root 的位置。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   creationScopes,
   derivedAssets,
@@ -19,7 +19,7 @@ import {
   storyboards,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq, inArray, like, or } from "drizzle-orm";
 
 /** 闭区间字节范围，单位 bytes，首尾都含；`end` 已按文件大小裁过。 */
@@ -28,7 +28,7 @@ export type ByteRange = { start: number; end: number };
 /**
  * 纯路径形状判定：生成媒体（`storage/` 前缀）或本项目自己的上传目录，不代表读取权限。
  *
- * 别的项目上传、Data Root 根下的非媒体文件（例如 `markartland.sqlite`）都返回 false。
+ * 别的项目上传、Data Root 根下的非媒体文件（例如 `muvka.sqlite`）都返回 false。
  * 只做前缀比较，不解析路径；真实路径与符号链接校验由 `resolveLocalMedia` 负责。
  */
 export function isProjectMediaRef(dataRef: string, projectId: string): boolean {
@@ -45,7 +45,7 @@ export function deliverySidecarRefs(outputRef: string): { srt: string; credits: 
 }
 
 /** 本项目交付成片（时间线 / 合集产物）的外挂文件：只有与某个成片同名的 srt / 署名文件才算。 */
-function isDeliverySidecar(db: MarkArtLandDb, projectId: string, dataRef: string): boolean {
+function isDeliverySidecar(db: MuvkaDb, projectId: string, dataRef: string): boolean {
   return db
     .select({ file: mediaCandidates.filePath })
     .from(mediaCandidates)
@@ -72,7 +72,7 @@ function isDeliverySidecar(db: MarkArtLandDb, projectId: string, dataRef: string
 
 /** 已解析 realpath 的规范 data ref；用户身份必须来自 requireProject 等可信服务端上下文。 */
 export function canReadProjectMediaRef(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     dataRef: string;
     projectId: string;
@@ -157,7 +157,7 @@ function sameRef(value: string | null | undefined, dataRef: string): boolean {
 }
 
 /** 旧模型的媒体列：与项目媒体删除预览同口径；不把任意 JSON/文本当成访问授权。 */
-function legacyProjectRefs(db: MarkArtLandDb, projectId: string): (string | null)[] {
+function legacyProjectRefs(db: MuvkaDb, projectId: string): (string | null)[] {
   return [
     ...db
       .select({

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { chapters, createDb, novels, projects, runMigrations, users } from "@markartland/db";
+import { chapters, createDb, novels, projects, runMigrations, users } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ db: undefined as ReturnType<typeof createDb> | undefined }));

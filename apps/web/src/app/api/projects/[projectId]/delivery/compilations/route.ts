@@ -17,7 +17,7 @@ import {
 import { domainFailureResponse } from "@/lib/server/domainFailureResponse";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

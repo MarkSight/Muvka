@@ -27,9 +27,9 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // 夹具用完整注册表（与生产提交路由同一份）：configA 文生图退役后，这里模拟的
@@ -176,7 +176,7 @@ describe("regression: creation batch and cancellation lifecycle (2026-09-21)", (
   let dataDir: string;
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "creation-batch-"));
-    vi.stubEnv("MARKARTLAND_DATA_DIR", dataDir);
+    vi.stubEnv("MUVKA_DATA_DIR", dataDir);
   });
   afterEach(() => {
     vi.unstubAllGlobals();

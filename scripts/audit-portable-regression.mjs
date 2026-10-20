@@ -9,8 +9,8 @@ import { assertInside, assertPortableTreeHasNoLinks } from "./package-portable.m
 assert.equal(process.platform, "win32");
 const root = resolve(".");
 const release = join(root, "release");
-const original = join(release, "MarkArtLand-Trial-Windows-x64");
-const moved = join(release, `MarkArtLand-Trial-Windows-x64-audit-moved-${process.pid}`);
+const original = join(release, "Muvka-Trial-Windows-x64");
+const moved = join(release, `Muvka-Trial-Windows-x64-audit-moved-${process.pid}`);
 assertInside(release, original);
 assertInside(release, moved);
 assert.ok(existsSync(original), "build package:portable first");
@@ -18,13 +18,13 @@ assert.ok(!existsSync(moved), "move target must be fresh");
 const dataRoot = mkdtempSync(join(root, ".tmp/portable-runtime-audit-"));
 const env = {
   ...process.env,
-  MARKARTLAND_DATA_DIR: dataRoot,
-  MARKARTLAND_BOOTSTRAP_CONFIG: join(dataRoot, "isolated-bootstrap.json"),
-  MARKARTLAND_NO_BROWSER: "1",
-  MARKARTLAND_HOST: "127.0.0.1",
-  MARKARTLAND_DEPLOYMENT: "local",
+  MUVKA_DATA_DIR: dataRoot,
+  MUVKA_BOOTSTRAP_CONFIG: join(dataRoot, "isolated-bootstrap.json"),
+  MUVKA_NO_BROWSER: "1",
+  MUVKA_HOST: "127.0.0.1",
+  MUVKA_DEPLOYMENT: "local",
 };
-env.MARKARTLAND_NEXT_DIST_DIR = undefined;
+env.MUVKA_NEXT_DIST_DIR = undefined;
 const requireWeb = createRequire(join(root, "apps/web/package.json"));
 const { chromium } = requireWeb("@playwright/test");
 const results = [];
@@ -54,14 +54,10 @@ async function start(pkg) {
     output += bytes;
   });
   const deadline = Date.now() + 45000;
-  while (
-    !output.includes("MARKARTLAND_READY ") &&
-    child.exitCode === null &&
-    Date.now() < deadline
-  ) {
+  while (!output.includes("MUVKA_READY ") && child.exitCode === null && Date.now() < deadline) {
     await new Promise((done) => setTimeout(done, 100));
   }
-  const match = /MARKARTLAND_READY (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
+  const match = /MUVKA_READY (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
   if (!match) {
     killOwnProcess(child);
     throw new Error(`portable startup failed: ${output.slice(-1200)}`);
@@ -81,7 +77,7 @@ async function check(pkg, label) {
       const requireWeb=createRequire(${JSON.stringify(join(pkg, "app/apps/web/package.json"))});
       const Database=requireWeb('better-sqlite3');const db=new Database(':memory:');
       assert.equal(db.prepare('select 7 as result').get().result,7);db.close();
-      const shared=await import(pathToFileURL(requireWeb.resolve('@markartland/shared')).href);
+      const shared=await import(pathToFileURL(requireWeb.resolve('@muvka/shared')).href);
       assert.equal(typeof shared.newId,'function');
       const sharp=requireWeb('sharp');assert.equal(sharp.versions.sharp,'0.35.4');
       console.log('SQLITE_WORKSPACE_SHARP_OK');`,
@@ -96,11 +92,11 @@ async function check(pkg, label) {
   try {
     const lock = JSON.parse(readFileSync(join(dataRoot, "runtime-host.json"), "utf8"));
     const health = await fetch(`${runtime.origin}/api/runtime/health`, {
-      headers: { "x-markartland-runtime-token": lock.token },
+      headers: { "x-muvka-runtime-token": lock.token },
     });
     assert.equal(health.status, 200);
     const body = await health.json();
-    assert.equal(body.product, "markartland");
+    assert.equal(body.product, "muvka");
     assert.equal(body.version, "0.2.74");
     second = await start(pkg);
     assert.equal(second.origin, runtime.origin);
@@ -112,7 +108,7 @@ async function check(pkg, label) {
     const page = await browser.newPage();
     const response = await page.goto(runtime.origin, { waitUntil: "networkidle" });
     assert.ok(response?.ok());
-    assert.match(await page.title(), /MarkArtLand/i);
+    assert.match(await page.title(), /Muvka/i);
     results.push({
       label,
       native: "PASS",

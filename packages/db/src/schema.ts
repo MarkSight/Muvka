@@ -35,8 +35,8 @@ import type {
   StoryboardBlocking,
   VoiceProfileConsent,
   VoiceProfileQa,
-} from "@markartland/shared";
-import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
+} from "@muvka/shared";
+import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,

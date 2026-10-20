@@ -16,7 +16,7 @@
  * 同构：解析侧只做形状校验，字段语义校验在恢复流程里做。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   episodeProductionWorkspaces,
   scriptEpisodes,
   storyboardAssets,
@@ -24,7 +24,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 /** `versionSnapshots.objectKind` 前缀；完整 kind 是前缀 + 剧集 id，用来聚合同一集的快照。 */
@@ -68,7 +68,7 @@ export function episodeRevisionObjectKind(episodeId: string): string {
  * 行顺序由各查询的 `orderBy` 决定，这是 diff 与文本比对稳定的前提。
  */
 export function serializeEpisodeRevision(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   episodeId: string,
 ): EpisodeRevisionSnapshot | null {

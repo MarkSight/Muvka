@@ -49,8 +49,8 @@ import {
   DEFAULT_NOVEL_TARGET_CHAPTERS,
   NOVEL_PROJECT_PREFILL_VERSION,
   UNTITLED_NOVEL,
-} from "@markartland/shared";
-import { isActiveGenerationState } from "@markartland/shared/enums";
+} from "@muvka/shared";
+import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";

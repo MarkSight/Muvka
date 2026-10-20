@@ -5,7 +5,7 @@
  * 边界：只处理配方数组本身；工作区行的落库由命令层负责。
  */
 
-import { type ClipBrief, ClipBriefSchema } from "@markartland/shared";
+import { type ClipBrief, ClipBriefSchema } from "@muvka/shared";
 
 /**
  * 从工作区的 `structured.rows` 解析配方行，只返回通过 `ClipBriefSchema` 的行。

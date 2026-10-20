@@ -6,6 +6,7 @@
  * 数据通道：PATCH `/api/projects/{projectId}/assets/{assetId}` 保存手改提示词、POST
  * `/api/projects/{projectId}/assets/generate` 派发任务（都在 `assetCardProcessingAction` 里）；
  * 可选 `model` prop 由调用方面板（制作页资产清单）传入显式图像模型 ref，与批量生成同源。
+ * 编辑态的独立提示词候选归 `AssetPromptRegenerator`，采用只回填草稿，保存与出图仍经原通道。
  * 成功后失效 `assets`、`episode-assets`、`tasks` 三个查询键——这三个键的 owner 是资产页与生产页，
  * 本组件只按约定触发失效，不改它们的取数方式。
  * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度由页面轮询后经 props 传入。
@@ -26,6 +27,7 @@ import {
   type AssetProcessingRequest,
   runAssetCardProcessing,
 } from "@/components/assetCardProcessingAction";
+import { AssetPromptRegenerator } from "@/components/assets/AssetPromptRegenerator";
 import { requestJson } from "@/lib/api";
 import {
   acknowledgeEpisodeContinuity,
@@ -82,6 +84,7 @@ export function AssetCardProcessing({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const [editing, setEditing] = useState(false);
+  const [promptBusy, setPromptBusy] = useState(false);
   const [draft, setDraft] = useState(asset.prompt);
   const [failureText, setFailureText] = useState<string | null>(null);
 
@@ -103,10 +106,10 @@ export function AssetCardProcessing({
    */
   const requestAssetGenerate: AssetProcessingRequest = async (path, options) => {
     const result = await requestJson<
-      unknown,
+      { failures?: TaskSubmissionFailure[] },
       { error?: string; failures?: TaskSubmissionFailure[] }
     >(path, options);
-    if (result.ok) return { failures: [] };
+    if (result.ok) return { failures: result.data?.failures ?? [] };
     const { failure } = result;
     if (failure.status === 409 && failure.body?.failures?.length) {
       return { failures: failure.body.failures };
@@ -128,6 +131,7 @@ export function AssetCardProcessing({
    */
   const runProcess = async (input: AssetProcessingInput) => {
     let submitFailed = false;
+    let submitError: string | null = null;
     const { failures } = await submitWithContinuityConfirmation(
       async (confirmed) => {
         try {
@@ -138,21 +142,23 @@ export function AssetCardProcessing({
         } catch (error) {
           // 非准入类失败（PATCH 被拒、网络、未配模型）没有可确认的失败项，就地说明。
           submitFailed = true;
-          setFailureText(taskSubmissionErrorMessage(error, t));
+          submitError = taskSubmissionErrorMessage(error, t);
           return [];
         }
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },
       (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
     );
     setFailureText(
-      failures.length === 0
-        ? null
-        : failures.map((failure) => failureMessageForLocale(failure, t)).join("\n"),
+      submitError ??
+        (failures.length === 0
+          ? null
+          : failures.map((failure) => failureMessageForLocale(failure, t)).join("\n")),
     );
     return { failures, submitFailed };
   };
@@ -162,14 +168,14 @@ export function AssetCardProcessing({
     activeLabel: t.generating,
     submittingLabel: t.generating,
     active,
-    submitting: process.isPending,
+    submitting: process.isPending || promptBusy,
   });
   const generateState = taskButtonState({
     label: t.generateImage,
     activeLabel: t.generating,
     submittingLabel: t.generating,
     active,
-    submitting: process.isPending,
+    submitting: process.isPending || promptBusy,
   });
 
   const startEdit = () => {
@@ -178,9 +184,9 @@ export function AssetCardProcessing({
   };
 
   const saveAndRegenerate = async () => {
-    const { submitFailed } = await runProcess({ prompt: draft, promptMode: "reuse" });
-    // 提示词都没存下来就不退出编辑态，免得用户以为已经存上了。
-    if (!submitFailed) setEditing(false);
+    const { submitFailed, failures } = await runProcess({ prompt: draft, promptMode: "reuse" });
+    // 传输失败、准入拒绝或取消确认都保留草稿，只有成功派发才退出编辑。
+    if (!submitFailed && failures.length === 0) setEditing(false);
   };
 
   return (
@@ -193,6 +199,7 @@ export function AssetCardProcessing({
             type="button"
             className="btn-ghost px-1.5 py-1 text-12"
             title={t.editPrompt}
+            disabled={process.isPending || promptBusy}
             onClick={editing ? () => setEditing(false) : startEdit}
           >
             <Pencil size={13} />
@@ -202,7 +209,9 @@ export function AssetCardProcessing({
             className="btn-ghost px-1.5 py-1 text-12"
             title={regenerateState.label}
             disabled={regenerateState.disabled}
-            onClick={() => void runProcess({ promptMode: "regenerate" })}
+            onClick={() =>
+              void (editing ? saveAndRegenerate() : runProcess({ promptMode: "regenerate" }))
+            }
           >
             {regenerateState.busy ? (
               <Loader2 size={13} className="animate-spin" />
@@ -215,7 +224,9 @@ export function AssetCardProcessing({
             className="btn-ghost px-2 py-1 text-12"
             title={generateState.label}
             disabled={generateState.disabled}
-            onClick={() => void runProcess({ promptMode: "reuse" })}
+            onClick={() =>
+              void (editing ? saveAndRegenerate() : runProcess({ promptMode: "reuse" }))
+            }
           >
             {generateState.busy ? <Loader2 size={13} className="animate-spin" /> : "▶"}
           </button>
@@ -238,6 +249,14 @@ export function AssetCardProcessing({
 
       {editing ? (
         <div className="space-y-1">
+          <AssetPromptRegenerator
+            projectId={projectId}
+            assetId={asset.id}
+            hasPrompt={Boolean(asset.prompt.trim())}
+            disabled={active || process.isPending}
+            onApply={setDraft}
+            onBusyChange={setPromptBusy}
+          />
           <MentionTextarea
             projectId={projectId}
             className="input min-h-16 w-full resize-y font-mono text-11"
@@ -262,6 +281,7 @@ export function AssetCardProcessing({
             <button
               type="button"
               className="btn-ghost flex items-center gap-1 px-2 py-1 text-12"
+              disabled={process.isPending || promptBusy}
               onClick={() => setEditing(false)}
             >
               <X size={12} />

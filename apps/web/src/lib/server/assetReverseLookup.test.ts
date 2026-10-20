@@ -21,7 +21,7 @@ import {
   users,
   videoTrackReferences,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveAssetReferences as lookup } from "./assetReverseLookup";

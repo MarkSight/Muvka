@@ -14,7 +14,7 @@ import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { readCreativePlan } from "@/lib/server/dataObjects/creativePlanCommands";
 import { requireProject } from "@/lib/server/guard";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import { PlanScenarioSchema } from "@markartland/shared";
+import { PlanScenarioSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

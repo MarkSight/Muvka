@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createMiniMax } from "@ai-sdk/minimax";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import type { LanguageModel } from "ai";
 import { providerBaseUrl } from "./baseUrl.js";
 import { specializeDefForModel } from "./specialize.js";

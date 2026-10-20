@@ -19,7 +19,7 @@
  */
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import type { WorkflowSearchItem, WorkflowSearchResult } from "@markartland/shared";
+import type { WorkflowSearchItem, WorkflowSearchResult } from "@muvka/shared";
 import { ArrowDown, ArrowUp, Command, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";

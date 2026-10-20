@@ -10,11 +10,11 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/MarkSight/MarkArtLand.git
-cd MarkArtLand
+git clone https://github.com/MarkSight/Muvka.git
+cd Muvka
 corepack prepare pnpm@10.34.5 --activate   # 显式准备包管理器，启动器禁止 Corepack 隐式联网
-node scripts/markartland.mjs install        # 按锁文件准备缓存、离线安装与构建
-pnpm --filter @markartland/web dev          # http://127.0.0.1:4520
+node scripts/muvka.mjs install        # 按锁文件准备缓存、离线安装与构建
+pnpm --filter @muvka/web dev          # http://127.0.0.1:4520
 ```
 
 ## 项目结构
@@ -24,6 +24,6 @@ pnpm --filter @markartland/web dev          # http://127.0.0.1:4520
 ## 分支与提交
 
 - `main` 是唯一真相；所有改动在 `work/*` 分支上开发，经 PR squash 合并。
-- 提交一律用启动器：`node scripts/markartland.mjs submit-merge`（或一键菜单「提交当前工作到 main」），它负责 rebase、`pnpm validate`、PR 与合并。
+- 提交一律用启动器：`node scripts/muvka.mjs submit-merge`（或一键菜单「提交当前工作到 main」），它负责 rebase、`pnpm validate`、PR 与合并。
 - 本仓不运行 CI，commit 与 PR 标题带 `[skip ci]`；合入前唯一门禁是本机 `pnpm validate`。
 - 流程细节见 [docs/dev-rules/development-workflow.md](docs/dev-rules/development-workflow.md) 与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。

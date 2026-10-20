@@ -1,7 +1,7 @@
 /**
  * 分镜结构化音效 → 混音 cue 清单（D-415）：给每条音效补上层与排布方式，并报告词表外与库里缺货的情况。
  *
- * 纯函数：不读库、不调用 LLM；类别词表来自 `@markartland/shared` 的 `SOUND_EFFECT_CATEGORIES`，
+ * 纯函数：不读库、不调用 LLM；类别词表来自 `@muvka/shared` 的 `SOUND_EFFECT_CATEGORIES`，
  * 分镜写 `other` 即「词表未覆盖」，在这里报 `sfx_unmapped`，由人补词表而不是运行时猜。
  */
 import {
@@ -11,7 +11,7 @@ import {
   type SoundLayer,
   type SoundRepeat,
   getSoundCategory,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 分镜里一条音效，形状同 `SoundEffect`；`atSec` 是镜内触发秒数。 */
 export interface SoundEffectInput {

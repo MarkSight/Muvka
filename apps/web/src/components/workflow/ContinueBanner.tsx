@@ -12,7 +12,7 @@
  * `anchorTargetExists === false`、`entryStageId`、`clearAnchor` 的调用形态。
  */
 import { useI18n } from "@/lib/i18n/provider";
-import type { WorkflowAnchor } from "@markartland/shared";
+import type { WorkflowAnchor } from "@muvka/shared";
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useConfirmWorkflowAction } from "./confirmationDescriptor";

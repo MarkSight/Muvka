@@ -23,7 +23,7 @@
  * （`closure_unavailable`），与设计文档「已核实的实现限制」一致。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   mediaAssetVersions,
@@ -32,7 +32,7 @@ import {
   tasks,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   GENERATION_SNAPSHOT_KEYS,
   type GenerationSnapshot,
@@ -40,7 +40,7 @@ import {
   type MaterialModality,
   type MaterialSemanticRole,
   type SnapshotContinuity,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { planAssetGeneration } from "./assetGenerationPolicy";
 import { compileContinuityMaterials } from "./continuityMaterialCompiler";
@@ -626,7 +626,7 @@ function staleFacts(
  * 面板每个目标都会调一次。没有失败记录、没有关联对象或不带 code 时对应字段为 null。
  */
 function blockedForTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: string,
   id: string,
@@ -673,7 +673,7 @@ function blockedForTarget(
  * 而不是任选一个；没有选中候选或候选没有落盘文件时返回 null，表示「没有 canonical 图」。
  */
 function selectedImageCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetKind: "asset" | "derived_asset",
   targetId: string,
@@ -714,7 +714,7 @@ function selectedImageCandidate(
  * 派生资产的类型与结构化字段取自它的 base 资产（base 行缺失时按空值处理）；目标行不存在返回 null。
  */
 function assetClosureFacts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: { kind: "asset" | "derived_asset"; id: string },
 ): { closure: VisualContinuityItemFacts["closure"]; label: string } | null {
@@ -759,7 +759,7 @@ function assetClosureFacts(
  * 它的失败 code 与 message 原样透传，本函数不另造码。
  */
 function planAssetClosure(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: {
     kind: "asset" | "derived_asset";
@@ -810,7 +810,7 @@ function planAssetClosure(
 
 /** 用编译器算分镜 / 视频轨的当前材料闭包；失败时把 owner 的 code 与 message 原样放进 `closure`。 */
 function closureFactsFromCompiler(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: { kind: "storyboard"; id: string } | { kind: "video_track"; id: string },
 ): VisualContinuityItemFacts["closure"] {
@@ -839,7 +839,7 @@ function closureFactsFromCompiler(
  * 里（装载侧目前没有投影进来），失效比较只对上层的生效候选做，避免每个候选都读一次闭包。
  */
 function mediaCandidateFacts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId: string;
     targetKind: "asset" | "derived_asset" | "storyboard";
@@ -893,7 +893,7 @@ function mediaCandidateFacts(
  * 由 `loadOneItem` 按轨道行的选中 id 回填；`state` 原样透传，仅把 `succeeded` 显式映射一遍。
  */
 function videoCandidateFacts(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; trackId: string },
 ): VisualContinuityCandidateFact[] {
   const rows = db
@@ -948,7 +948,7 @@ export interface LoadVisualContinuityInput {
  * 失效 id 是正常的，为它让整页失败得不偿失。
  */
 export function loadVisualContinuityItems(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: LoadVisualContinuityInput,
 ): VisualContinuityItemView[] {
   const items: VisualContinuityItemView[] = [];
@@ -967,7 +967,7 @@ export function loadVisualContinuityItems(
  * 目标行不存在时返回 null，由 `loadVisualContinuityItems` 跳过。
  */
 function loadOneItem(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: { kind: VisualContinuityTargetKind; id: string },
 ): VisualContinuityItemView | null {

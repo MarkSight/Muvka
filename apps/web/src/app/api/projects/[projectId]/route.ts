@@ -13,7 +13,7 @@ import { purgeOwnedProject, updateProject } from "@/lib/server/dataObjects/proje
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

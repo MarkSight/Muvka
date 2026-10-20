@@ -32,8 +32,8 @@ import {
 import { requireProject } from "@/lib/server/guard";
 import { resolveMediaCandidateGateEvidence } from "@/lib/server/mediaCandidates";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { videoCandidates, videoTracks } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { videoCandidates, videoTracks } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

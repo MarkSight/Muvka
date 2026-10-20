@@ -1,19 +1,19 @@
 import { join } from "node:path";
 import { GET as GET_CATALOG } from "@/app/api/me/catalog/route";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   personalProviderDefinitions,
   providerConfigs,
   runMigrations,
   settings,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type PersonalProviderDefinitionInput,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,7 +29,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const state: {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   userId: string | null;
   fetchStatus: number;
   fetchBody: unknown;

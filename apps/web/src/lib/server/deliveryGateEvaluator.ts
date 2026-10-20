@@ -11,7 +11,7 @@
  * 只有输入非法与落库失败才返回 `DomainResult` 失败。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   type DomainFailure,
   type DomainResult,
@@ -401,7 +401,7 @@ function reusedResult(
  * 都一致）时直接复用，返回 `reused: true`。写入在一个事务内完成，中途失败不留下半套结果。
  */
 export async function evaluateAndRecordDeliveryGate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: EvaluateAndRecordDeliveryGateInput,
 ): Promise<DomainResult<DeliveryGateEvaluationResult>> {

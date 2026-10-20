@@ -9,7 +9,7 @@
  * 单位：`timeoutMs` 为 ms；`maxOutputTokens`、`maxTotalOutputTokens` 为 token 数。
  */
 
-import { TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
+import { TEXT_GENERATION_TOKEN_LIMIT } from "@muvka/shared";
 import type { LlmFinishReason, LlmPurpose } from "./types.js";
 
 /** 执行失败分类。审计与重试判定按它分支，不要解析 message 文本。 */

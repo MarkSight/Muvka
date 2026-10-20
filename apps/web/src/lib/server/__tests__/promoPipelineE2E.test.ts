@@ -8,7 +8,7 @@
  * 两条分支；真实依赖是内存 sqlite 上的真实迁移与批次命令，所以能同时断言库里的 params 形状。
  */
 import { join } from "node:path";
-import { createDb, eq, projects, promoBatchRuns, runMigrations, users } from "@markartland/db";
+import { createDb, eq, projects, promoBatchRuns, runMigrations, users } from "@muvka/db";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   createPromoBatchRun,

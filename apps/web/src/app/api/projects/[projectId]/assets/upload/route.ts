@@ -27,7 +27,7 @@ import {
   readFormDataBody,
 } from "@/lib/server/requestSecurity";
 import { discardStoredFile, storeBytes } from "@/lib/server/storage";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /** 批量参考图允许的资产类型：只给角色、场景、道具挂参考图。 */

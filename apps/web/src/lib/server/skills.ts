@@ -23,16 +23,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
-import { type SkillSource, buildAgentToolRegistry } from "@markartland/agent";
-import { dataRoot, normalizeStoredRef, skillRegistry } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { type SkillSource, buildAgentToolRegistry } from "@muvka/agent";
+import { dataRoot, normalizeStoredRef, skillRegistry } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import {
   FileSkillSource,
   type LoadedSkill,
   type SkillDiagnostic,
   builtinLibraryDir,
   parseSkillFile,
-} from "@markartland/skills";
+} from "@muvka/skills";
 import { eq } from "drizzle-orm";
 import { serverContext } from "./context";
 import { resolveSkillRoute as resolveSkillRouteInternal } from "./skillRouting/resolver";
@@ -91,7 +91,7 @@ type SkillTreeInput = LoadedSkill & {
   hasChildSkills?: boolean;
 };
 
-/** 用户技能的落盘目录：`<DataRoot>/skills`（Data Root 由 `@markartland/db` 的 `dataRoot` 决定）。 */
+/** 用户技能的落盘目录：`<DataRoot>/skills`（Data Root 由 `@muvka/db` 的 `dataRoot` 决定）。 */
 export function userSkillsDir(): string {
   return join(dataRoot(), "skills");
 }
@@ -494,7 +494,7 @@ function skillRootDirForName(name: string): string {
  * 可用性只看 `enabled`，不算工具契约否决。
  */
 export function productionSkillRoute(context: {
-  slot?: import("@markartland/shared").SkillRouteSlot;
+  slot?: import("@muvka/shared").SkillRouteSlot;
   projectType?: string | null;
   targetKind?: string | null;
   artStyle?: string | null;

@@ -127,7 +127,7 @@ const en = {
   canvasNoPromptSnapshot: "This result has no saved prompt snapshot.",
   // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
 
-  appName: "MarkArtLand",
+  appName: "Muvka",
   login: "Sign in",
   loginHint: "Sign in to your account or register as a new user",
   register: "Register",
@@ -349,7 +349,7 @@ const en = {
   generating: "Generating…",
   empty: "Nothing here yet",
   loading: "Loading…",
-  // `state_*` 的后缀是任务状态值：多数取自 `@markartland/shared` 的 `TaskState`；
+  // `state_*` 的后缀是任务状态值：多数取自 `@muvka/shared` 的 `TaskState`；
   // `completed`、`completed_with_failures`、`stopping`、`stopped`、`blocked`、`waiting`、`approved`
   // 是批次与对账流程另外用的状态，只在这里补，`dictionaries.test.ts` 有专门用例盯这 7 个值三语齐全。
 
@@ -407,7 +407,7 @@ const en = {
   taskNotificationSuccessBody: "A task finished successfully.",
   taskNotificationFailureTitle: "Task failed",
   taskNotificationFailureBody: "A task failed and can be retried.",
-  queueTitleBadge: "({count}) MarkArtLand",
+  queueTitleBadge: "({count}) Muvka",
   resumeRecapMessage: "While you were away, {count} tasks completed.",
   resumeRecapOverflow: "and {count} more",
   resumeRecapView: "View results",
@@ -760,12 +760,12 @@ const en = {
   thinking: "Thinking…",
   toolOutput: "Output",
   toolError: "Error",
-  invalidToolCall: "Invalid tool call",
   // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
 
   agentTurnWaitingInput: "Waiting for your reply",
   agentTurnCompleted: "Completed",
   agentTurnFailed: "Failed",
+  agentResponseFailed: "The assistant could not complete this reply. Try again.",
   agentTurnCancelled: "Cancelled",
   agentTurnInterrupted: "Unexpectedly interrupted",
   approvalRequested: "Approval required",
@@ -1076,6 +1076,8 @@ const en = {
   diagnosticCode_episode_assets_required: "Create this episode's base assets first, then continue.",
   diagnosticCode_episode_not_found:
     "This episode could not be found; it may have been deleted. Refresh and pick it again.",
+  diagnosticCode_version_conflict:
+    "Content changed during repair. Refresh and start the repair again.",
   diagnosticCode_generated_content_missing:
     "This run produced nothing that could be saved, so nothing was kept. You can try again; if it keeps happening, check the selected model and the skill setup.",
   diagnosticCode_skill_route_miss:
@@ -1270,6 +1272,12 @@ const en = {
   visualContinuityGateConfirmAdopt:
     "This image has no passing automatic visual check. Adopt it anyway?",
   productionDurationAdjusted: "{count} tracks were adjusted to the model's allowed duration.",
+  candidateDeleteImage: "Delete image",
+  candidateDeleteConfirm:
+    "Remove this image from the candidate list? This cannot be undone. Other candidates are kept.",
+  candidateDeleteSelectedConfirm:
+    "Delete the current image? Its current result will be cleared without adopting another candidate. This cannot be undone. Other candidates are kept.",
+  candidateDeleteFailed: "Could not delete the image. Please try again.",
   candidateAdoptHint:
     "Adopting makes it the current version; continuity references and keyframes follow it.",
   candidateAdoptGuide: "Choose one to adopt",
@@ -1325,7 +1333,13 @@ const en = {
     "Continuity information is unavailable. Retry when the episode is available.",
   // 连贯性确认弹框的两段文案；正文不与错误条共用 key——弹框里要读作一句请求，错误条里是失败陈述
   // （`errContinuityRequiresConfirmation` 仍由 diagnosticCodeText 指向）。按钮按 DESIGN.md 带宾语。
-  continuityConfirmBody: "There are continuity warnings. Generate anyway?",
+  continuityConfirmBody: "Review these continuity warnings before generating:",
+  continuityConfirmRemember:
+    "Confirm to generate and remember these warnings. You will be asked again if the issues change.",
+  continuityConfirmGateUnavailable:
+    "The automatic visual check is unavailable. Review the current image before generating.",
+  continuityConfirmGateWarning:
+    "The visual check found a possible mismatch. Review the current image and its references before generating.",
   continuityConfirmGenerate: "Confirm and generate",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "The source result no longer exists. Refresh and try again.",
@@ -2367,6 +2381,7 @@ const en = {
   taskDesc_director_plan: "Generate EP{episode} director plan",
   taskDesc_derived_assets: "Analyze EP{episode} derived assets",
   taskDesc_storyboard: "Generate EP{episode} storyboard",
+  taskDesc_storyboard_repair: "Repair EP{episode} storyboard",
   taskDesc_audio_visual_plan: "Generate EP{episode} audio-visual creative plan",
   tasksStep_skeleton: "Story skeleton",
   tasksStep_strategy: "Adaptation strategy",
@@ -3060,7 +3075,7 @@ const en = {
 
   // 连续性错误码族：键名后缀是稳定错误码——`continuityError_<code>` 是给用户的说明，
   // `continuityErrorAction_<code>` 是补救动作，`ui_<code>` 是审计结论标签（见本节末尾）。
-  // `dictionaries.test.ts` 从设计文档的失败语义表、`@markartland/shared` / `@markartland/providers`
+  // `dictionaries.test.ts` 从设计文档的失败语义表、`@muvka/shared` / `@muvka/providers`
   // 的枚举与 `lib/server/mediaCandidates.ts` 的联合类型读出全部 code 后逐组核对三语齐全；
   // 这些前缀的 key 后缀带下划线时，文案里不得回显原始 code。
   continuityError_ambiguous_identity:
@@ -3476,6 +3491,8 @@ const en = {
   soundLibraryLink: "Open the sound library",
   cat_library: "Sound library",
   planFindingsTitle: "Storyboard checks",
+  autoRepairStoryboard: "Auto Repair",
+  repairingStoryboard: "Repairing…",
   planFindingShots: "Shots: {shots}",
   planFindingEpisode: "Whole episode",
   sheetConfirmAction: "Confirm character sheet",
@@ -3494,7 +3511,8 @@ const en = {
     "On-screen text is written as part of the picture; models can't draw text reliably.",
   planFinding_schema_incomplete:
     "Some required fields, such as shot size or camera move, are missing.",
-  planFinding_script_density: "The script length doesn't match this episode's duration.",
+  planFinding_script_density:
+    "The planned shots or dialogue exceed this episode’s target duration. Adjust the pacing.",
   planFinding_lighting_variant_missing:
     "The scene has no lighting variant for this time of day or weather.",
   "soundCategory_amb.room_tone": "Room tone",
@@ -3998,7 +4016,7 @@ const zh: Dict = {
 
   // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
 
-  appName: "MarkArtLand",
+  appName: "幕咔",
   login: "登录",
   loginHint: "登录已有账户，或注册普通用户账户",
   register: "注册",
@@ -4270,7 +4288,7 @@ const zh: Dict = {
   taskNotificationSuccessBody: "一项任务已成功完成。",
   taskNotificationFailureTitle: "任务失败",
   taskNotificationFailureBody: "一项任务失败了，可以重试。",
-  queueTitleBadge: "({count}) MarkArtLand",
+  queueTitleBadge: "({count}) 幕咔",
   resumeRecapMessage: "你离开时完成了 {count} 个任务。",
   resumeRecapOverflow: "及另外 {count} 个",
   resumeRecapView: "查看结果",
@@ -4607,12 +4625,12 @@ const zh: Dict = {
   thinking: "思考中…",
   toolOutput: "输出",
   toolError: "错误",
-  invalidToolCall: "无效工具调用",
   // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
 
   agentTurnWaitingInput: "等待用户回复",
   agentTurnCompleted: "已完成",
   agentTurnFailed: "执行失败",
+  agentResponseFailed: "助手未能完成本次回复，请重试。",
   agentTurnCancelled: "已取消",
   agentTurnInterrupted: "意外中断",
   approvalRequested: "需要审批",
@@ -4902,6 +4920,7 @@ const zh: Dict = {
   diagnosticCode_shooting_plan_required: "先生成这一集的导演计划（视听方案也可以），再做这一步。",
   diagnosticCode_episode_assets_required: "先给这一集建立基础资产，再做这一步。",
   diagnosticCode_episode_not_found: "找不到这一集，它可能已被删除。请刷新页面后重新选择。",
+  diagnosticCode_version_conflict: "修订期间内容已被修改，请刷新后重新启动修订。",
   diagnosticCode_generated_content_missing:
     "这次生成没有产生可保存的内容，什么都没有保存。可以重试；反复出现就检查所选模型与技能配置。",
   diagnosticCode_skill_route_miss:
@@ -5071,6 +5090,11 @@ const zh: Dict = {
   visualContinuitySelectCandidate: "采用",
   visualContinuityGateConfirmAdopt: "这张图没有通过自动视觉检查，仍要采用吗？",
   productionDurationAdjusted: "已有 {count} 条轨道调整到模型允许的时长。",
+  candidateDeleteImage: "删除图片",
+  candidateDeleteConfirm: "从候选列表中删除这张图片？此操作无法撤销，其他候选会保留。",
+  candidateDeleteSelectedConfirm:
+    "删除当前采用的图片？当前结果会清空，不会自动采用其他候选。此操作无法撤销，其他候选会保留。",
+  candidateDeleteFailed: "删除图片失败，请重试。",
   candidateAdoptHint: "采用后成为当前版本，连续性引用与关键帧以它为准。",
   candidateAdoptGuide: "请选择一张采用",
   candidateAdoptAllLatest: "全部采用最新候选",
@@ -5115,7 +5139,10 @@ const zh: Dict = {
   errContinuityRequiresConfirmation: "请先检查并确认连贯性警告，再生成。",
   errContinuityUnavailable: "连贯性信息暂不可用，请在剧集可用后重试。",
   // 连贯性确认弹框的两段文案；正文不与错误条共用 key（理由同 en 块注释）。
-  continuityConfirmBody: "有连贯性警告，仍要生成吗？",
+  continuityConfirmBody: "生成前请检查以下连贯性问题：",
+  continuityConfirmRemember: "确认后继续生成，并记住这些问题；问题发生变化时会再次提醒。",
+  continuityConfirmGateUnavailable: "自动视觉检查暂不可用，请检查当前图片后再生成。",
+  continuityConfirmGateWarning: "视觉检查发现可能不一致，请核对当前图片与参考图后再生成。",
   continuityConfirmGenerate: "确认并生成",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "源结果不存在或已被删除，请刷新后重试。",
@@ -6105,6 +6132,7 @@ const zh: Dict = {
   taskDesc_director_plan: "生成 EP{episode} 导演计划/视听创作方案",
   taskDesc_derived_assets: "分析 EP{episode} 衍生资产",
   taskDesc_storyboard: "生成 EP{episode} 分镜表",
+  taskDesc_storyboard_repair: "修订 EP{episode} 分镜表",
   taskDesc_audio_visual_plan: "生成 EP{episode} 视听创作方案",
   tasksStep_skeleton: "故事骨架",
   tasksStep_strategy: "改编策略",
@@ -6957,6 +6985,8 @@ const zh: Dict = {
   soundLibraryLink: "打开音效库",
   cat_library: "音效库",
   planFindingsTitle: "分镜检查",
+  autoRepairStoryboard: "自动修订",
+  repairingStoryboard: "正在修订…",
   planFindingShots: "镜头：{shots}",
   planFindingEpisode: "整集",
   sheetConfirmAction: "确认设定板",
@@ -6971,7 +7001,7 @@ const zh: Dict = {
   planFinding_no_reverse_shot: "这段对话缺少正反打或过肩镜头。",
   planFinding_text_as_content: "分镜把画内文字当作画面内容，模型画不准文字。",
   planFinding_schema_incomplete: "缺少必填字段，例如景别或运镜。",
-  planFinding_script_density: "剧本字数与本集时长不匹配。",
+  planFinding_script_density: "分镜或台词所需总时长超出本集目标，请调整节奏。",
   planFinding_lighting_variant_missing: "场景缺少与这个时段或天气对应的光照变体。",
   "soundCategory_amb.room_tone": "房间底噪",
   "soundCategory_amb.construction_piling": "远处打桩",
@@ -7286,7 +7316,7 @@ const ja: Dict = {
 
   // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
 
-  appName: "MarkArtLand",
+  appName: "Muvka",
   login: "ログイン",
   loginHint: "既存のアカウントでログイン、または一般ユーザーとして登録",
   register: "登録",
@@ -7559,7 +7589,7 @@ const ja: Dict = {
   taskNotificationSuccessBody: "タスクが正常に完了しました。",
   taskNotificationFailureTitle: "タスクに失敗しました",
   taskNotificationFailureBody: "タスクに失敗しました。再試行できます。",
-  queueTitleBadge: "({count}) MarkArtLand",
+  queueTitleBadge: "({count}) Muvka",
   resumeRecapMessage: "離れている間に {count} 件のタスクが完了しました。",
   resumeRecapOverflow: "ほか {count} 件",
   resumeRecapView: "結果を表示",
@@ -7909,12 +7939,12 @@ const ja: Dict = {
   thinking: "考え中…",
   toolOutput: "出力",
   toolError: "エラー",
-  invalidToolCall: "無効なツール呼び出し",
   // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
 
   agentTurnWaitingInput: "返信待ち",
   agentTurnCompleted: "完了",
   agentTurnFailed: "実行失敗",
+  agentResponseFailed: "アシスタントが今回の応答を完了できませんでした。もう一度お試しください。",
   agentTurnCancelled: "キャンセル済み",
   agentTurnInterrupted: "予期せず中断",
   approvalRequested: "承認が必要",
@@ -8224,6 +8254,8 @@ const ja: Dict = {
   diagnosticCode_episode_assets_required: "先にこの話の基本アセットを作成してください。",
   diagnosticCode_episode_not_found:
     "この話が見つかりません。削除された可能性があります。再読み込みして選び直してください。",
+  diagnosticCode_version_conflict:
+    "修正中に内容が変更されました。更新してから修正を再開してください。",
   diagnosticCode_generated_content_missing:
     "今回の生成では保存できる内容が作られず、何も保存していません。再試行できます。繰り返す場合は、選択中のモデルとスキル設定を確認してください。",
   diagnosticCode_skill_route_miss:
@@ -8418,6 +8450,12 @@ const ja: Dict = {
   visualContinuityGateConfirmAdopt:
     "この画像は自動の視覚チェックに通っていません。それでも採用しますか？",
   productionDurationAdjusted: "{count} 本のトラックをモデルが許容する長さに調整しました。",
+  candidateDeleteImage: "画像を削除",
+  candidateDeleteConfirm:
+    "この画像を候補一覧から削除しますか？元に戻せません。他の候補は保持されます。",
+  candidateDeleteSelectedConfirm:
+    "現在の画像を削除しますか？現在の結果は空になり、他の候補は自動採用されません。元に戻せません。他の候補は保持されます。",
+  candidateDeleteFailed: "画像を削除できませんでした。もう一度お試しください。",
   candidateAdoptHint:
     "採用すると現在のバージョンになり、連続性の参照とキーフレームはこれに従います。",
   candidateAdoptGuide: "採用するものを1つ選んでください",
@@ -8466,7 +8504,13 @@ const ja: Dict = {
   errContinuityUnavailable:
     "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
   // 连贯性确认弹框的两段文案；正文不与错误条共用 key（理由同 en 块注释）。
-  continuityConfirmBody: "連続性の警告があります。このまま生成しますか？",
+  continuityConfirmBody: "生成前に、次の連続性の問題を確認してください：",
+  continuityConfirmRemember:
+    "確認して生成すると、これらの問題を記憶します。問題が変わった場合は再確認します。",
+  continuityConfirmGateUnavailable:
+    "自動ビジュアルチェックを利用できません。現在の画像を確認してから生成してください。",
+  continuityConfirmGateWarning:
+    "ビジュアルチェックで不一致の可能性が見つかりました。現在の画像と参照画像を確認してください。",
   continuityConfirmGenerate: "確認して生成",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "元の結果は存在しないか、削除されました。更新してから再試行してください。",
@@ -9502,6 +9546,7 @@ const ja: Dict = {
   taskDesc_director_plan: "EP{episode} の演出プランを生成",
   taskDesc_derived_assets: "EP{episode} の派生アセットを分析",
   taskDesc_storyboard: "EP{episode} の絵コンテを生成",
+  taskDesc_storyboard_repair: "EP{episode} の絵コンテを修正",
   taskDesc_audio_visual_plan: "EP{episode} の映像・音響クリエイティブ案を生成",
   tasksStep_skeleton: "ストーリー骨子",
   tasksStep_strategy: "翻案戦略",
@@ -10592,6 +10637,8 @@ const ja: Dict = {
   soundLibraryLink: "サウンドライブラリを開く",
   cat_library: "サウンドライブラリ",
   planFindingsTitle: "絵コンテのチェック",
+  autoRepairStoryboard: "自動修正",
+  repairingStoryboard: "修正中…",
   planFindingShots: "ショット：{shots}",
   planFindingEpisode: "エピソード全体",
   sheetConfirmAction: "設定ボードを確認",
@@ -10609,7 +10656,8 @@ const ja: Dict = {
   planFinding_text_as_content:
     "画面内の文字が絵の一部として書かれています。モデルは文字を正確に描けません。",
   planFinding_schema_incomplete: "ショットサイズやカメラワークなどの必須項目が不足しています。",
-  planFinding_script_density: "脚本の分量がエピソードの尺と合っていません。",
+  planFinding_script_density:
+    "ショットまたはセリフの合計時間が目標尺を超えています。テンポを調整してください。",
   planFinding_lighting_variant_missing:
     "シーンにこの時間帯や天気に合う照明バリエーションがありません。",
   "soundCategory_amb.room_tone": "ルームトーン",

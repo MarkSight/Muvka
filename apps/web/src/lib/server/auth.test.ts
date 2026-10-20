@@ -1,4 +1,4 @@
-import { authSessions, settings, users } from "@markartland/db";
+import { authSessions, settings, users } from "@muvka/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SESSION_COOKIE_MAX_AGE_SECONDS,
@@ -14,8 +14,8 @@ import {
 import { serverContext } from "./context";
 
 beforeEach(() => {
-  vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "");
-  vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "");
+  vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "");
+  vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "");
   serverContext().db.delete(authSessions).run();
   serverContext().db.delete(users).run();
   serverContext().db.delete(settings).run();
@@ -73,12 +73,12 @@ describe("管理员显式初始化", () => {
   });
 
   it("显式凭据只初始化一次且不会覆盖已建立的密码", () => {
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
     initializeAccounts();
     const first = loginOrRegister("Operator", "bootstrap-password-9");
     expect(first.role).toBe("admin");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "different-password-9");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "different-password-9");
     initializeAccounts();
     expect(loginOrRegister("Operator", "bootstrap-password-9")).toMatchObject({
       id: first.id,
@@ -121,8 +121,8 @@ describe("管理员显式初始化", () => {
 
   it("配置的引导名称已属于普通账号时拒绝初始化且不改密码或角色", () => {
     const previous = createUserByAdmin("Operator", "existing-password");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "ＯＰＥＲＡＴＯＲ");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "ＯＰＥＲＡＴＯＲ");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
     expect(() => initializeAccounts()).toThrow("admin_bootstrap_account_exists");
     expect(serverContext().db.select().from(users).all()).toEqual([previous]);
     expect(serverContext().db.select().from(settings).all()).toEqual([]);
@@ -130,8 +130,8 @@ describe("管理员显式初始化", () => {
 
   it("已有管理员或旧引导标记均不重建账号", () => {
     const previous = createUserByAdmin("existing-admin", "existing-password", "admin");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
     initializeAccounts();
     expect(serverContext().db.select().from(users).all()).toEqual([previous]);
     serverContext().db.delete(users).run();
@@ -140,17 +140,17 @@ describe("管理员显式初始化", () => {
   });
 
   it("不完整或过短的引导凭据拒绝且没有部分写入", () => {
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "Operator");
     expect(() => initializeAccounts()).toThrow("invalid_admin_bootstrap");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "short");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "short");
     expect(() => initializeAccounts()).toThrow("invalid_admin_bootstrap");
     expect(serverContext().db.select().from(users).all()).toEqual([]);
     expect(serverContext().db.select().from(settings).all()).toEqual([]);
   });
   it("local edition does not create or accept a new administrator", () => {
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
-    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MUVKA_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
     initializeAccounts();
     expect(serverContext().db.select().from(users).all()).toEqual([]);
     expect(registerUser({ name: "local", password: "strong-password" }).role).toBe("user");

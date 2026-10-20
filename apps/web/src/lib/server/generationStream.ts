@@ -263,13 +263,13 @@ export type GenerationStreamRegistry = ReturnType<typeof createGenerationStreamR
  * 路由就永远看不到 worker 的增量。与 `serverContext` 固定 db/taskCenter 是同一做法。
  */
 const globalRef = globalThis as unknown as {
-  __markartlandGenerationStream?: GenerationStreamRegistry;
+  __muvkaGenerationStream?: GenerationStreamRegistry;
 };
-if (!globalRef.__markartlandGenerationStream) {
-  globalRef.__markartlandGenerationStream = createGenerationStreamRegistry();
+if (!globalRef.__muvkaGenerationStream) {
+  globalRef.__muvkaGenerationStream = createGenerationStreamRegistry();
 }
 /** 生产用单例；所有生产方与消费方都必须经由它，别自建注册表。 */
-export const generationStream: GenerationStreamRegistry = globalRef.__markartlandGenerationStream;
+export const generationStream: GenerationStreamRegistry = globalRef.__muvkaGenerationStream;
 
 /** 兼容既有引用方保留的转出；权威定义在客户端同名的 `lib/generationStreamKey`（见文件头）。 */
 export { generationStreamKey } from "@/lib/generationStreamKey";

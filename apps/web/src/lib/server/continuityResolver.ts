@@ -18,7 +18,7 @@
  * 调用形态。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   mediaAssetVersions,
@@ -27,13 +27,13 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type IntentMaterial,
   type MaterialModality,
   type MaterialSemanticRole,
   isCharacterSheetUnconfirmed,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { selectRequiredVisualReferences } from "../storyboardVisualReferences";
 import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
@@ -220,7 +220,7 @@ function finish(
  * 单位 epoch ms；`location` 按生成图 → 参考图 → 上传原图取第一个非空；衍生资产的 name/type 缺失时回落到
  * base 资产。目录在单次解析里复用，避免逐条素材查库。
  */
-function assetCatalog(db: MarkArtLandDb, projectId: string): Map<string, AssetRecord> {
+function assetCatalog(db: MuvkaDb, projectId: string): Map<string, AssetRecord> {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
   const baseById = new Map(base.map((row) => [row.id, row]));
   const catalog = new Map<string, AssetRecord>();
@@ -270,7 +270,7 @@ function semanticRoleForAsset(type: string): "identity" | "scene" | "prop" | nul
  * 传了 `legacy_unverifiable` 时即使有 hash 也保持该标记：数据来自 legacy 字段，不能声称已验证。
  */
 function assetFact(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   record: AssetRecord,
   role: "identity" | "scene" | "prop" | "style",
   order: number,
@@ -343,7 +343,7 @@ function missingDiagnostic(sourceId: string, message: string): ContinuityResolut
  * 不抛错（调用方按缺行处理）。空数组直接返回，不查库。
  */
 function loadStoryboardRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardIds: readonly string[],
 ): StoryboardRow[] {
@@ -378,7 +378,7 @@ function loadStoryboardRows(
  * `unsupported_reference`。空行集合返回 `not_found` 诊断。查询都带 `projectId`。
  */
 function resolveStoryboardRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   rows: readonly StoryboardRow[],
 ): ContinuityReferenceResolution {
@@ -558,7 +558,7 @@ function addRequiredDiagnostics(
 
 /** 分镜的权威全语义事实：场景 → 人物 → 道具，角色由 `finish` 按 `ROLE_ORDER` 排序。只读、结果确定。 */
 export function resolveStoryboardContinuityReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveStoryboardContinuityInput,
 ): ContinuityReferenceResolution {
   return resolveStoryboardRows(
@@ -573,7 +573,7 @@ export function resolveStoryboardContinuityReferences(
  * `revision` 用 `updatedAt`（epoch ms）；没有位置标 `missing`，没有唯一 hash 标 `hash_unavailable`。
  */
 function frameFact(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   row: StoryboardRow,
   role: "first_frame" | "last_frame",
   order: number,
@@ -607,7 +607,7 @@ function frameFact(
  * 所有查询都带 `projectId`。
  */
 export function resolveVideoTrackContinuityReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveVideoTrackContinuityInput,
 ): ContinuityReferenceResolution {
   const track = db
@@ -875,7 +875,7 @@ function toLegacyIntent(
  * （backlog T023）。
  */
 export function resolveStoryboardContinuityMaterial(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveStoryboardContinuityInput,
   diagnostics: LegacyIntentProjectionDiagnostic[] = [],
 ): IntentMaterial[] {
@@ -887,7 +887,7 @@ export function resolveStoryboardContinuityMaterial(
  * （backlog T026）。
  */
 export function resolveVideoTrackContinuityMaterial(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ResolveVideoTrackContinuityInput,
   diagnostics: LegacyIntentProjectionDiagnostic[] = [],
 ): IntentMaterial[] {

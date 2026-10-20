@@ -18,7 +18,7 @@ import { requireProject } from "@/lib/server/guard";
 import { deleteStoryboardRows, deleteVideoTrackRows } from "@/lib/server/mediaMutations";
 import { autoEnqueueObjectPrompt } from "@/lib/server/promptGeneration";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { type PromptTargetKind, newId } from "@markartland/shared";
+import { type PromptTargetKind, newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

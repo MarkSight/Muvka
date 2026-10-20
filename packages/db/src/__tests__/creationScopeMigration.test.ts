@@ -20,12 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  type MarkArtLandDb,
-  createDb,
-  ensureCreationScopeBackfill,
-  runMigrations,
-} from "../index.js";
+import { type MuvkaDb, createDb, ensureCreationScopeBackfill, runMigrations } from "../index.js";
 
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
 const temporaryFolders: string[] = [];
@@ -44,7 +39,7 @@ function journal(): Journal {
  * 目录交给 `runMigrations` 使用，调用方负责在 `afterEach` 里清理。
  */
 function previousReleaseMigrations(): string {
-  const folder = mkdtempSync(join(tmpdir(), "markartland-scope-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-scope-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   const legacyEntries = journal().entries.filter((entry) => entry.idx <= 9);
@@ -59,7 +54,7 @@ function previousReleaseMigrations(): string {
 }
 
 /** 绕过 drizzle 直接查真实表结构，断言的是升级后库里的列，不是 ORM 定义。 */
-function columnNames(db: MarkArtLandDb, table: string): string[] {
+function columnNames(db: MuvkaDb, table: string): string[] {
   return (db.$client.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
     (column) => column.name,
   );

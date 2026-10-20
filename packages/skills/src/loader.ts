@@ -36,7 +36,7 @@ import type {
   SkillSource,
   SkillWorkflowMetadata,
   ToolCatalogEntry,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import { z } from "zod";
 import { validateSkillToolContracts } from "./contracts.js";
 
@@ -76,12 +76,12 @@ const WorkflowRoleListSchema = z.union([
   z.array(z.enum(["planner", "executor", "supervisor"])),
 ]);
 /**
- * 工作流元数据（`markartland` 段）：声明技能属于哪个阶段、什么角色、何种完成契约。
+ * 工作流元数据（`muvka` 段）：声明技能属于哪个阶段、什么角色、何种完成契约。
  * 供 `workflowPolicy` 做可见性与可调用性收窄——它只能缩窄业务语义，不能放宽工具权限。
  * 注意 `completion` 在此是工作流完成类型，与顶层 `completion`（模型响应 / tool_commit）
  * 是两回事。
  */
-const MarkArtLandSkillSchema = z
+const MuvkaSkillSchema = z
   .object({
     stage: z
       .enum([
@@ -111,8 +111,8 @@ const MarkArtLandSkillSchema = z
 
 /**
  * SKILL.md 的 frontmatter 形状（严格模式）。字段分三组：Agent Skills 官方字段
- * （`name`/`description`/`license`/`compatibility`）、本仓库的 MarkArtLand 工作流元数据
- * （`markartland`，只能收窄业务语义，不得放宽工具权限）、以及工具与执行契约字段
+ * （`name`/`description`/`license`/`compatibility`）、本仓库的 Muvka 工作流元数据
+ * （`muvka`，只能收窄业务语义，不得放宽工具权限）、以及工具与执行契约字段
  * （`allowed-tools` 权限、`required-tools` 完成提交、`disallowed-tools` 黑名单、
  * `execution`、`completion`）。解析结果原样带进 `LoadedSkill`。
  */
@@ -123,7 +123,7 @@ const FrontmatterSchema = z.object({
   license: z.string().min(1).optional(),
   compatibility: z.string().min(1).max(500).optional(),
   metadata: z.record(z.unknown()).default({}),
-  markartland: MarkArtLandSkillSchema,
+  muvka: MuvkaSkillSchema,
   /** 允许调用的工具，只是权限清单，不得推导成完成条件。 */
   "allowed-tools": StringListSchema.optional(),
   /** 完成前必须成功提交的工具；每个名字都得同时出现在 `allowed-tools` 里。 */
@@ -483,7 +483,7 @@ function loadedSkillFromParsed(
     license: parsed.license,
     compatibility: parsed.compatibility,
     metadata: parsed.metadata,
-    markartland: normalizeMarkArtLandSkill(parsed.markartland),
+    muvka: normalizeMuvkaSkill(parsed.muvka),
     allowedTools: normalizeToolList(parsed["allowed-tools"]),
     requiredTools: normalizeToolList(parsed["required-tools"]),
     disallowedTools: normalizeToolList(parsed["disallowed-tools"]),
@@ -531,11 +531,11 @@ function productionV1Marker(raw: string): "keep" | "source-only" | undefined {
 }
 
 /**
- * 归一化 `markartland` 元数据：把 `role`/`roles`、`stage`/`stages` 两种写法都摊平成数组，
+ * 归一化 `muvka` 元数据：把 `role`/`roles`、`stage`/`stages` 两种写法都摊平成数组，
  * 供 `workflowPolicy` 按角色阶段做可见性收窄。没声明则返回 `undefined`。
  */
-function normalizeMarkArtLandSkill(
-  value: z.infer<typeof MarkArtLandSkillSchema>,
+function normalizeMuvkaSkill(
+  value: z.infer<typeof MuvkaSkillSchema>,
 ): SkillWorkflowMetadata | undefined {
   if (!value) return undefined;
   return {
@@ -828,8 +828,8 @@ function normalizeCommaList(value: string | string[] | undefined): string[] | un
 }
 
 /**
- * 判定执行模式，按优先级取第一个命中的来源：`metadata["markartland.execution"]`（扁平写法）
- * → `metadata.markartland.execution`（嵌套写法）→ `context: fork` 视为隔离执行 →
+ * 判定执行模式，按优先级取第一个命中的来源：`metadata["muvka.execution"]`（扁平写法）
+ * → `metadata.muvka.execution`（嵌套写法）→ `context: fork` 视为隔离执行 →
  * 顶层 `execution` → 默认 `inject`。metadata 里的两种写法都优先于顶层字段。
  */
 function executionMode(
@@ -837,10 +837,10 @@ function executionMode(
   metadata: Record<string, unknown>,
   context?: string,
 ): "inject" | "subagent" {
-  const flat = metadata["markartland.execution"];
+  const flat = metadata["muvka.execution"];
   if (flat === "inject" || flat === "subagent") return flat;
 
-  const nested = metadata.markartland;
+  const nested = metadata.muvka;
   if (isRecord(nested) && (nested.execution === "inject" || nested.execution === "subagent")) {
     return nested.execution;
   }
@@ -923,7 +923,7 @@ function collectFiles(rootDir: string, dir: string, out: string[]): void {
   }
 }
 
-/** 判断是不是普通对象（非 null、非数组），用于探 `metadata.markartland` 的嵌套形状。 */
+/** 判断是不是普通对象（非 null、非数组），用于探 `metadata.muvka` 的嵌套形状。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }

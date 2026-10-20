@@ -12,7 +12,7 @@ import {
   orderForStoryboardWrite,
   selectRequiredVisualReferences,
 } from "@/lib/storyboardVisualReferences";
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
+import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
 
 type Request = (path: string, init?: RequestInit & { json?: unknown }) => Promise<unknown>;
 

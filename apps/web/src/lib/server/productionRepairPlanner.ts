@@ -23,8 +23,8 @@ import type {
   QualityEvidence,
   RepairChangeTarget,
   RepairProposal,
-} from "@markartland/shared";
-import { productionError, productionOk } from "@markartland/shared";
+} from "@muvka/shared";
+import { productionError, productionOk } from "@muvka/shared";
 
 // ── 缺陷分类 ─────────────────────────────────────────────────────────────────
 

@@ -6,7 +6,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")" || exit 1
 
-node ./scripts/markartland.mjs menu
+node ./scripts/muvka.mjs menu
 status=$?
 
 echo

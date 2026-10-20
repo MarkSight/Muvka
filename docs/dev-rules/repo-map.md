@@ -14,7 +14,7 @@
 | `scripts/` | 一键启动器、运行时宿主、固定版 Electron、便携打包、文档三方合并、根级政策测试（`*.test.mjs`） |
 | `docs/` | `dev-rules/` `product-rules/` `design-rules/`（规则）、`designs/`（设计文档 + `_map.md`）、`fixlog/`（复盘）、`reference/`（调研）、`ARCHITECTURE.md` `PROJECT_SYSTEM.md` `DEVELOPMENT.md` |
 | `.markgate/` | MarkGate 产物：`config/project.md`（项目事实）、`tasks/`、`backlogs/`、`research/`、`regressions/`；`logs/ traces/ state/ runtime/` 不入库 |
-| `markartland.cmd` / `markartland.command` | 用户双击的一键入口（Windows / macOS），转发到 `scripts/markartland.mjs` |
+| `muvka.cmd` / `muvka.command` | 用户双击的一键入口（Windows / macOS），转发到 `scripts/muvka.mjs` |
 
 ## apps/web/src
 
@@ -41,13 +41,13 @@
 | `providers` | 文本 / 图像 / 视频 / 语音 provider 适配：`builtin.ts`（声明式目录）、`productionProfiles.ts`（能力契约）、`asyncJob.ts`（提交 / 轮询）、`comfy.ts`、`vendorVideo.ts`、`textBridge.ts`、`pricing.ts`、`modelDiscovery.ts` | web |
 | `tasks` | 任务中心 `center.ts`：状态机、provider 池调度、serial key、租约与重试 | web |
 
-子路径导入（如 `@markartland/shared/projectOptions`）经包 `exports` 解析到 `dist/`，改完共享子路径模块要先 `pnpm --filter @markartland/shared build`（见 [environment-setup.md](environment-setup.md)）。
+子路径导入（如 `@muvka/shared/projectOptions`）经包 `exports` 解析到 `dist/`，改完共享子路径模块要先 `pnpm --filter @muvka/shared build`（见 [environment-setup.md](environment-setup.md)）。
 
 ## scripts/
 
 | 文件 | 说明 |
 | --- | --- |
-| `markartland.mjs` | 一键启动器：`install` `start-web` `start-desktop` `pull-main` `submit-merge` `release`；跨机同步与合并语义见 [DEVELOPMENT.md](../DEVELOPMENT.md) |
+| `muvka.mjs` | 一键启动器：`install` `start-web` `start-desktop` `pull-main` `submit-merge` `release`；跨机同步与合并语义见 [DEVELOPMENT.md](../DEVELOPMENT.md) |
 | `runtime-host.mjs` / `desktop-runtime.mjs` / `desktop-main.mjs` | 本地运行时宿主（`next start` 子进程、Data Root 锁）、桌面壳后端、Electron main |
 | `electron-runtime.mjs` | 固定版 Electron 44.4.3 的路径解析与首次准备 |
 | `package-portable.mjs` / `portable-launcher.mjs` | Windows x64 绿色试用包 |

@@ -16,11 +16,11 @@ const port = 4521;
  * Pinning the first resolved value in an env var (workers inherit the runner's
  * environment) keeps one Data Root for the server and for the fixture.
  */
-const DATA_DIR_ENV = "MARKARTLAND_HOME_E2E_DATA_DIR";
+const DATA_DIR_ENV = "MUVKA_HOME_E2E_DATA_DIR";
 const dataDir =
   process.env[DATA_DIR_ENV] ??
   (() => {
-    const created = mkdtempSync(join(tmpdir(), "markartland-home-e2e-"));
+    const created = mkdtempSync(join(tmpdir(), "muvka-home-e2e-"));
     process.env[DATA_DIR_ENV] = created;
     return created;
   })();
@@ -29,7 +29,7 @@ const dataDir =
 // fixture seeds one queued request row into this run's isolated database,
 // because the deployment has no provider connection and the submit API
 // therefore rejects every real submission before it persists.
-process.env.MARKARTLAND_DATA_DIR = dataDir;
+process.env.MUVKA_DATA_DIR = dataDir;
 
 export default defineConfig({
   tsconfig: "./tsconfig.playwright.json",
@@ -60,14 +60,14 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       ...process.env,
-      MARKARTLAND_DATA_DIR: dataDir,
-      MARKARTLAND_PORT: String(port),
+      MUVKA_DATA_DIR: dataDir,
+      MUVKA_PORT: String(port),
       NEXT_TELEMETRY_DISABLED: "1",
-      NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT: "server",
-      NEXT_PUBLIC_MARKARTLAND_EDITION: "global",
+      NEXT_PUBLIC_MUVKA_DEPLOYMENT: "server",
+      NEXT_PUBLIC_MUVKA_EDITION: "global",
       // 仅用于上方独占临时 Data Root；登录不再自动建号，显式引导验收管理员。
-      MARKARTLAND_BOOTSTRAP_ADMIN_NAME: "Mark",
-      MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD: "HomeUiTest123",
+      MUVKA_BOOTSTRAP_ADMIN_NAME: "Mark",
+      MUVKA_BOOTSTRAP_ADMIN_PASSWORD: "HomeUiTest123",
     },
   },
 });

@@ -22,7 +22,7 @@ import {
   resolveRunDecision,
 } from "@/lib/server/productionDecisions";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
+import { type MuvkaDb, productionEvents, productionRuns } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

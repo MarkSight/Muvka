@@ -5,7 +5,7 @@
  * `editingProjectExport` 的投影与 `createLocalMediaResolver` 的媒体解析 → 宿主目录文件系统。
  *
  * 这里刻意不给「投影 → 媒体解析」这一段换替身：媒体文件在导出时消失这条分支只有走真实文件系统
- * 才能验证「整单拒绝且一个字节都不落盘」。所以 `MARKARTLAND_DATA_DIR` 指向每个用例新建的临时目录，
+ * 才能验证「整单拒绝且一个字节都不落盘」。所以 `MUVKA_DATA_DIR` 指向每个用例新建的临时目录，
  * `a.mp4`/`b.mp4` 在 `beforeEach` 里写入，`afterEach` 恢复环境变量并删除目录。
  * 数据库用 `:memory:`，导出结果直接读返回值，不落工程文件。
  */
@@ -13,7 +13,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   mediaCandidates,
   projects,
@@ -22,7 +22,7 @@ import {
   storyboards,
   users,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -179,7 +179,7 @@ function fixture() {
  * 不走 worker：这里要的是「已完成的交付时间线」这个前置状态，跑真实任务会引入队列和
  * 环境依赖。产物候选的 `filePath` 只是占位，测试只读它的 id。
  */
-function toSucceeded(db: MarkArtLandDb, timelineId: string, taskId: string) {
+function toSucceeded(db: MuvkaDb, timelineId: string, taskId: string) {
   const outputCandidateId = `${timelineId}-output`;
   db.insert(mediaCandidates)
     .values({
@@ -205,16 +205,16 @@ describe("editing project export integration (E03-F01-002, no mocked boundary be
   let previousDataDir: string | undefined;
 
   beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), "markartland-editing-export-integration-"));
-    previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    dataDir = mkdtempSync(join(tmpdir(), "muvka-editing-export-integration-"));
+    previousDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = dataDir;
     writeFileSync(join(dataDir, "a.mp4"), "clip-a-bytes");
     writeFileSync(join(dataDir, "b.mp4"), "clip-b-bytes");
   });
 
   afterEach(() => {
-    if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+    if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = previousDataDir;
     rmSync(dataDir, { recursive: true, force: true });
   });
 

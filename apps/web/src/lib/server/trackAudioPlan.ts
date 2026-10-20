@@ -7,14 +7,8 @@
  * 都从这里取判定，两条路径不会各算各的。
  * 边界：只读库，不写任何行；对白怎么合成见 `workers.ts:runTtsGeneration`。
  */
-import {
-  type MarkArtLandDb,
-  assets,
-  storyboards,
-  videoTrackStoryboards,
-  videoTracks,
-} from "@markartland/db";
-import { VideoDescSchema, readAssetVisualSpec } from "@markartland/shared";
+import { type MuvkaDb, assets, storyboards, videoTrackStoryboards, videoTracks } from "@muvka/db";
+import { VideoDescSchema, readAssetVisualSpec } from "@muvka/shared";
 import { and, asc, eq } from "drizzle-orm";
 import {
   type ShotAudioMode,
@@ -38,7 +32,7 @@ export const STRIP_MODEL_AUDIO_BY_MODE: Readonly<Record<ShotAudioMode, boolean>>
 };
 
 /** 项目角色资产名册：名字加 `visualSpec.aliases`，供说话人解析。 */
-export function loadAudioRoster(db: MarkArtLandDb, projectId: string): ShotAudioRosterEntry[] {
+export function loadAudioRoster(db: MuvkaDb, projectId: string): ShotAudioRosterEntry[] {
   return db
     .select({ id: assets.id, name: assets.name, structured: assets.structured })
     .from(assets)
@@ -57,7 +51,7 @@ export function loadAudioRoster(db: MarkArtLandDb, projectId: string): ShotAudio
 
 /** 一个分镜行的镜头音轨计划；分镜不存在抛错（调用方的目标 id 必须有效）。 */
 export function loadStoryboardAudioPlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   storyboardId: string,
   roster: readonly ShotAudioRosterEntry[] = loadAudioRoster(db, projectId),
@@ -77,11 +71,7 @@ export function loadStoryboardAudioPlan(
 }
 
 /** 轨的成员分镜 id（按轨内顺序）；join 表出现之前建的轨回落到旧的 1:1 关联。 */
-export function trackStoryboardIds(
-  db: MarkArtLandDb,
-  projectId: string,
-  trackId: string,
-): string[] {
+export function trackStoryboardIds(db: MuvkaDb, projectId: string, trackId: string): string[] {
   const members = db
     .select({ storyboardId: videoTrackStoryboards.storyboardId })
     .from(videoTrackStoryboards)
@@ -105,7 +95,7 @@ export function trackStoryboardIds(
 
 /** 轨内每个成员分镜的镜头音轨计划，顺序同轨内顺序。 */
 export function loadTrackAudioPlans(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackId: string,
 ): ShotAudioPlan[] {
@@ -116,17 +106,13 @@ export function loadTrackAudioPlans(
 }
 
 /** 整条轨入库时是否去模型音轨：任一成员分镜要去则整轨去；没有成员分镜（无计划可依据）不去。 */
-export function trackStripsModelAudio(
-  db: MarkArtLandDb,
-  projectId: string,
-  trackId: string,
-): boolean {
+export function trackStripsModelAudio(db: MuvkaDb, projectId: string, trackId: string): boolean {
   return loadTrackAudioPlans(db, projectId, trackId).some(
     (plan) => STRIP_MODEL_AUDIO_BY_MODE[plan.mode],
   );
 }
 
 /** 恢复入库用的判定：按候选所属轨装配，与首次入库同源。 */
-export function candidateStripsModelAudio(db: MarkArtLandDb): ShouldStripAudio {
+export function candidateStripsModelAudio(db: MuvkaDb): ShouldStripAudio {
   return (candidate) => trackStripsModelAudio(db, candidate.projectId, candidate.trackId);
 }

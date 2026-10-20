@@ -6,14 +6,14 @@
  * 守护的契约：Electron 只有一个精确版本且没有 updater/builder/rebuild 依赖；启动只跑已准备的
  * 二进制，不碰 npm 的自下载入口；首次准备只归菜单 1，菜单 3 只启动；启动与源码更新不得
  * 安装或修复依赖；生产构建的 Git 元数据从仓库根采集。
- * 注意：断言的是 `scripts/markartland.mjs` 里的函数体切片，函数改名会让 `indexOf` 失效。
+ * 注意：断言的是 `scripts/muvka.mjs` 里的函数体切片，函数改名会让 `indexOf` 失效。
  * 来源：docs/designs/2026-09-20-runtime-install-boundary.md。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ELECTRON_UPDATES_ALLOWED, ELECTRON_VERSION } from "./electron-runtime.mjs";
-import { pnpmArgsWithInstallDefaults } from "./markartland.mjs";
+import { pnpmArgsWithInstallDefaults } from "./muvka.mjs";
 const read = (path) => readFileSync(path, "utf8");
 
 test("Electron has one immutable exact pin and no updater/rebuild dependencies", () => {
@@ -30,11 +30,11 @@ test("Electron has one immutable exact pin and no updater/rebuild dependencies",
 });
 
 test("desktop launches the prepared binary, never Electron npm's self-downloading entry", () => {
-  const launcher = read("scripts/markartland.mjs");
+  const launcher = read("scripts/muvka.mjs");
   assert.match(launcher, /const executable = requirePreparedElectron\(\)/);
   assert.match(launcher, /spawn\(executable,/);
   for (const path of [
-    "scripts/markartland.mjs",
+    "scripts/muvka.mjs",
     "scripts/desktop-runtime.mjs",
     "scripts/runtime-host.mjs",
   ]) {
@@ -51,7 +51,7 @@ test("desktop launches the prepared binary, never Electron npm's self-downloadin
 });
 
 test("option 1 owns the only first-time desktop preparation; option 3 remains launch-only", () => {
-  const launcher = read("scripts/markartland.mjs");
+  const launcher = read("scripts/muvka.mjs");
   // 按函数名切出函数体再断言：这是源码切片，函数改名会让 indexOf 返回 -1（切片为空）。
   const installStart = launcher.indexOf("async function installWorkspace(");
   const installEnd = launcher.indexOf("\n}", installStart);
@@ -75,7 +75,7 @@ test("option 1 owns the only first-time desktop preparation; option 3 remains la
 });
 
 test("startup and source updates cannot repair or install dependencies", () => {
-  const launcher = read("scripts/markartland.mjs");
+  const launcher = read("scripts/muvka.mjs");
   for (const name of [
     "startWeb",
     "startDesktop",

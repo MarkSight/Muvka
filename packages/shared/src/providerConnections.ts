@@ -45,7 +45,7 @@ export function isPersonalProviderId(providerId: string): boolean {
 }
 
 /**
- * 各连接类别允许声明的协议，必须与 `@markartland/providers` 中实际存在的 adapter 对齐。
+ * 各连接类别允许声明的协议，必须与 `@muvka/providers` 中实际存在的 adapter 对齐。
  *
  * `comfyui` 同时列在 image 和 video 下，使同一连接共享凭证提供两类能力（D-002）。
  */

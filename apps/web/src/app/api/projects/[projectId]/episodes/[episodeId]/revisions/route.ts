@@ -21,8 +21,8 @@ import {
 } from "@/lib/server/episodeRevisionSerializer";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { episodeRevisionHeads, scriptEpisodes, versionSnapshots } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { episodeRevisionHeads, scriptEpisodes, versionSnapshots } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, desc, eq, lt, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

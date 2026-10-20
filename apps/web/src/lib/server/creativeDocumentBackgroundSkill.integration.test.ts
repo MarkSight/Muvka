@@ -8,7 +8,7 @@ import {
   scriptEpisodeAssets,
   scriptEpisodes,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
@@ -28,7 +28,7 @@ await vi.hoisted(async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  process.env.MARKARTLAND_DATA_DIR = mkdtempSync(join(tmpdir(), "markartland-derive-integration-"));
+  process.env.MUVKA_DATA_DIR = mkdtempSync(join(tmpdir(), "muvka-derive-integration-"));
 });
 
 const script = vi.hoisted(() => ({ agentRounds: 0 }));

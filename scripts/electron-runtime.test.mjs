@@ -52,6 +52,24 @@ test("first preparation installs once; repeat use and missing files never trigge
   assert.equal(calls, 1);
 });
 
+test("renames the legacy MarkArtLand state root so the pinned runtime is not lost", () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "electron-state-"));
+  const legacyRoot = join(stateRoot, "MarkArtLand");
+  mkdirSync(join(legacyRoot, "runtimes", "electron-44.4.3-win32-x64"), { recursive: true });
+  writeFileSync(join(legacyRoot, "runtimes", "electron-install.json"), "{}");
+
+  const layout = electronLayout({
+    home: stateRoot,
+    env: { LOCALAPPDATA: stateRoot },
+    platform: "win32",
+    arch: "x64",
+  });
+
+  assert.equal(layout.root, join(stateRoot, "Muvka", "runtimes"));
+  assert.equal(existsSync(legacyRoot), false);
+  assert.equal(existsSync(join(stateRoot, "Muvka", "runtimes", "electron-install.json")), true);
+});
+
 test("failed first installation keeps its receipt and cannot retry or silently reinstall", async () => {
   const layout = fixture();
   let calls = 0;
@@ -69,8 +87,8 @@ test("startup does not download; the receipt does not follow project directories
   const layout = fixture();
   assert.throws(() => requirePreparedElectron({ layout, probe }), /startup never downloads/);
   // Data Root 只影响数据目录，运行时布局必须与它无关。
-  const a = electronLayout({ home: "fixture-home", env: { MARKARTLAND_DATA_DIR: "project-a" } });
-  const b = electronLayout({ home: "fixture-home", env: { MARKARTLAND_DATA_DIR: "project-b" } });
+  const a = electronLayout({ home: "fixture-home", env: { MUVKA_DATA_DIR: "project-a" } });
+  const b = electronLayout({ home: "fixture-home", env: { MUVKA_DATA_DIR: "project-b" } });
   assert.deepEqual(a, b);
 });
 

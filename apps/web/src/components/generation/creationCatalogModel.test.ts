@@ -1,7 +1,7 @@
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
 import { localCatalogFixture, seedreamCatalogFixture } from "@/lib/creationModelCatalog.fixture";
-import { COMFYUI_LOCAL_GENERATION_PROFILES } from "@markartland/providers";
-import { type GenerationRecipe, validateGenerationRecipeCapability } from "@markartland/shared";
+import { COMFYUI_LOCAL_GENERATION_PROFILES } from "@muvka/providers";
+import { type GenerationRecipe, validateGenerationRecipeCapability } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   addReferences,

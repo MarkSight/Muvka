@@ -29,7 +29,7 @@ test("security owners are wired into live request, agent, storage and packaged p
   assert.match(providerRoute, /upsertProviderConfig/);
   assert.match(systemConfigOwner, /sealProviderInputValues/);
   assert.match(runtimeHost, /LOOPBACK = "127\.0\.0\.1"/);
-  assert.match(runtimeHost, /MARKARTLAND_RUNTIME_TOKEN/);
+  assert.match(runtimeHost, /MUVKA_RUNTIME_TOKEN/);
 });
 
 test("bounded media paths contain no whole-response or unchecked base64 buffering", () => {

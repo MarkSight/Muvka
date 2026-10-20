@@ -11,7 +11,7 @@ import { serverContext } from "@/lib/server/context";
 import { createProjectWithPlan } from "@/lib/server/creationCommands";
 import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import { PlanScenarioSchema } from "@markartland/shared";
+import { PlanScenarioSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

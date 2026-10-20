@@ -169,8 +169,8 @@ vi.mock("@/lib/server/secrets", () => ({
     ),
   }),
 }));
-vi.mock("@markartland/providers", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@markartland/providers")>();
+vi.mock("@muvka/providers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@muvka/providers")>();
   return {
     ...actual,
     checkConnection: async (_def: unknown, config: { inputValues: Record<string, string> }) => {

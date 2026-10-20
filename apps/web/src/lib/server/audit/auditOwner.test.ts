@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProjectStateAccess, SessionEvent } from "@markartland/agent";
+import type { ProjectStateAccess, SessionEvent } from "@muvka/agent";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AuditOwner, auditOwner, createAuditOwner } from "./auditOwner";
@@ -369,9 +369,7 @@ describe("AsyncLocalStorage attribution", () => {
 
 describe("process-wide singleton", () => {
   it("pins the global audit owner to globalThis", () => {
-    expect((globalThis as { __markartlandAuditOwner?: unknown }).__markartlandAuditOwner).toBe(
-      auditOwner,
-    );
+    expect((globalThis as { __muvkaAuditOwner?: unknown }).__muvkaAuditOwner).toBe(auditOwner);
   });
 });
 

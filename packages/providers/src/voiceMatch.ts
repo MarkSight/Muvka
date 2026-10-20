@@ -8,7 +8,7 @@
  * （音色列表为空，或全部被性别硬排除），不是出错。
  */
 
-import type { TtsModelDefSchema } from "@markartland/shared";
+import type { TtsModelDefSchema } from "@muvka/shared";
 import type { z } from "zod";
 
 type Voice = z.infer<typeof TtsModelDefSchema>["voices"][number];

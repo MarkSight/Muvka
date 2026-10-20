@@ -14,7 +14,7 @@
  */
 
 import { useI18n } from "@/lib/i18n/provider";
-import type { RunView } from "@markartland/shared";
+import type { RunView } from "@muvka/shared";
 import {
   type ProductionDecision,
   ProductionDecisionCard,

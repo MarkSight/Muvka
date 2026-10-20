@@ -13,13 +13,13 @@
  */
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   materializeForProvider,
   storyboards,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+} from "@muvka/db";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { resolveContinuityStaleness } from "./continuityStaleness";
 import { listProjectSoundChoices } from "./dataObjects/projectSoundChoiceCommands";
@@ -94,11 +94,11 @@ export interface AssemblyReadiness {
 
 export interface AssemblyReadinessDeps {
   staleness: (
-    db: MarkArtLandDb,
+    db: MuvkaDb,
     input: { projectId: string; trackId: string; candidateId: string },
   ) => { status: "fresh" | "stale" | "unverifiable"; snapshotIntegrity: string };
   gateEvidence: (
-    db: MarkArtLandDb,
+    db: MuvkaDb,
     input: ResolveMediaCandidateGateInput,
   ) => {
     status: string;
@@ -162,7 +162,7 @@ function push(list: AssemblyBlocker[], blocker: AssemblyBlocker) {
 
 /** 对一集在给定画幅 / 语言 / 草稿模式下做装配预检。 */
 export async function deliveryAssemblyReadiness(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: AssemblyReadinessInput,
   deps: AssemblyReadinessDeps = defaultDeps,
 ): Promise<AssemblyReadiness> {

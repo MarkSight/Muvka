@@ -18,7 +18,7 @@ import {
   TaskType,
   assertTaskCreatable,
   stableStringify,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
@@ -653,7 +653,7 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "write_storyboard_rows",
       description:
-        "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row carries typed sceneAssetId, characterBindings, propAssetIds, blocking and continuityState. Validation failures return row/field issue paths for repair. This REPLACES the episode's existing shots atomically — no leftover from a previous extraction. Pass scriptEpisodeId explicitly.",
+        "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row carries typed sceneAssetId, characterBindings, propAssetIds, blocking and continuityState. Validation failures return row/field issue paths for repair. Rows without IDs replace the episode shot set atomically. Rows carrying existing IDs update those shots in place and preserve media. Pass scriptEpisodeId explicitly.",
       parameters: z.object({
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema).min(1),
@@ -667,7 +667,7 @@ export function buildCoreTools(): ToolDef<any>[] {
             (await ctx.state.describeWriteApproval?.(
               "storyboards",
               { ...input, storyboardSchemaVersion: 1 },
-              "replace",
+              "upsert",
             )) ?? { required: true, policyVersion: "storyboard-effects-v2" }
           );
         },
@@ -685,7 +685,7 @@ export function buildCoreTools(): ToolDef<any>[] {
                 // 以及所有事务性关联检查，都由 DB 宿主独占负责。
                 rows: args.rows,
               },
-              "replace",
+              "upsert",
               { expectedApprovalVersion: ctx.writeApprovalVersion },
             ),
           ["scriptEpisodeId"],
@@ -726,21 +726,26 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "generate_object_prompt",
       description:
-        "Generate or regenerate the prompt for exactly one existing asset, derived asset, storyboard, or video track through the standard dependency-checked task service.",
+        "Generate or regenerate the prompt for exactly one existing asset, derived asset, storyboard, or video track through the standard dependency-checked task service. For revisions, first save the requested changes in the object source fields, then delegate here with mode=regenerate. Server-managed prompt fields require this tool; they are not a reason to stop. A concrete target is routed independently of the current page. Poll the returned task through read_project_state kind=tasks and wait for success before submitting media generation.",
       parameters: z.object({
         target: z.object({
           kind: z.enum(["asset", "derived_asset", "storyboard", "video_track"]),
-          id: z.string(),
+          id: z.string().trim().min(1),
         }),
         mode: z.enum(["generate", "regenerate"]).default("generate"),
         expectedPromptFingerprint: z.string().nullable().default(null),
         authoringModel: z.string().nullable().default(null),
       }),
       execute: async (args, ctx) => {
-        if (ctx.workflowRoute) {
+        const route =
+          ctx.resolveObjectWorkflowRoute?.({
+            target: args.target,
+            taskType: "prompt_generation",
+          }) ?? ctx.workflowRoute;
+        if (route) {
           // 目标类型映射到 workflow 阶段：分镜提示词属于 storyboard 阶段，视频轨属于 video，
           // 资产与派生资产都算 asset。分镜还必须已经选定分集，故带 scriptEpisodeId 凭证。
-          const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
+          const routePolicy = assertWorkflowSideEffect(route, {
             kind: "object_prompt",
             targetStage:
               args.target.kind === "storyboard"
@@ -764,14 +769,23 @@ export function buildCoreTools(): ToolDef<any>[] {
         "Enqueue an asynchronous media generation task (asset image, derived asset image, storyboard image, image flow, video, voice binding, export). Prompt authoring must use generate_object_prompt. Returns the task id; poll via read_project_state kind=tasks. Note: tts_generation, video_lipsync, and standalone voice_binding task types are legacy-only — new 视听创作方案 graphs must use create_native_av_task instead.",
       parameters: z.object({
         type: TaskType,
-        relatedObject: z.object({ kind: z.string(), id: z.string() }).nullable().default(null),
+        relatedObject: z
+          .object({ kind: z.string(), id: z.string().trim().min(1) })
+          .nullable()
+          .default(null),
         model: z.string().nullable().default(null),
         description: z.string().default(""),
         payload: z.record(z.unknown()).default({}),
       }),
       execute: async (args, ctx) => {
-        if (ctx.workflowRoute) {
-          const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
+        const route = args.relatedObject
+          ? (ctx.resolveObjectWorkflowRoute?.({
+              target: args.relatedObject,
+              taskType: args.type,
+            }) ?? ctx.workflowRoute)
+          : ctx.workflowRoute;
+        if (route) {
+          const routePolicy = assertWorkflowSideEffect(route, {
             kind: "task_enqueue",
             taskType: args.type,
             satisfies: taskSatisfiedPrerequisites(args.relatedObject, args.payload),

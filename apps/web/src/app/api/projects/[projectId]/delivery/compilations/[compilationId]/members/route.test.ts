@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn(), holder: { db: null as unknown } }));
@@ -31,7 +31,7 @@ const send = (method: "POST" | "PUT", body: unknown, projectId = "p", id = compi
     }),
     ctx(projectId, id),
   );
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 let compilationId: string;
 let episodes: ReturnType<typeof makeCompilationDb>["episodes"];
 

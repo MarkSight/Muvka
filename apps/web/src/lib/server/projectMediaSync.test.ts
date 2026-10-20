@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 /*
  * 生成链路主动登记生产图片的媒体版本：从未打开过首页素材库的项目，资产出图后也要有
  * 「媒体版本 + 内容哈希」，否则连贯性编译对带引用的分镜一律 `reference_unavailable`。
- * Data Root 指向临时目录——测试绝不触碰真实 ~/.markartland。
+ * Data Root 指向临时目录——测试绝不触碰真实 ~/.muvka。
  */
 
 const dataDir = vi.hoisted(() => {
@@ -13,12 +13,12 @@ const dataDir = vi.hoisted(() => {
   const { tmpdir: tmp } = require("node:os") as typeof import("node:os");
   const { join: j } = require("node:path") as typeof import("node:path");
   const dir = mk(j(tmp(), "mal-project-media-sync-"));
-  process.env.MARKARTLAND_DATA_DIR = dir;
+  process.env.MUVKA_DATA_DIR = dir;
   return dir;
 });
 
 const { createDb, runMigrations, assets, mediaAssetVersions, projects, storyboards, users } =
-  await import("@markartland/db");
+  await import("@muvka/db");
 const { ensureProjectProductionMediaVersions } = await import("./projectMediaSync");
 const { contentHashForLocation } = await import("./mediaContentHash");
 

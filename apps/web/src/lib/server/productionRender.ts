@@ -18,8 +18,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import type { ArtifactRef, CreativePlan, ProductionResult, RationalFps } from "@markartland/shared";
-import { productionError, productionOk } from "@markartland/shared";
+import type { ArtifactRef, CreativePlan, ProductionResult, RationalFps } from "@muvka/shared";
+import { productionError, productionOk } from "@muvka/shared";
 import { runFfmpeg } from "./ffmpeg";
 import type { PlannedTimeline, PlannedTimelineItem } from "./productionTimeline";
 

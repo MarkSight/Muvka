@@ -11,14 +11,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   materializeForProvider,
   mediaAssetVersions,
   mediaCandidates,
   projects,
-} from "@markartland/db";
-import { type VoiceProfileQa, VoiceProfileQaSchema } from "@markartland/shared";
+} from "@muvka/db";
+import { type VoiceProfileQa, VoiceProfileQaSchema } from "@muvka/shared";
 import { and, desc, eq, inArray, like } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./dataObjects/contracts";
 import { materializeMediaVersion } from "./dataObjects/mediaVersionCommands";
@@ -141,7 +141,7 @@ export interface AnchorCandidateInput {
 }
 
 /** 登记一条待选锚点 / 试听候选（不选中、不改 profile）。 */
-export function recordAnchorCandidate(db: MarkArtLandDb, input: AnchorCandidateInput) {
+export function recordAnchorCandidate(db: MuvkaDb, input: AnchorCandidateInput) {
   const prefix = input.kind === "audition" ? AUDITION_PREFIX : ANCHOR_PREFIX;
   return recordMediaCandidate(db, {
     projectId: input.projectId,
@@ -164,7 +164,7 @@ export function recordAnchorCandidate(db: MarkArtLandDb, input: AnchorCandidateI
  * 已停用的 profile 由命令口拒绝。先落盘后登记：候选字节本就在存储里，这里只登记版本。
  */
 export function confirmVoiceProfileAnchor(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   profileId: string,
 ) {
@@ -256,7 +256,7 @@ function draftOwnerAssetId(
  * 音色库列表视图（给 UI 用）：每条 profile 带锚点路径、绑定的角色与锁定状态、是否旁白，
  * 草稿 profile 另带待选锚点 / 试听候选（路径走受控媒体路由读取）。只读，所有查询带 `projectId`。
  */
-export function listVoiceProfileViews(db: MarkArtLandDb, context: OperationContext) {
+export function listVoiceProfileViews(db: MuvkaDb, context: OperationContext) {
   const projectId = context.projectId ?? "";
   const profiles = listVoiceProfiles(db, context);
   const narratorVoiceProfileId =

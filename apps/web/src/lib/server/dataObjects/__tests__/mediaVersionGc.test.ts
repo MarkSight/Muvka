@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   creationScopes,
   creationThreads,
@@ -14,7 +14,7 @@ import {
   providerFileReferences,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,7 +32,7 @@ const T0 = 1_700_000_000_000;
 /** 一天的毫秒数，用来把 7 天保留窗口写成可读的边界。 */
 const DAY = 24 * 60 * 60 * 1000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, drizzleDir);
   return db;
@@ -215,7 +215,7 @@ function membershipRows(versionId: string) {
     .all();
 }
 
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 beforeEach(() => {
   db = makeDb();
@@ -267,7 +267,7 @@ describe("mediaVersionGc", () => {
       removedAt,
     });
 
-    const discard = vi.fn(async (_db: MarkArtLandDb, _dataRef: string, _versionId: string) => {});
+    const discard = vi.fn(async (_db: MuvkaDb, _dataRef: string, _versionId: string) => {});
     const early = await collectGarbageMediaVersions(db, { now: T0, discard });
     expect(early.eligible).toEqual([]);
     expect(early.discarded).toEqual([]);

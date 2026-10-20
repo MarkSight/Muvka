@@ -23,7 +23,7 @@ import {
   type ScenarioProductionModule,
   type SourceCatalog,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 把一条或多条错误包成 `PlanValidation`；没有错误即通过，`warnings` 恒为空。 */
 function validationErrors(...errors: PlanValidationIssue[]): PlanValidation {

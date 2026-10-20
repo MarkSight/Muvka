@@ -6,7 +6,7 @@
  * 所以计划要求里它必须继承主片的锚点与 facts。`emptySources` 表示素材目录为空。
  */
 
-import type { CreativePlan, SourceCatalog } from "@markartland/shared";
+import type { CreativePlan, SourceCatalog } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { gamePromoVariantsModule } from "./gamePromoVariants";
 

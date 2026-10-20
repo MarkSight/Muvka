@@ -13,17 +13,12 @@
  */
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  type MarkArtLandDb,
-  clearStaleTaskFailureReasons,
-  createDb,
-  runMigrations,
-} from "../index.js";
+import { type MuvkaDb, clearStaleTaskFailureReasons, createDb, runMigrations } from "../index.js";
 
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 /** 取一行当前的 failure_reason（可能为 null）。 */
-function failureReasonOf(db: MarkArtLandDb, id: string): string | null {
+function failureReasonOf(db: MuvkaDb, id: string): string | null {
   return (
     db.$client.prepare("SELECT failure_reason FROM tasks WHERE id = ?").get(id) as {
       failure_reason: string | null;

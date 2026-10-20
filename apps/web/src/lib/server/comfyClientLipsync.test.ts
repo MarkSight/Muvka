@@ -11,8 +11,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ComfyGraph } from "@markartland/providers";
-import { GenerationIntentSchema } from "@markartland/shared";
+import type { ComfyGraph } from "@muvka/providers";
+import { GenerationIntentSchema } from "@muvka/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runComfyJob } from "./comfyClient";
 
@@ -30,14 +30,14 @@ const workflowPath = join(
 );
 
 // 本地参考文件必须在 Data Root 内（出站策略），所以素材写进临时 Data Root。
-const dataRoot = mkdtempSync(join(tmpdir(), "markartland-lipsync-root-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const dataRoot = mkdtempSync(join(tmpdir(), "muvka-lipsync-root-"));
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 afterEach(() => vi.unstubAllGlobals());

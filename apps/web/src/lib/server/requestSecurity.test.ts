@@ -23,8 +23,8 @@ function request(headers: Record<string, string> = {}, body = "{}") {
 describe("mutation request metadata", () => {
   it("regression: allowlist 不授予兄弟域向目标 Host 写入的权限（2026-09-30-audit-origin）", () => {
     // docs/fixlog/2026-09-30-audit-request-origin.md
-    const previous = process.env.MARKARTLAND_ALLOWED_HOSTS;
-    process.env.MARKARTLAND_ALLOWED_HOSTS = "app.audit.test,sibling.audit.test";
+    const previous = process.env.MUVKA_ALLOWED_HOSTS;
+    process.env.MUVKA_ALLOWED_HOSTS = "app.audit.test,sibling.audit.test";
     try {
       const target = "https://app.audit.test/api/projects/fixture/assets/upload";
       const make = (origin: string) =>
@@ -47,8 +47,8 @@ describe("mutation request metadata", () => {
         "invalid_origin",
       );
     } finally {
-      if (previous === undefined) delete process.env.MARKARTLAND_ALLOWED_HOSTS;
-      else process.env.MARKARTLAND_ALLOWED_HOSTS = previous;
+      if (previous === undefined) delete process.env.MUVKA_ALLOWED_HOSTS;
+      else process.env.MUVKA_ALLOWED_HOSTS = previous;
     }
   });
   it("accepts the app origin and rejects foreign host, origin, and content type", () => {
@@ -77,15 +77,15 @@ describe("mutation request metadata", () => {
     ).toEqual({ code: "payload_too_large", status: 413 });
   });
 
-  it("stays loopback-only by default and only widens via explicit MARKARTLAND_ALLOWED_HOSTS opt-in", () => {
-    const previous = process.env.MARKARTLAND_ALLOWED_HOSTS;
+  it("stays loopback-only by default and only widens via explicit MUVKA_ALLOWED_HOSTS opt-in", () => {
+    const previous = process.env.MUVKA_ALLOWED_HOSTS;
     try {
-      delete process.env.MARKARTLAND_ALLOWED_HOSTS;
+      delete process.env.MUVKA_ALLOWED_HOSTS;
       expect(validateMutationMetadata(request({ host: "192.0.2.10:4520" }))?.code).toBe(
         "invalid_host",
       );
 
-      process.env.MARKARTLAND_ALLOWED_HOSTS = "192.0.2.10, other.example";
+      process.env.MUVKA_ALLOWED_HOSTS = "192.0.2.10, other.example";
       expect(validateMutationMetadata(request({ host: "192.0.2.10:4520" }))).toBeNull();
       expect(
         validateMutationMetadata(
@@ -99,8 +99,8 @@ describe("mutation request metadata", () => {
         "invalid_host",
       );
     } finally {
-      if (previous === undefined) delete process.env.MARKARTLAND_ALLOWED_HOSTS;
-      else process.env.MARKARTLAND_ALLOWED_HOSTS = previous;
+      if (previous === undefined) delete process.env.MUVKA_ALLOWED_HOSTS;
+      else process.env.MUVKA_ALLOWED_HOSTS = previous;
     }
   });
 });

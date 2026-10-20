@@ -1,4 +1,4 @@
-import { storyboards } from "@markartland/db";
+import { storyboards } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   VISUAL_CONTINUITY_FIXTURE,

@@ -11,11 +11,11 @@ describe("trusted local references", () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mal-local-ref-"));
     outside = mkdtempSync(join(tmpdir(), "mal-outside-ref-"));
-    process.env.MARKARTLAND_DATA_DIR = root;
+    process.env.MUVKA_DATA_DIR = root;
   });
 
   afterEach(() => {
-    delete process.env.MARKARTLAND_DATA_DIR;
+    delete process.env.MUVKA_DATA_DIR;
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   });

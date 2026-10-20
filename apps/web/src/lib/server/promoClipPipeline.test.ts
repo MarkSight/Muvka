@@ -14,8 +14,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createDb, projects, runMigrations, scriptEpisodes, users } from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+import { createDb, projects, runMigrations, scriptEpisodes, users } from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import {
   buildPromoDeliveryPlan,

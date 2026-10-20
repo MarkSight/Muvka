@@ -1,4 +1,4 @@
-import type { GenerationRecipe } from "@markartland/shared";
+import type { GenerationRecipe } from "@muvka/shared";
 import type { GenerationProviderAvailabilityInput } from "../../profileResolver.js";
 import type { VideoJobParams } from "../../vendorVideo.js";
 

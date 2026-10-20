@@ -14,7 +14,7 @@
  * 能力断言一律以 `packages/providers/src/productionProfiles.ts` 的 profile 条目与上面那个契约测试为准。
  */
 
-import type { GenerationModality, projectGenerationCapabilityForUi } from "@markartland/shared";
+import type { GenerationModality, projectGenerationCapabilityForUi } from "@muvka/shared";
 
 /** 目录里一条 profile 的 UI 能力投影，来自共享层的 `projectGenerationCapabilityForUi`。 */
 export type CatalogCapability = ReturnType<typeof projectGenerationCapabilityForUi>;

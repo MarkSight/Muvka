@@ -13,8 +13,8 @@
  */
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { dataPath } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { dataPath } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import Database from "better-sqlite3";
 import { type TelemetryMode, telemetryConfigFromEnv } from "./config";
 
@@ -148,7 +148,7 @@ export class TelemetryOwner {
   /** 入队/落盘/sink 失败的累计计数，也是 `droppedCount()` 的返回值。 */
   private dropped = 0;
 
-  /** 缺省值即生产口径；`mode` 先看 options，再看 `MARKARTLAND_TELEMETRY`。 */
+  /** 缺省值即生产口径；`mode` 先看 options，再看 `MUVKA_TELEMETRY`。 */
   constructor(options: TelemetryOwnerOptions = {}) {
     const config = telemetryConfigFromEnv();
     this.mode = options.mode ?? config.mode;
@@ -561,11 +561,11 @@ export function createTelemetryOwner(options: TelemetryOwnerOptions = {}): Telem
  * 普通模块单例会让 worker 与 route handler 各自持有不同的 owner（与 auditOwner 同一做法）。
  * 测试环境（`VITEST`）自动用 `:memory:` + 同步落盘。
  */
-const globalRef = globalThis as unknown as { __markartlandTelemetryOwner?: TelemetryOwner };
-if (!globalRef.__markartlandTelemetryOwner) {
-  globalRef.__markartlandTelemetryOwner = createTelemetryOwner(
+const globalRef = globalThis as unknown as { __muvkaTelemetryOwner?: TelemetryOwner };
+if (!globalRef.__muvkaTelemetryOwner) {
+  globalRef.__muvkaTelemetryOwner = createTelemetryOwner(
     process.env.VITEST ? { dbPath: ":memory:", sync: true } : {},
   );
 }
 /** 进程唯一的埋点 owner；业务代码只应通过它记录。 */
-export const telemetryOwner: TelemetryOwner = globalRef.__markartlandTelemetryOwner;
+export const telemetryOwner: TelemetryOwner = globalRef.__muvkaTelemetryOwner;

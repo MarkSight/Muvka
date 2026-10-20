@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createDb, runMigrations, tasks } from "@markartland/db";
+import { createDb, runMigrations, tasks } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { estimateTaskDuration } from "./taskDurationEstimate";
 

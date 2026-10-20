@@ -22,7 +22,7 @@
  * 只服务于旧目录引用（Vidu Q3、LTX 两条已注明）。本地服务（LM Studio、ComfyUI、vLLM-Omni）
  * 的地址随机器变，保留可编辑输入；只有云厂商的官方端点才标记 `fixed`。
  */
-import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
+import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@muvka/shared";
 
 /** 本地模型的上下文/输出上限，单位 token。远端发现接口只返回模型 id，拿不到真实值，取 128k 兜底。 */
 const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
@@ -434,7 +434,6 @@ export const BUILTIN_PROVIDERS = [
         modelName: "comfyui-studio-image-t2i",
         modes: ["text"],
         supportsNegativePrompt: true,
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "image",
@@ -443,7 +442,6 @@ export const BUILTIN_PROVIDERS = [
         modelName: "comfyui-studio-image-ref1",
         modes: ["multi_reference"],
         maxReferenceImages: 1,
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "image",
@@ -451,7 +449,6 @@ export const BUILTIN_PROVIDERS = [
         modelName: "comfyui-studio-image-ref2",
         modes: ["multi_reference"],
         maxReferenceImages: 2,
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "image",
@@ -460,7 +457,6 @@ export const BUILTIN_PROVIDERS = [
         modelName: "comfyui-studio-image-compose1",
         modes: ["multi_reference"],
         maxReferenceImages: 1,
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "image",
@@ -469,7 +465,6 @@ export const BUILTIN_PROVIDERS = [
         modelName: "comfyui-studio-image-compose2",
         modes: ["multi_reference"],
         maxReferenceImages: 2,
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "video",
@@ -480,7 +475,6 @@ export const BUILTIN_PROVIDERS = [
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "video",
@@ -491,7 +485,6 @@ export const BUILTIN_PROVIDERS = [
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "video",
@@ -503,7 +496,6 @@ export const BUILTIN_PROVIDERS = [
         supportsMultiKeyframe: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
         kind: "video",
@@ -515,7 +507,6 @@ export const BUILTIN_PROVIDERS = [
         supportsLipsync: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
     ],
   },
@@ -914,7 +905,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Seedream 5.0 Pro",
         modelName: "doubao-seedream-5-0-pro-260628",
         modes: ["text", "single_image", "multi_reference"],
-        aspectRatios: ["1K", "2K", "4K"],
+        // Ark 图片生成 API 的 Pro 上限为 2K；错误声明 4K 会使资产默认生成被 400 拒绝。
+        aspectRatios: ["1K", "2K"],
       },
       {
         kind: "image",

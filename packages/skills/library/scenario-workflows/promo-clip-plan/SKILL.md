@@ -5,7 +5,7 @@ name: promo-clip-plan
 description: Append one or more schema-valid game promotion clip recipes to the project clip plan without replacing existing rows.
 metadata:
   budget: one or more structured ClipBrief rows per invocation
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

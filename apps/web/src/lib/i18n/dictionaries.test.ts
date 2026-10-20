@@ -237,7 +237,7 @@ describe("i18n dictionaries", () => {
   });
 
   it("covers every shared TaskType value with a localized label in all locales", async () => {
-    const { TaskType } = await import("@markartland/shared");
+    const { TaskType } = await import("@muvka/shared");
     for (const type of TaskType.options) {
       for (const dict of Object.values(DICTIONARIES)) {
         const label = (dict as Record<string, string>)[`taskType_${type}`];
@@ -441,7 +441,7 @@ describe("i18n dictionaries", () => {
     }
 
     it("gives every stable and sibling continuity error code a message and a remediation", async () => {
-      const { CARRIER_PLAN_FAILURE_CODES } = await import("@markartland/providers");
+      const { CARRIER_PLAN_FAILURE_CODES } = await import("@muvka/providers");
       const selectionCodes = readStringUnion(
         "src/lib/server/mediaCandidates.ts",
         "MediaCandidateSelectionErrorCode",
@@ -472,13 +472,13 @@ describe("i18n dictionaries", () => {
         CARRIER_REDUCTION_REASONS,
         FRAME_CARRIER_REJECTION_REASONS,
         REFERENCE_CARRIER_REJECTION_REASONS,
-      } = await import("@markartland/providers");
+      } = await import("@muvka/providers");
       const {
         ContinuityAdmissionDecision,
         ContinuityAuditDeterminism,
         GenerationModeSchema,
         MaterialSemanticRoleSchema,
-      } = await import("@markartland/shared");
+      } = await import("@muvka/shared");
       const generationIntents = ["initial", "preserve_identity", "replace_identity"] as const;
       const gateStatuses = readStringUnion(
         "src/lib/server/mediaCandidates.ts",
@@ -684,7 +684,7 @@ describe("i18n dictionaries", () => {
     });
 
     it("keeps continuity copy single-line, free of raw enum tokens and within the three-line budget", async () => {
-      const { ContinuityAuditCode } = await import("@markartland/shared");
+      const { ContinuityAuditCode } = await import("@muvka/shared");
       // 审计结论和连续性文案渲染在同一个窄面板里；视觉闭环新加的 code
       // 与原有的「关联/文件存在性」词表一起挂在 ContinuityAuditCode 上。
       const auditLabelKeys = ContinuityAuditCode.options.map((code) => `ui_${code}`);
@@ -713,7 +713,7 @@ describe("i18n dictionaries", () => {
         ContinuityAuditCode,
         ContinuityEnforcement,
         ContinuityPolicy,
-      } = await import("@markartland/shared");
+      } = await import("@muvka/shared");
       const policyKeys: Record<string, string> = {
         manual: "continuityPolicyManual",
         none: "continuityPolicyNone",

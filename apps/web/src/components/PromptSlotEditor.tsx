@@ -4,7 +4,7 @@
  * 结构化槽位与自由文本之间的编辑辅助：把提示词拆成六个槽位来回填，改完再拼回自由文本。
  *
  * 数据通道：`text` 是调用方持有的自由文本（事实来源），本组件不改它；只有「应用」按钮经 `onApply`
- * 把拼好的文本交回调用方。解析与拼装都来自 `@markartland/shared` 的 `textToSlots`/`slotsToText`。
+ * 把拼好的文本交回调用方。解析与拼装都来自 `@muvka/shared` 的 `textToSlots`/`slotsToText`。
  * 边界：解析失败（段落数超过槽位数）时不显示槽位视图，只提示不可解析——自由文本仍是唯一来源，
  * 不产出「填了一半」的槽位。
  * 渲染状态：不可解析的提示、可编辑的六槽位 + 实时预览；无 loading/error。
@@ -19,7 +19,7 @@ import {
   type PromptSlots,
   slotsToText,
   textToSlots,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useEffect, useState } from "react";
 
 /** 槽位键到 i18n 标签键的映射；新增槽位时两个类型会同时报错，不会漏配。 */

@@ -9,7 +9,7 @@
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { versionSnapshots } from "@markartland/db";
+import { versionSnapshots } from "@muvka/db";
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

@@ -21,11 +21,11 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   productionEvents,
   productionOperations,
   productionRuns,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type GenerationMode,
   LEGACY_ONLY_KINDS,
@@ -34,8 +34,8 @@ import {
   isLegacyOnlyKind,
   operationInputHash,
   operationKeyString,
-} from "@markartland/shared";
-import type { TaskCenter, TaskChangeEvent } from "@markartland/tasks";
+} from "@muvka/shared";
+import type { TaskCenter, TaskChangeEvent } from "@muvka/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   type DomainResult,
@@ -264,7 +264,7 @@ export function computeReconcilePlan(input: {
  * 计划读不出来按 `not_found` 失败；schemaVersion >= 2 时计划图含 legacy-only 类型按 `invalid_input` 失败。
  */
 export function reconcileRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   runId: string,
 ): DomainResult<ReconcileOutcome> {
@@ -440,7 +440,7 @@ export function reconcileRun(
 
 /** 低频补偿扫描：对每条运行中的 run 走一遍同一套对账。 */
 export function compensationScan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
 ): DomainResult<{ scanned: number; outcomes: ReconcileOutcome[] }> {
   const rows = db
@@ -479,7 +479,7 @@ export interface ProductionOutboxDrainResult {
  * 一律记 `blocked` 跳过，不抛错。
  */
 export function drainProductionOutbox(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: Pick<TaskCenter, "createOrReuseByOperation">,
 ): DomainResult<ProductionOutboxDrainResult> {
   const rows = db
@@ -565,7 +565,7 @@ export function drainProductionOutbox(
  * `operation_failed` 报错交恢复流程，绝不用任务载荷拼一个假完成。
  */
 export function handleProductionTaskChange(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   event: TaskChangeEvent,
 ): DomainResult<{ handled: boolean }> {
   if (event.task.type !== "production_operation") return domainSuccess({ handled: false });
@@ -641,7 +641,7 @@ export function handleProductionTaskChange(
  * 默认上下文按系统恢复身份构造（actor system、source recovery），调用方无需传。
  */
 export function reconcileProductionRuns(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: Pick<TaskCenter, "createOrReuseByOperation">,
   context: OperationContext = {
     actor: "system",
@@ -657,7 +657,7 @@ export function reconcileProductionRuns(
 }
 
 /** 进程级单例键：挂在 globalThis 上，跨热重载/多模块实例仍只保留一个补偿循环。 */
-const RECOVERY_LOOP_KEY = "__markartland_production_reconcile_loop__";
+const RECOVERY_LOOP_KEY = "__muvka_production_reconcile_loop__";
 /** 补偿循环的句柄；`stop` 只清定时器，不等待进行中的一轮结束。 */
 type RecoveryLoop = { stop: () => void };
 
@@ -666,7 +666,7 @@ type RecoveryLoop = { stop: () => void };
  * 每轮对账异常只记日志，不让循环退出；间隔下限 1000ms，缺省 30 秒，防止误传 0 变成忙等。
  */
 export function startProductionReconcileLoop(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: Pick<TaskCenter, "createOrReuseByOperation">,
   intervalMs = 30_000,
 ): RecoveryLoop {

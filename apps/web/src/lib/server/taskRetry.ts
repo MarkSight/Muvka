@@ -6,9 +6,9 @@
  * 边界：只重排任务行；能否成功由 worker 决定，本模块不做生成。
  * 不变量：只重试 `failed` 且属于该项目的任务；其他情况跳过并回报原因，不抛错。
  */
-import { type MarkArtLandDb, tasks } from "@markartland/db";
-import { modelKindForTask } from "@markartland/shared";
-import type { TaskCenter, TaskRow } from "@markartland/tasks";
+import { type MuvkaDb, tasks } from "@muvka/db";
+import { modelKindForTask } from "@muvka/shared";
+import type { TaskCenter, TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { defaultModelRefForKind } from "./defaultModels";
 import { resolveTextLlm } from "./llm";
@@ -18,7 +18,7 @@ import { resolveTextLlm } from "./llm";
  * 没有 `model` 直接算不可用；文本类要真正解析一次 provider（解析失败＝已失效）；
  * 非文本类不做解析——这里不判断视频/图片模型名是否还能用。
  */
-function isUsableTaskModel(db: MarkArtLandDb, task: TaskRow): boolean {
+function isUsableTaskModel(db: MuvkaDb, task: TaskRow): boolean {
   if (!task.model) return false;
   const kind = taskModelKind(task);
   if (kind !== "text") return true;
@@ -39,7 +39,7 @@ function isUsableTaskModel(db: MarkArtLandDb, task: TaskRow): boolean {
  * 任务不存在或不是 `failed` 时 `retry` 原样返回，不会重排。
  */
 export function retryTaskWithCurrentModel(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   taskId: string,
 ): TaskRow | undefined {
@@ -65,7 +65,7 @@ export function retryTaskWithCurrentModel(
  * 非事务：循环中途出错时已重排的任务保持重排，不回收。
  */
 export function retryFailedBatch(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   taskIds: string[],
   projectId: string,

@@ -10,8 +10,8 @@
  * 诊断文本：`Fit.reasons` 面向开发者与 agent，UI 只展示「可用／需换模型」这类友好结论，不直接渲染。
  * 现状：仓库内只有 `__tests__/project.test.ts` 覆盖本模块，产品代码尚未接线（2026-09-25 全仓检索）。
  */
-import type { GenerationCandidate, GenerationIntent, StyleTarget } from "@markartland/shared";
-import { artStyleFamily } from "@markartland/shared";
+import type { GenerationCandidate, GenerationIntent, StyleTarget } from "@muvka/shared";
+import { artStyleFamily } from "@muvka/shared";
 import { type ProjectionResult, project } from "./project.js";
 
 /** 可用性档位：`cannot` 不可用、`can` 有折损可用、`preferred` 干净命中。 */

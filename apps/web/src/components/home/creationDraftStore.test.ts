@@ -1,4 +1,4 @@
-import type { GenerationRecipe } from "@markartland/shared";
+import type { GenerationRecipe } from "@muvka/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { initialGenerationRecipe, withPromptText } from "../generation/creationComposerModel";
 import {

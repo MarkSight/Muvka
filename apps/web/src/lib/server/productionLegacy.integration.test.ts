@@ -8,8 +8,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { readRunView } from "./productionRunReadModel";
 import { moveProjectToTrash, purgeProject, restoreProject } from "./projectDeletion";

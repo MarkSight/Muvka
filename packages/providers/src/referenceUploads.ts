@@ -10,7 +10,7 @@
  */
 
 import { createAnthropic } from "@ai-sdk/anthropic";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { providerBaseUrl } from "./baseUrl.js";
 import { specializeDefForModel } from "./specialize.js";
 

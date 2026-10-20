@@ -4,16 +4,16 @@
  *
  * 单位与口径：token 字段是整数计数，`promptTokens` 已含 cache-read（不再重复相加），
  * `cacheWriteTokens` 是额外部分；`units` 按 `serviceKind` 计（image 张、video 秒、tts 字符）；
- * `costUsd` 单位 USD，由 `@markartland/providers` 的价目表估算，查不到价目表时 `costSource` 记
+ * `costUsd` 单位 USD，由 `@muvka/providers` 的价目表估算，查不到价目表时 `costSource` 记
  * `unknown`、`costUsd` 记 0——展示层必须按「未知」而不是「$0」处理，`unknownCosts` 就是给它的计数。
  * 边界：正常路径只追加，不改不删；项目被彻底清除时该项目的用量行随项目一起删（见 `projectDeletion.ts`），
  * `projectId` 为 null 的行不受影响。`createdAt` 单位 ms。
  * @see docs/designs/2026-09-11-api-billing-roles.md
  */
 
-import { type MarkArtLandDb, projects, usageRecords } from "@markartland/db";
-import { estimateTextCost, estimateUnitCost } from "@markartland/providers";
-import { newId, now } from "@markartland/shared";
+import { type MuvkaDb, projects, usageRecords } from "@muvka/db";
+import { estimateTextCost, estimateUnitCost } from "@muvka/providers";
+import { newId, now } from "@muvka/shared";
 import { and, eq, gte, inArray } from "drizzle-orm";
 
 /**
@@ -38,7 +38,7 @@ export interface TextUsageInput {
   finishReason?: string | null;
   /** 失败时的错误 code；null = 成功或未知。 */
   errorCode?: string | null;
-  /** token 计数口径见 `@markartland/providers` 的 `TextUsage`。 */
+  /** token 计数口径见 `@muvka/providers` 的 `TextUsage`。 */
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -52,7 +52,7 @@ export interface TextUsageInput {
  * `costSource: "unknown"` 与 `costUsd: 0`（未知不是免费）。`units` 固定 0——文本按 token 计。
  * 所有计数先四舍五入成整数再落库。
  */
-export function recordTextUsage(db: MarkArtLandDb, input: TextUsageInput): void {
+export function recordTextUsage(db: MuvkaDb, input: TextUsageInput): void {
   const { costUsd, costSource } = estimateTextCost(input.model, input.usage);
   const cacheRead = input.usage.cacheReadTokens ?? 0;
   db.insert(usageRecords)
@@ -86,7 +86,7 @@ export function recordTextUsage(db: MarkArtLandDb, input: TextUsageInput): void 
  * `unknown` + 0。`units` 单位由 `serviceKind` 决定（张/秒/字符），token 列固定 0。
  */
 export function recordUnitUsage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     projectId?: string | null;
     source: string;
@@ -198,7 +198,7 @@ function accumulate(t: UsageTotals, row: typeof usageRecords.$inferSelect): void
  * `daily` 按 UTC 日切桶并升序，`byService`/`byModel` 按成本倒序。
  */
 export function usageSummary(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   opts: { projectId?: string; ownerId?: string; days?: number } = {},
 ): UsageSummary {
   const days = opts.days ?? 90;

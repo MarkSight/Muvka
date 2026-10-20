@@ -31,7 +31,7 @@
 import { createHash } from "node:crypto";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   assets,
   characterBios,
@@ -47,11 +47,8 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import {
-  type ProductionPromptCompilerOptions,
-  compileGenerationRequest,
-} from "@markartland/providers";
+} from "@muvka/db";
+import { type ProductionPromptCompilerOptions, compileGenerationRequest } from "@muvka/providers";
 import {
   type AssetFeatureCard,
   AssetFeatureCardSchema,
@@ -73,8 +70,8 @@ import {
   newId,
   now,
   parseAssetMentions,
-} from "@markartland/shared";
-import type { TaskCenter, TaskRow } from "@markartland/tasks";
+} from "@muvka/shared";
+import type { TaskCenter, TaskRow } from "@muvka/tasks";
 import { asc } from "drizzle-orm";
 import {
   characterSheetAnchors,
@@ -392,7 +389,7 @@ export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput
 }
 
 /** 按项目与 kind 读一行 `scriptWorkspaces`；promo 的骨架与策略工作区都存在这里。 */
-function promoWorkspaceRow(db: MarkArtLandDb | DbTransaction, projectId: string, kind: string) {
+function promoWorkspaceRow(db: MuvkaDb | DbTransaction, projectId: string, kind: string) {
   return db
     .select()
     .from(scriptWorkspaces)
@@ -416,7 +413,7 @@ function promoWorkspaceCandidates(
  * 都没有时用项目简介拼一句，简介也为空才给降级标记——降级标记会进提示词正文，能被事后审计看到。
  */
 function readPromoWorldVisualAnchors(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   projectIntro: string,
 ): string[] {
@@ -448,7 +445,7 @@ function readPromoClipBrief(structured: unknown): Record<string, unknown> {
  * 去重后以「；」连接。全空返回「叙事风格包缺失」占位（同样会进正文，便于审计发现降级）。
  */
 function readPromoNarrativeStylePack(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   clipBrief: Record<string, unknown>,
 ): string {
@@ -481,7 +478,7 @@ function readPromoNarrativeStylePack(
  * 特征卡缺失是降级场景，由 `promoFeatureCardMarker` 在正文里标出来。
  */
 function promoFeatureCardInput(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   assetId: string,
 ): PromoFeatureCardInput & { assetType: string | null } {
@@ -530,7 +527,7 @@ function promoFeatureCardInput(
  * 返回时把第一个角色当主角（`leadCharacters`），其余算配角——提示词里主角锁写得更靠前。
  */
 function readPromoFeatureCardInputs(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   memberRows: readonly (typeof storyboards.$inferSelect)[],
   clipBrief: Record<string, unknown>,
@@ -609,7 +606,7 @@ export function promptFingerprint(value: string | null | undefined): string {
  * 模型选择：视频轨道用轨道自己的 `model`，缺失时退回默认视频模型；其余目标用调用方指定或默认文本模型。
  */
 export function enqueueObjectPromptGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   raw: unknown,
@@ -675,7 +672,7 @@ export function enqueueObjectPromptGeneration(
  * 只留一条 `auto_enqueue_skip` 追踪，用户可以稍后手动触发生成。它是写入的观察者，不是 owner。
  */
 export function autoEnqueueObjectPrompt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   target: Target,
@@ -709,7 +706,7 @@ export function autoEnqueueObjectPrompt(
  * `reviewMode === true` 时只把候选推进 generationStream，零 DB 写入。
  */
 export async function runObjectPromptGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<string | undefined>,
 ): Promise<void> {
@@ -844,7 +841,7 @@ export async function runObjectPromptGeneration(
  * 副作用：只记 `[prompt-generation]` 追踪（`repair_attempt`/`repair_succeeded`/`repair_failed`），不写库。
  */
 async function authorPromptOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: Target,
   before: ResolvedPrompt,
@@ -926,7 +923,7 @@ async function authorPromptOutput(
  * `prompt_concurrent_change` 且不改动既有文本。
  */
 export async function authorObjectPrompt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: Target,
   options: {
@@ -982,7 +979,7 @@ export async function authorObjectPrompt(
  * 只覆盖该流程涉及的三类目标：asset / derived_asset / storyboard。
  */
 export function markPromptAuthoringFailed(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: { kind: "asset" | "derived_asset" | "storyboard"; id: string },
 ): void {
@@ -1055,7 +1052,7 @@ export function recordPromptGenerationFailure(task: TaskRow, error: unknown): vo
  * 调用点：入队、worker 启动（生成基线）、保存事务内（比对基准）、只读预览。
  */
 export function resolveObjectPrompt(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   target: Target,
   authoringModel?: string | null,
@@ -1921,7 +1918,7 @@ export interface PromptBasisPreview {
  * 存库走位非法等）在这里同样抛出，因为是同一条代码路径。
  */
 export function previewObjectPromptBasis(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: Target,
   authoringModel?: string | null,
@@ -1942,7 +1939,7 @@ export function previewObjectPromptBasis(
  * 配置歧义 → prompt_style_skill_ambiguous（fail-closed，不回退整包）。
  */
 function resolveStyle(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   artStyle: string,
   targetKind?: string,
@@ -1987,7 +1984,7 @@ function resolveStyle(
 }
 
 /** 项目的图片模型提示词画像；取默认图片模型，缺模型或没声明能力时抛 `prompt_target_profile_missing`。 */
-function imagePromptProfile(db: MarkArtLandDb | DbTransaction, projectId: string) {
+function imagePromptProfile(db: MuvkaDb | DbTransaction, projectId: string) {
   const modelRef = defaultModelRefForKind(db, projectId, "image");
   const resolved = resolveImageModel(db, projectId, modelRef);
   return {
@@ -2003,7 +2000,7 @@ function imagePromptProfile(db: MarkArtLandDb | DbTransaction, projectId: string
  * `maxReferenceImages`/`supportsAudio` 决定正文里能写多少张参考图、能不能描述声音。
  */
 function videoPromptProfile(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   modelRef: string | null,
 ) {
@@ -2018,20 +2015,12 @@ function videoPromptProfile(
 }
 
 /** 图片模型解析：只是一个按 `image` 种类绑定的窄入口，供 `imagePromptProfile` 用。 */
-function resolveImageModel(
-  db: MarkArtLandDb | DbTransaction,
-  projectId: string,
-  ref: string | null,
-) {
+function resolveImageModel(db: MuvkaDb | DbTransaction, projectId: string, ref: string | null) {
   return resolveModel(db, projectId, "image", ref);
 }
 
 /** 视频模型解析：按 `video` 种类绑定的窄入口。 */
-function resolveVideoModel(
-  db: MarkArtLandDb | DbTransaction,
-  projectId: string,
-  ref: string | null,
-) {
+function resolveVideoModel(db: MuvkaDb | DbTransaction, projectId: string, ref: string | null) {
   return resolveModel(db, projectId, "video", ref);
 }
 
@@ -2043,7 +2032,7 @@ function resolveVideoModel(
  * `prompt_target_profile_missing`——下游要按模型的声明选引擎方言、关键帧契约与参考图能力，拿不到就宁可不生成。
  */
 function resolveModel<K extends "image" | "video">(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   kind: K,
   ref: string | null,
@@ -2312,7 +2301,7 @@ function streamPromptCandidate(task: TaskRow, target: Target, text: string): voi
  * （手动编辑等其它写入者走自己的状态复位规则）。
  */
 function writePrompt(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   target: Target,
   prompt: string,
@@ -2360,7 +2349,7 @@ function parseTaskTarget(task: TaskRow): Target {
  * `prompt_reference_missing`/`prompt_base_asset_missing`，不静默跳过引用。
  */
 function resolveAssetDependency(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   id: string,
   hintedKind: string,
@@ -2405,7 +2394,7 @@ function resolveAssetDependency(
  * 返回 undefined 表示资产与衍生资产里都查不到。
  */
 function resolveBlockingActorLabel(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   assetId: string,
 ): string | undefined {
@@ -2443,7 +2432,7 @@ export type VideoTrackReferenceClosureItem = {
  * 创建时间与名称，保证结果稳定可复现）。其余引用原样透传。
  */
 export function resolveVideoTrackReferenceClosure(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   refs: readonly VideoTrackReferenceClosureItem[],
 ): VideoTrackReferenceClosureItem[] {
@@ -2526,7 +2515,7 @@ function pickImageFlow(row: typeof imageFlows.$inferSelect) {
 
 /** clip 的静态提示词画像：消费模型的语义还没定稿，只带项目交付画幅，
  * 让依赖闭包能闭合，又不依赖脆弱的外部模型查询。 */
-function clipPromptProfile(db: MarkArtLandDb | DbTransaction, projectId: string) {
+function clipPromptProfile(db: MuvkaDb | DbTransaction, projectId: string) {
   return { kind: "clip" as const, aspect: projectVideoRatio(db, projectId) };
 }
 

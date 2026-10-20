@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { assets, createDb, derivedAssets, projects, runMigrations, users } from "@markartland/db";
+import { assets, createDb, derivedAssets, projects, runMigrations, users } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {

@@ -2,7 +2,7 @@
  * 任务创建门禁的静态守卫与工作流绑定解析的运行时测试（D-013）。
  *
  * 为何用源码断言而不是运行时断言：要守的是「web 侧每个建任务的入口都经过共享的
- * `assertTaskCreatable`，且共享层的拒绝 code 只在 `@markartland/shared` 里存在一份」这类
+ * `assertTaskCreatable`，且共享层的拒绝 code 只在 `@muvka/shared` 里存在一份」这类
  * 静态属性。运行时观察不到「某个文件没写某个字符串」，所以只能扫源文本；注释也在扫描范围内。
  *
  * 守护的契约：
@@ -16,8 +16,8 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
-import { type ScenarioConfig, ScenarioConfigSchema, type TaskType } from "@markartland/shared";
+import { type MuvkaDb, createDb, projects, runMigrations, users } from "@muvka/db";
+import { type ScenarioConfig, ScenarioConfigSchema, type TaskType } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { auditOwner } from "./audit/auditOwner";
@@ -32,7 +32,7 @@ const read = (path: string) => readFileSync(join(root, path), "utf8");
 const drizzlePath = join(root, "..", "..", "packages", "db", "drizzle");
 
 /** 每个用例一套 :memory: 库，预置一个用户和一个 comic_drama 项目。 */
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, drizzlePath);
   db.insert(users)

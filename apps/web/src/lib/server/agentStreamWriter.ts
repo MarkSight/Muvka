@@ -14,10 +14,10 @@
 
 import { toAgentApprovalDataPart } from "@/lib/agentUiMessage";
 import { defaultTextModelName } from "@/lib/server/llm";
-import type { SessionEvent } from "@markartland/agent";
-import type { MarkArtLandDb } from "@markartland/db";
-import { estimateTextCost } from "@markartland/providers";
-import { collectProjectChanges } from "@markartland/shared";
+import type { SessionEvent } from "@muvka/agent";
+import type { MuvkaDb } from "@muvka/db";
+import { estimateTextCost } from "@muvka/providers";
+import { collectProjectChanges } from "@muvka/shared";
 import type { UIMessageStreamWriter } from "ai";
 import type { AgentTranscriptUsage } from "./agentTranscript";
 
@@ -145,13 +145,21 @@ export function writeAgentStreamEvent(
       const errorCode = extractToolErrorCode(event.result);
       const isError = isToolResultErrorValue(event.result);
       safeWrite(() =>
-        writer.write({
-          type: "tool-output-available",
-          toolCallId: event.callId,
-          output: truncateAgentResult(event.result),
-          dynamic: true,
-          ...(isError ? { isError: true } : {}),
-        }),
+        writer.write(
+          isError
+            ? {
+                type: "tool-output-error",
+                toolCallId: event.callId,
+                errorText: toolResultErrorText(event.result),
+                dynamic: true,
+              }
+            : {
+                type: "tool-output-available",
+                toolCallId: event.callId,
+                output: truncateAgentResult(event.result),
+                dynamic: true,
+              },
+        ),
       );
       // B2：工具返回稳定错误码（invalid_tool_context、unknown_tool 等）时单独发一个 data part，
       // UI 不必解析（可能已被截断的）output 就能给失败着色。
@@ -291,7 +299,7 @@ export function closeOpenStreamBlocks(
 export function writeAgentTurnFinish(
   writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   modelOverride?: string,
 ): void {
@@ -323,7 +331,7 @@ export function writeAgentTurnFinish(
  */
 export function agentUsageAnnotation(
   state: AgentStreamWriterState,
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   modelOverride?: string,
 ): AgentTranscriptUsage {
@@ -355,7 +363,24 @@ export function truncateAgentResult(result: unknown): unknown {
   return result;
 }
 
-/** 工具结果是否带 `error` 字段（自己的属性，不看原型链）——决定 UI part 是否标 `isError`。 */
+/** 失败摘要沿用显示裁剪；完整结构化反馈仍由工具结果传给模型。 */
+function toolResultErrorText(result: unknown): string {
+  if (result && typeof result === "object") {
+    const value = result as { message?: unknown; error?: unknown };
+    if (typeof value.message === "string") return String(truncateAgentResult(value.message));
+    if (
+      value.error &&
+      typeof value.error === "object" &&
+      "message" in value.error &&
+      typeof value.error.message === "string"
+    )
+      return String(truncateAgentResult(value.error.message));
+    return String(truncateAgentResult(value.error) ?? "Tool failed");
+  }
+  return "Tool failed";
+}
+
+/** 工具结果带自身 error 属性时使用 SDK 的专用失败消息类型。 */
 function isToolResultErrorValue(result: unknown): boolean {
   if (!result || typeof result !== "object") return false;
   return Object.prototype.hasOwnProperty.call(result, "error");

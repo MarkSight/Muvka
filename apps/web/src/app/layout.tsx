@@ -16,7 +16,7 @@ import { AppProviders } from "@/components/AppProviders";
 
 /** 站点级默认 metadata，各段可以声明自己的覆盖。 */
 export const metadata: Metadata = {
-  title: "MarkArtLand",
+  title: "Muvka",
   description: "Local, cache-first AI comic-drama creation workspace",
 };
 

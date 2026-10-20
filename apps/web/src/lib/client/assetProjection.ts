@@ -4,7 +4,7 @@
  *
  * 为什么收敛：这三件事曾由资产库页与制作页各写一份本地实现，且已经发生行为漂移——
  * 制作页的 `assetMedia`/`assetPreviewRatio` 只认 `clip`，而资产 kind 的权威值域
- * （`@markartland/shared/enums` 的 `AssetType`）里还有 `gameplay_clip`；结果是
+ * （`@muvka/shared/enums` 的 `AssetType`）里还有 `gameplay_clip`；结果是
  * game_promo 项目的 `gameplay_clip` 资产在制作页被当图片（读
  * `generatedImagePath ?? referenceImagePath`）而不是视频。本模块以更完整、与权威值域
  * 一致的一侧为准：`clip` 与 `gameplay_clip` 都归视频。
@@ -19,7 +19,7 @@
 
 import type { MediaCandidate } from "@/components/MediaCandidateStrip";
 import type { MediaKind } from "@/components/MediaPreview";
-import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
+import { assetSheetAspectForType } from "@muvka/shared/projectOptions";
 
 /**
  * 三个投影函数消费到的最小行形状：两页真实读到的字段并集，字段全 optional 以兼容
@@ -56,7 +56,7 @@ export function assetMedia(asset: AssetMediaRow): { kind: MediaKind; src: string
 /**
  * 预览画幅：片段类（clip、gameplay_clip）跟随项目画幅，其余按资产类型的素材表画幅。
  *
- * 版式表来自 `@markartland/shared/projectOptions` 的 `assetSheetAspectForType`，
+ * 版式表来自 `@muvka/shared/projectOptions` 的 `assetSheetAspectForType`，
  * 资产页与画布视图共用它，改表会同时影响那几处。
  */
 export function assetPreviewRatio(

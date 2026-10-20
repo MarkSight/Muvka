@@ -6,7 +6,7 @@
  * 覆盖的是「同一台机器另一个实例」这类部署（host 用用户填的入口，只借 model 的端口），
  * 契约细节见 `packages/providers/src/baseUrl.ts` 文件头与 `normalizeProviderBaseUrl`。
  */
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   joinProviderUrl,

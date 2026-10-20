@@ -9,7 +9,7 @@
 
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   projects,
@@ -18,8 +18,8 @@ import {
   scriptEpisodes,
   storyboards,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,7 +36,7 @@ import {
   runObjectPromptGeneration,
 } from "../promptGeneration";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(
     db,
@@ -88,7 +88,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function seedStoryboard(db: MarkArtLandDb, blocking: unknown, id = "sb_1") {
+function seedStoryboard(db: MuvkaDb, blocking: unknown, id = "sb_1") {
   db.insert(storyboards)
     .values({
       id,

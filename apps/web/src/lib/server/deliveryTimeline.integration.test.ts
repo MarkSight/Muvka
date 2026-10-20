@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   deliveryTimelineItems,
   mediaCandidates,
@@ -13,8 +13,8 @@ import {
   toDataRef,
   users,
   videoTracks,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -37,7 +37,7 @@ import {
 const media = vi.hoisted(() => ({
   ffmpegArgs: [] as string[][],
   renames: [] as Array<[string, string]>,
-  db: null as MarkArtLandDb | null,
+  db: null as MuvkaDb | null,
 }));
 
 vi.mock("./ffmpeg", async (importOriginal) => {
@@ -68,7 +68,7 @@ vi.mock("@/lib/server/context", () => ({
 import { GET as getTracks } from "../../app/api/projects/[projectId]/tracks/route";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "delivery-timeline-integration-"));
-process.env.MARKARTLAND_DATA_DIR = dataRoot;
+process.env.MUVKA_DATA_DIR = dataRoot;
 
 /** 探测替身：每个片段 1 s，对应条目 `[0, 1000)`；没有真实文件。 */
 const fakeProbe = (async () => ({
@@ -90,7 +90,7 @@ const context = {
 };
 
 type Seed = {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   inputs: Array<{
     scriptEpisodeId: string;
     videoTrackId: string;
@@ -219,7 +219,7 @@ function requireTimeline(result: ReturnType<typeof previewDeliveryTimeline>) {
   return result.value.timeline;
 }
 
-function outputCandidate(db: MarkArtLandDb, timelineId: string, id: string) {
+function outputCandidate(db: MuvkaDb, timelineId: string, id: string) {
   db.insert(mediaCandidates)
     .values({
       id,

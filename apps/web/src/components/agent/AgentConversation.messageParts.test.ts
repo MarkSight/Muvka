@@ -147,7 +147,7 @@ describe("AgentConversation dynamic tool message parts", () => {
     );
 
     expect(source).toContain("t.toolError");
-    expect(source).toContain("t.invalidToolCall");
+    expect(source).toContain("chatErrorMessage((inv as { errorText?: unknown }).errorText, t)");
     expect(source).toContain("border-status-danger-border");
     expect(source).toContain("text-status-danger-fg");
   });
@@ -321,7 +321,7 @@ describe("AgentConversation dynamic tool message parts", () => {
     for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
       expect(dict.toolOutput).toBeTruthy();
       expect(dict.toolError).toBeTruthy();
-      expect(dict.invalidToolCall).toBeTruthy();
+      expect(dict.agentResponseFailed).toBeTruthy();
     }
   });
 });
@@ -619,7 +619,7 @@ describe("AgentConversation default model, collapsed metrics and recall failure"
     expect(recallNoticeFromData(null)).toBeNull();
     expect(source).toContain('dataPart.type === "data-agent_recall"');
     expect(source).toContain("t.agentRecallFailedNotice");
-    expect(source).toContain("t.agentRecallFailedError");
+    expect(source).toContain("chatErrorMessage(visibleError, t)");
   });
 
   it("does not show a recall notice for degraded not_found (expected on a new session's first turn)", () => {

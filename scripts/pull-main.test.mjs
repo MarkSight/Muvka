@@ -1,5 +1,5 @@
 /**
- * `pullLatestMain`（`scripts/markartland.mjs`）的集成守卫：拉取前先自动提交本地改动再对齐 main。
+ * `pullLatestMain`（`scripts/muvka.mjs`）的集成守卫：拉取前先自动提交本地改动再对齐 main。
  *
  * 为什么用真实 git 与临时克隆：要证明的正是「未提交改动不会丢」——它先被自动提交成
  * `chore: autosave before pull-main`，再由 `alignMainWithOrigin` 挪到恢复分支；假 git 测不到。
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { pullLatestMain } from "./markartland.mjs";
+import { pullLatestMain } from "./muvka.mjs";
 
 /** 跑一条 git 命令；失败即抛错并带上输出，避免后续断言在坏仓库上给出误导性结论。 */
 function git(cwd, ...args) {
@@ -43,7 +43,7 @@ async function makeOriginAndClone(tmpRoot) {
 }
 
 test("pullLatestMain auto-commits an uncommitted edit on main instead of erroring when origin/main has moved", async () => {
-  const tmpRoot = await mkdtemp(join(tmpdir(), "markartland-pull-main-"));
+  const tmpRoot = await mkdtemp(join(tmpdir(), "muvka-pull-main-"));
   const { originDir, localDir } = await makeOriginAndClone(tmpRoot);
 
   // 模拟另一台机器上的队友往 origin/main 推送（顺带改 lockfile，验证拉取本身不装依赖）。
@@ -90,7 +90,7 @@ test("pullLatestMain auto-commits an uncommitted edit on main instead of errorin
 });
 
 test("pullLatestMain commits pending changes on the current feature branch without disturbing it", async () => {
-  const tmpRoot = await mkdtemp(join(tmpdir(), "markartland-pull-main-branch-"));
+  const tmpRoot = await mkdtemp(join(tmpdir(), "muvka-pull-main-branch-"));
   const { localDir } = await makeOriginAndClone(tmpRoot);
 
   git(localDir, "switch", "-c", "work/feature");

@@ -14,7 +14,7 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { upsertGlobalModelBinding } from "@/lib/server/dataObjects/systemConfigCommands";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { modelBindings } from "@markartland/db";
+import { modelBindings } from "@muvka/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

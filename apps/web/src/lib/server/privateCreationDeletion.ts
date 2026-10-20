@@ -13,16 +13,16 @@
  */
 
 import { createHash } from "node:crypto";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import {
   creationScopes,
   generationRequestOutputs,
   generationRequests,
   mediaAssetMemberships,
   mediaAssetVersions,
-} from "@markartland/db";
+} from "@muvka/db";
 
-import { now } from "@markartland/shared";
+import { now } from "@muvka/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   getCreationThreadForUser,
@@ -58,7 +58,7 @@ export interface CreationThreadDeletionPreview {
  * 任一命中就不算独占。只读，不修改任何行。
  */
 export function previewCreationThreadDeletion(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
 ): { ok: true; preview: CreationThreadDeletionPreview } | { ok: false; kind: "not_found" } {
@@ -154,7 +154,7 @@ export function previewCreationThreadDeletion(
  * 退化时同一进程内所有 token 共享这个种子，重启或换 pid 即失效；对一个破坏性确认来说可以接受。
  */
 function purgeSecret(): string {
-  return process.env.MARKARTLAND_RUNTIME_TOKEN || `in-process-${process.pid}`;
+  return process.env.MUVKA_RUNTIME_TOKEN || `in-process-${process.pid}`;
 }
 
 /**
@@ -162,7 +162,7 @@ function purgeSecret(): string {
  *
  * 请求状态进哈希，所以签发之后线程状态再有变化，旧 token 就失效；同一线程同一状态下重复签发结果相同。
  */
-export function createPurgeToken(db: MarkArtLandDb, threadId: string): string {
+export function createPurgeToken(db: MuvkaDb, threadId: string): string {
   const requestState = db.$client
     .prepare("SELECT group_concat(state) AS states FROM generation_requests WHERE thread_id = ?")
     .get(threadId) as { states: string | null };
@@ -171,7 +171,7 @@ export function createPurgeToken(db: MarkArtLandDb, threadId: string): string {
 }
 
 /** 校验 token：长度非空，且与按当前线程状态重新算出的值相等。 */
-function validatePurgeToken(db: MarkArtLandDb, threadId: string, token: string): boolean {
+function validatePurgeToken(db: MuvkaDb, threadId: string, token: string): boolean {
   return token.length > 0 && token === createPurgeToken(db, threadId);
 }
 
@@ -201,7 +201,7 @@ export type PurgeCreationThreadResult =
  * 事件，但不会重复删数据。
  */
 export function purgeCreationThread(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   token: string,
@@ -289,7 +289,7 @@ export type DeleteGenerationOutputResult =
  * （还没有结果）返回 `not_deletable`，取消是另一件、尚未实现的事。
  */
 export function deleteGenerationOutput(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   outputId: string,
 ): DeleteGenerationOutputResult {
@@ -333,7 +333,7 @@ export function deleteGenerationOutput(
 
 /** 便捷入口：软删除线程并返回 purge token，供 API 路由一次调用完成两步；线程不可见时返回 `not_found`。 */
 export function requestCreationThreadDeletion(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
 ): { ok: true; token: string } | { ok: false; kind: "not_found" } {

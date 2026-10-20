@@ -12,7 +12,7 @@
  */
 import { actionFailureText, submitAction, useServerAction } from "@/lib/client/serverActions";
 import { useI18n } from "@/lib/i18n/provider";
-import { characterSheetLocation, isCharacterSheetUnconfirmed } from "@markartland/shared";
+import { characterSheetLocation, isCharacterSheetUnconfirmed } from "@muvka/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { CHIP_TONE_CLASSES } from "../chipTone";
 

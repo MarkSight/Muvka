@@ -8,15 +8,15 @@
  *   baseUrl 由调用方从 provider 配置行取出（个人连接优先，回退系统连接）。
  * 请求参数：像素尺寸总是按项目画幅覆盖 workflow 自带值，时长并入帧数换算；负向提示只有探测到
  *   `negativePromptPath` 时才写进图，H3 的 `weight_dtype` 只在 H3 任务上注入。
- * 超时语义：单请求 30s 上限（`MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS`），轮询总预算 20 分钟
- *   （`MARKARTLAND_COMFY_POLL_TIMEOUT_MS`）。轮询超时只表示本地等不到结果，远端任务可能仍在跑，
+ * 超时语义：单请求 30s 上限（`MUVKA_COMFY_REQUEST_TIMEOUT_MS`），轮询总预算 20 分钟
+ *   （`MUVKA_COMFY_POLL_TIMEOUT_MS`）。轮询超时只表示本地等不到结果，远端任务可能仍在跑，
  *   不代表生成失败——恢复路径见 `pollComfyJobResult`。
  * 连接失败的用户可见后果：抛出 `ComfyConnectionError`，其中文消息直接成为任务失败原因，
  *   而不是底层 fetch 的报错文本。
  */
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { materializeForProvider } from "@markartland/db";
+import { materializeForProvider } from "@muvka/db";
 import {
   AsyncJobGenerationFailedError,
   AsyncJobPendingError,
@@ -30,9 +30,9 @@ import {
   inputContractFromComfy,
   probeComfyWorkflow,
   project,
-} from "@markartland/providers";
-import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
-import { MAX_REFERENCE_MEDIA_BYTES } from "@markartland/shared";
+} from "@muvka/providers";
+import { type GenerationIntent, calculateVideoDimensions } from "@muvka/shared";
+import { MAX_REFERENCE_MEDIA_BYTES } from "@muvka/shared";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
@@ -44,12 +44,12 @@ const POLL_INTERVAL_SLOW_MS = 3000;
 const POLL_FAST_ROUNDS = 10;
 // 远端 H3 over Tailscale：光冷启动就要约 5 分钟才进生成，所以默认预算 20 分钟（部署指引要求
 // 至少 15 分钟）；可用环境变量覆盖。
-const POLL_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_POLL_TIMEOUT_MS ?? 20 * 60_000);
+const POLL_TIMEOUT_MS = Number(process.env.MUVKA_COMFY_POLL_TIMEOUT_MS ?? 20 * 60_000);
 /** 单请求上限：提交/上传/轮询超过这个时间没响应，就当作连接卡死并中止——这样死掉的
  * keep-alive socket 不会把并发度为 1 的 ComfyUI 池永久占住。 */
-const REQUEST_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
-const H3_PIXEL_LIMIT_ENV = "MARKARTLAND_H3_MAX_PIXELS";
-const H3_WEIGHT_DTYPE_ENV = "MARKARTLAND_H3_WEIGHT_DTYPE";
+const REQUEST_TIMEOUT_MS = Number(process.env.MUVKA_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
+const H3_PIXEL_LIMIT_ENV = "MUVKA_H3_MAX_PIXELS";
+const H3_WEIGHT_DTYPE_ENV = "MUVKA_H3_WEIGHT_DTYPE";
 const H3_WEIGHT_DTYPES: ReadonlySet<H3WeightDType> = new Set([
   "default",
   "fp8_e4m3fn",
@@ -59,7 +59,7 @@ const H3_WEIGHT_DTYPES: ReadonlySet<H3WeightDType> = new Set([
 
 /**
  * 让已被模型占掉大部分显存的服务器选一个更小的 H3 latent，同时不抬高 workflow 自己声明的
- * 训练面积上限。缺省仍是探测到的 workflow 上限；部署可以通过 `MARKARTLAND_H3_MAX_PIXELS` 选更低的。
+ * 训练面积上限。缺省仍是探测到的 workflow 上限；部署可以通过 `MUVKA_H3_MAX_PIXELS` 选更低的。
  */
 export function h3PixelCeiling(
   task: "fl2va" | "ref2va" | undefined,

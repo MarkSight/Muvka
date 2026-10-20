@@ -91,7 +91,7 @@ test("successful commands and spawn failures settle without leaving timers", asy
   });
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /ready/);
-  const missing = await runInstallProcess("markartland-nonexistent-installer", [], {
+  const missing = await runInstallProcess("muvka-nonexistent-installer", [], {
     echoOutput: false,
   });
   assert.equal(missing.error.code, "ENOENT");

@@ -13,7 +13,7 @@ import {
   LoopRecipeSchema,
   type LoopRecipeVariantAxis,
   LoopRecipeVariantAxisSchema,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { z } from "zod";
 
 /** 共享配方加两个运行期变体列表；字段缺失时默认空数组，等于该维度不参与变体。 */

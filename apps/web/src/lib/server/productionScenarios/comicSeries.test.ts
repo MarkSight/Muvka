@@ -7,7 +7,7 @@
  * `emptySources` 表示素材目录为空，校验因此只看计划自身的一致性，不看素材可得性。
  */
 
-import type { CreativePlan, SourceCatalog } from "@markartland/shared";
+import type { CreativePlan, SourceCatalog } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { comicSeriesModule } from "./comicSeries";
 

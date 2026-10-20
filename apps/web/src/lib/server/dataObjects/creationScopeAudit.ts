@@ -23,14 +23,8 @@
  * 注释里不得出现调用形态的表写入。
  */
 
-import {
-  type MarkArtLandDb,
-  creationScopes,
-  mediaCandidates,
-  projects,
-  tasks,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
+import { type MuvkaDb, creationScopes, mediaCandidates, projects, tasks } from "@muvka/db";
+import { now } from "@muvka/shared";
 import { asc, eq } from "drizzle-orm";
 
 /** 携带 projectId 兼容投影的表；修复函数只处理这两张表。 */
@@ -99,7 +93,7 @@ interface ProjectionRow {
  * 4. mismatched：scope_id 非空、目标 scope 行存在，但不是该项目当前的
  *    project scope（指向别的项目或私人 scope）。
  */
-export function auditCreationScopeProjection(db: MarkArtLandDb): CreationScopeProjectionReport {
+export function auditCreationScopeProjection(db: MuvkaDb): CreationScopeProjectionReport {
   const projectIds = new Set(
     db
       .select({ id: projects.id })
@@ -206,9 +200,7 @@ export function auditCreationScopeProjection(db: MarkArtLandDb): CreationScopePr
  *
  * 禁止在任何读路径调用本函数；修复只能由显式运维命令触发。
  */
-export function repairCreationScopeProjection(
-  db: MarkArtLandDb,
-): CreationScopeProjectionRepairResult {
+export function repairCreationScopeProjection(db: MuvkaDb): CreationScopeProjectionRepairResult {
   const report = auditCreationScopeProjection(db);
   // 先审计再修：只处理本轮真的被判定为 missing/mismatched 且能算出期望 scope 的行。
   const repairable = [...report.missing, ...report.mismatched].filter(

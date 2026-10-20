@@ -26,8 +26,8 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
-import { renderAssetMentionParts } from "@markartland/shared/assetMentions";
+import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
+import { renderAssetMentionParts } from "@muvka/shared/assetMentions";
 import { Film, Image as ImageIcon, Link2, Loader2, RefreshCw, Trash2, Wand2 } from "lucide-react";
 import { type CanvasNodeKind, nodeKindColor } from "./canvasGraph";
 

@@ -1,6 +1,6 @@
 // 2026-09-30 回归：docs/fixlog/2026-09-30-audit-ui-generation-replay.md
 // 与 docs/fixlog/2026-09-30-audit-ui-draft-response.md。
-import type { GenerationRecipe } from "@markartland/shared";
+import type { GenerationRecipe } from "@muvka/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

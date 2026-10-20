@@ -12,7 +12,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { materializeForProvider, mediaAssetVersions, soundLibraryEntries } from "@markartland/db";
+import { materializeForProvider, mediaAssetVersions, soundLibraryEntries } from "@muvka/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeVoiceDb } from "../__fixtures__/voiceWorkerKit";
 import { BUILTIN_SOUND_RECIPES, type BuiltinSoundRecipe } from "./builtinRecipes";
@@ -20,13 +20,13 @@ import { installBuiltinRecipes } from "./recipeInstaller";
 import type { SoundMeasurement } from "./soundMeasure";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "recipe-installer-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 

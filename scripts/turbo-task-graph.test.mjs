@@ -1,8 +1,8 @@
 /**
  * turbo 任务图的顺序契约：读构建产物的测试任务必须排在产生该产物的构建任务之后。
  *
- * 为何要锁：`pnpm test`（即 `turbo run test`）里 `@markartland/web#test` 依赖 `^build`，会把
- * `@markartland/skills#build` 拉进同一张图；若 `skills#test` 只依赖 `^build`，两者是兄弟任务、
+ * 为何要锁：`pnpm test`（即 `turbo run test`）里 `@muvka/web#test` 依赖 `^build`，会把
+ * `@muvka/skills#build` 拉进同一张图；若 `skills#test` 只依赖 `^build`，两者是兄弟任务、
  * 并发执行。`TURBO_FORCE=true` 下 `skills#build` 真实重跑 copy-skill-library（先删 `dist/library`
  * 再复制），正在读 `dist/library` 的 `productionSkillSemantics.test.ts` 就会偶发 ENOENT。
  * 断言用 `turbo run test --dry=json` 的真实依赖解析，而不是读 turbo.json 文本，配置写法变了也能守住。
@@ -18,7 +18,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** 读构建产物（dist）的测试任务 → 它必须等待的构建任务。新增此类测试时在这里登记。 */
 const DIST_READING_TESTS = {
-  "@markartland/skills#test": "@markartland/skills#build",
+  "@muvka/skills#test": "@muvka/skills#build",
 };
 
 function dryRunTestGraph() {

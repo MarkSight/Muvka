@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { assets, characterBios, createDb, runMigrations } from "@markartland/db";
+import { assets, characterBios, createDb, runMigrations } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { buildShotCast } from "./shotRoster";
 

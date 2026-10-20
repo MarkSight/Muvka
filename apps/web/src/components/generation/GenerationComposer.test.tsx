@@ -5,13 +5,13 @@ import { I18nProvider } from "@/lib/i18n/provider";
 import {
   COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
   GenerationRecipe,
   GenerationRecipeInput,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

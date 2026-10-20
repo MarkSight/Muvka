@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   ensureCreationScopeBackfill,
   mediaAssetMemberships,
@@ -12,8 +12,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES } from "@markartland/providers";
+} from "@muvka/db";
+import { MINIMAX_GENERATION_PROFILES } from "@muvka/providers";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -75,7 +75,7 @@ function journal(): Journal {
 
 /** 上一发布版的迁移目录（idx <= 9：creation home 表与 scope 投影落地之前）。 */
 function previousReleaseMigrations(): string {
-  const folder = mkdtempSync(join(tmpdir(), "markartland-t040-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-t040-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   const legacyEntries = journal().entries.filter((entry) => entry.idx <= 9);
@@ -95,13 +95,13 @@ afterEach(() => {
   }
 });
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedUsersAndProjects(db: MarkArtLandDb): void {
+function seedUsersAndProjects(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -121,11 +121,7 @@ interface SeedVersion {
   dataRef: string;
 }
 
-function seedVideoVersion(
-  db: MarkArtLandDb,
-  ownerUserId: string,
-  sha256 = VIDEO_SHA256,
-): SeedVersion {
+function seedVideoVersion(db: MuvkaDb, ownerUserId: string, sha256 = VIDEO_SHA256): SeedVersion {
   const version = materializeMediaVersion(db, {
     ownerUserId,
     dataRef: `creation/${ownerUserId}/clip-${sha256}.mp4`,
@@ -187,14 +183,14 @@ interface FrozenRequestIds {
   scopeId: string;
 }
 
-function createPrivateThread(db: MarkArtLandDb, userId: string): string {
+function createPrivateThread(db: MuvkaDb, userId: string): string {
   const thread = createCreationThread(db, { userId, selection: { kind: "private" } });
   if (!thread.ok) throw new Error("thread setup failed");
   return thread.value.id;
 }
 
 function createPrivateRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   clientRequestId: string,
@@ -220,7 +216,7 @@ function createPrivateRequest(
 }
 
 function createPrivateRequestOutcome(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   threadId: string,
   clientRequestId: string,
@@ -237,13 +233,13 @@ function createPrivateRequestOutcome(
 }
 
 /** 把 attempt/request 推到终态 succeeded（真实命令路径，purge/审计前置）。 */
-function settleRequestSucceeded(db: MarkArtLandDb, ids: FrozenRequestIds): void {
+function settleRequestSucceeded(db: MuvkaDb, ids: FrozenRequestIds): void {
   const transitioned = transitionGenerationAttempt(db, ids.attemptId, { state: "succeeded" });
   if (!transitioned.ok) throw new Error(`attempt settle failed: ${transitioned.kind}`);
   settleGenerationRequestOutputs(db, ids.requestId);
 }
 
-function versionRowCount(db: MarkArtLandDb, sha256: string): number {
+function versionRowCount(db: MuvkaDb, sha256: string): number {
   return (
     db.$client
       .prepare("SELECT COUNT(*) AS count FROM media_asset_versions WHERE sha256 = ?")
@@ -251,13 +247,13 @@ function versionRowCount(db: MarkArtLandDb, sha256: string): number {
   ).count;
 }
 
-function privateScopeId(db: MarkArtLandDb, userId: string): string {
+function privateScopeId(db: MuvkaDb, userId: string): string {
   const scope = resolveCreationScope(db, userId, { kind: "private" });
   if (!scope.ok) throw new Error("private scope setup failed");
   return scope.value.id;
 }
 
-function projectScopeId(db: MarkArtLandDb, projectId: string): string {
+function projectScopeId(db: MuvkaDb, projectId: string): string {
   const scope = resolveCreationScope(db, "usr_1", { kind: "project", projectId });
   if (!scope.ok) throw new Error("project scope setup failed");
   return scope.value.id;

@@ -10,8 +10,8 @@
  *   3. 每次操作都带 `projectId` 过滤，不跨项目改行。
  */
 
-import { type MarkArtLandDb, assets, derivedAssets } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { type MuvkaDb, assets, derivedAssets } from "@muvka/db";
+import { now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { isMissingLocalFile } from "./storage";
 
@@ -22,7 +22,7 @@ import { isMissingLocalFile } from "./storage";
  * `assets` 看生成图与原始文件两个路径，`derivedAssets` 只看生成图；重置会清错误原因，
  * 避免用户看到上一次失败的陈旧信息。同步执行，项目内逐行处理。
  */
-export function reconcileProjectAssets(db: MarkArtLandDb, projectId: string): void {
+export function reconcileProjectAssets(db: MuvkaDb, projectId: string): void {
   for (const a of db.select().from(assets).where(eq(assets.projectId, projectId)).all()) {
     if (isMissingLocalFile(a.generatedImagePath)) {
       db.update(assets)
@@ -61,7 +61,7 @@ export function reconcileProjectAssets(db: MarkArtLandDb, projectId: string): vo
  *
  * 项目集合从 `assets` 表推导：只有派生资产行、没有资产行的项目不会被扫到。
  */
-export function reconcileAllAssets(db: MarkArtLandDb): void {
+export function reconcileAllAssets(db: MuvkaDb): void {
   const projectIds = new Set(
     db
       .select({ id: assets.projectId })

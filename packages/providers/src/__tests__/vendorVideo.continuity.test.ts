@@ -3,7 +3,7 @@ import type {
   GenerationMode,
   MaterialSemanticRole,
   SnapshotReference,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import type { CompiledRequest } from "../productionPromptCompiler.js";
 import {

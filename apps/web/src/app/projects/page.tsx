@@ -53,7 +53,7 @@ import {
   summaryDisplay,
 } from "@/lib/scenarios/display";
 import { DEFAULT_ENTRY_STAGE_ID, DEFAULT_SCENARIO_ID } from "@/lib/scenarios/registry";
-import { DEFAULT_PROMO_PURPOSE, PromoPurposeSchema, scenarioSourceKind } from "@markartland/shared";
+import { DEFAULT_PROMO_PURPOSE, PromoPurposeSchema, scenarioSourceKind } from "@muvka/shared";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
@@ -63,7 +63,7 @@ import {
   VIDEO_RATIO_OPTIONS,
   calculateVideoDimensions,
   normalizeResolution,
-} from "@markartland/shared/projectOptions";
+} from "@muvka/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, LogOut, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";

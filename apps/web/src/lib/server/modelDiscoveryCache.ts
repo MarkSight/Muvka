@@ -9,10 +9,10 @@
  * 边界：缓存过期或内容坏掉就当没缓存，重新发现；错误映射保持稳定 code 给界面展示。
  */
 import { createHash } from "node:crypto";
-import { type MarkArtLandDb, settings } from "@markartland/db";
-import { ModelDiscoveryError, type ModelDiscoveryFailureCode } from "@markartland/providers";
-import type { DiscoveredProviderModel } from "@markartland/providers";
-import type { ModelKind, ProviderConfig, ProviderDef } from "@markartland/shared";
+import { type MuvkaDb, settings } from "@muvka/db";
+import { ModelDiscoveryError, type ModelDiscoveryFailureCode } from "@muvka/providers";
+import type { DiscoveredProviderModel } from "@muvka/providers";
+import type { ModelKind, ProviderConfig, ProviderDef } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
@@ -67,7 +67,7 @@ export function modelDiscoveryCacheKey(
  * 缓存——纯本地/离线结果写进去会把临时失败固化 15 分钟。发现抛错不缓存，原样抛给调用方。
  */
 export async function cachedModelDiscovery(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   key: string,
   discover: () => Promise<DiscoveredProviderModel[]>,
   options: {
@@ -107,10 +107,7 @@ export function discoveryFailureResponse(error: unknown): NextResponse {
  * 读一条缓存；没有行、JSON 坏掉、结构不对或过期（TTL 是毫秒）都返回 null，交给调用方重新发现。
  * 这里刻意不删坏行：读写竞争下删行可能删掉别人刚写的新值，过期不读就够了。
  */
-function readCachedModels(
-  db: MarkArtLandDb,
-  settingsKey: string,
-): DiscoveredProviderModel[] | null {
+function readCachedModels(db: MuvkaDb, settingsKey: string): DiscoveredProviderModel[] | null {
   const row = db.select().from(settings).where(eq(settings.key, settingsKey)).get();
   if (!row) return null;
   try {
@@ -124,11 +121,7 @@ function readCachedModels(
 }
 
 /** 写一条缓存；同 key 覆盖（`settings.key` 是主键）。 */
-function writeCachedModels(
-  db: MarkArtLandDb,
-  settingsKey: string,
-  payload: CachedModelsPayload,
-): void {
+function writeCachedModels(db: MuvkaDb, settingsKey: string, payload: CachedModelsPayload): void {
   const value = JSON.stringify(payload);
   db.insert(settings)
     .values({ key: settingsKey, value })

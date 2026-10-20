@@ -24,7 +24,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("@/lib/server/comfyAdapt", () => ({ adaptComfyWorkflow: mocks.adapt }));
 
-const { createDb, runMigrations } = await import("@markartland/db");
+const { createDb, runMigrations } = await import("@muvka/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 runMigrations(db);
@@ -67,8 +67,8 @@ describe("server edition", () => {
 
 describe("local and trial editions", () => {
   it.each([
-    ["NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local"],
-    ["NEXT_PUBLIC_MARKARTLAND_EDITION", "trial"],
+    ["NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local"],
+    ["NEXT_PUBLIC_MUVKA_EDITION", "trial"],
   ])("any signed-in user can list and import (%s)", async (key, value) => {
     vi.stubEnv(key, value);
     mocks.currentUser.mockResolvedValue(ordinary);
@@ -86,7 +86,7 @@ describe("local and trial editions", () => {
   });
 
   it("anonymous still gets 401", async () => {
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
     mocks.currentUser.mockResolvedValue(null);
     expect((await GET()).status).toBe(401);
     expect((await POST(post(workflow))).status).toBe(401);

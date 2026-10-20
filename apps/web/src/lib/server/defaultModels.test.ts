@@ -14,8 +14,8 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+} from "@muvka/db";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   defaultModelRefForKind,

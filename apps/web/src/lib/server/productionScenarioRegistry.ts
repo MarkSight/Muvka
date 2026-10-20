@@ -25,7 +25,7 @@ import {
   type ScenarioProductionModule,
   type SourceCatalog,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { comicDramaModule } from "./productionScenarios/comicDrama.js";
 import { comicSeriesModule } from "./productionScenarios/comicSeries.js";
 import { gamePromoModule } from "./productionScenarios/gamePromo.js";

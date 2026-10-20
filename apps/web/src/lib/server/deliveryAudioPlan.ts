@@ -8,8 +8,8 @@
  * 缺素材不阻断：`sfx_missing` / `sfx_unmapped` / `bed_missing` 等记进该条目的警告；床缺失时退到房间底噪最低档。
  * 已知局限：一个条目只冻结一张主床（同一条目内跨场景的分镜共用首镜的床）；循环类音效（键盘连敲等）冻结后按素材本身时长播放。
  */
-import { type MarkArtLandDb, storyboards } from "@markartland/db";
-import { VideoDescSchema } from "@markartland/shared";
+import { type MuvkaDb, storyboards } from "@muvka/db";
+import { VideoDescSchema } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import type { OperationContext } from "./dataObjects/contracts";
 import { listProjectSoundChoices } from "./dataObjects/projectSoundChoiceCommands";
@@ -81,7 +81,7 @@ export interface ItemShotLayout {
  * 单分镜轨（常态）就是整条目；没有成员分镜返回空数组。
  */
 export function layoutItemShots(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   item: Pick<DeliveryAudioItemInput, "videoTrackId" | "durationMs">,
 ): ItemShotLayout[] {
@@ -119,7 +119,7 @@ interface PlannedShot {
  * 素材库里没有任何可用条目时全部返回 `null`（没装素材库不产生音频层，也不产生警告噪声）。
  */
 export function planDeliveryAudio(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   items: readonly DeliveryAudioItemInput[],
 ): DeliveryAudioPlan {

@@ -16,7 +16,7 @@ import {
   resetCharacterSheetConfirmation,
 } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 type Params = { params: Promise<{ projectId: string; assetId: string }> };

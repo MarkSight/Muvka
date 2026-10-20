@@ -1,13 +1,13 @@
 /**
- * 一键启动器（`scripts/markartland.mjs`）与相关脚本的根级守卫。
+ * 一键启动器（`scripts/muvka.mjs`）与相关脚本的根级守卫。
  *
  * 为什么大量注入替身：这些函数要么调 pnpm/gh/git（真跑要联网、装依赖、改仓库），要么按平台分叉。
  * 测试注入 `commandWorks`/`runCommand`/`spawnImpl`/`gitCommand` 等，只断言命令形状与调用次序；
  * 少数需要真实文件语义的（构建新鲜度、行尾归一、暂存守卫）才建临时目录或临时 git 仓库。
  * 守护的契约（按组）：
- *   1. 入口与帮助命令：`node scripts/markartland.mjs --help` 必须退出 0；
+ *   1. 入口与帮助命令：`node scripts/muvka.mjs --help` 必须退出 0；
  *   2. pnpm/gh 解析：Windows 走 `cmd.exe /d /s /c`，macOS/Linux 直接执行，找不到时明确报错
- *      并提示 Corepack 或 `MARKARTLAND_GH_PATH`；启动构建必须先编译 Web 的 workspace 依赖；
+ *      并提示 Corepack 或 `MUVKA_GH_PATH`；启动构建必须先编译 Web 的 workspace 依赖；
  *   3. 安装口径：`--frozen-lockfile --ignore-scripts --offline`，禁止 `--force` 与
  *      `--no-frozen-lockfile`；registry 只在网络类失败时切换，且不清空既有 node_modules；
  *   4. 生产构建复用：HEAD、工作区状态与构建标记三者一致才复用，便携无 Git 的场景按源码 mtime 判，
@@ -52,8 +52,8 @@ import {
   stageWorkspaceChanges,
   terminateProcessTree,
   withSkipCi,
-} from "./markartland.mjs";
-import { openSystemBrowser } from "./markartland.mjs";
+} from "./muvka.mjs";
+import { openSystemBrowser } from "./muvka.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 
 function releaseFixture(t) {
@@ -85,7 +85,7 @@ function releaseFixture(t) {
   ) => {
     mkdirSync(buildDir, { recursive: true });
     writeFileSync(join(buildDir, "BUILD_ID"), "build-id");
-    writeFileSync(join(buildDir, "markartland-build.json"), JSON.stringify(metadata));
+    writeFileSync(join(buildDir, "muvka-build.json"), JSON.stringify(metadata));
   };
   const calls = [];
   const logs = [];
@@ -221,10 +221,10 @@ test("发布保留脏工作区、main不一致和validation失败的阻断", asy
 
 // 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {
-  const script = fileURLToPath(new URL("./markartland.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("./muvka.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^Usage: node scripts\/markartland\.mjs/m);
+  assert.match(result.stdout, /^Usage: node scripts\/muvka\.mjs/m);
 });
 
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
@@ -263,7 +263,7 @@ test("uses corepack.cmd on Windows when pnpm is missing", () => {
 
 // 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-09-12）", () => {
-  const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
+  const result = resolvePnpmCommand(["--filter", "@muvka/web", "build"], {
     platform: "win32",
     env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
     commandWorks: (command, args, options) =>
@@ -275,44 +275,44 @@ test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-0
 
   assert.deepEqual(result, [
     "C:\\Windows\\System32\\cmd.exe",
-    ["/d", "/s", "/c", "corepack", "pnpm", "--filter", "@markartland/web", "build"],
+    ["/d", "/s", "/c", "corepack", "pnpm", "--filter", "@muvka/web", "build"],
     { shell: false },
   ]);
 });
 
 // 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () => {
-  const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
+  const result = resolvePnpmCommand(["--filter", "@muvka/web", "build"], {
     platform: "linux",
     commandWorks: (command, args) => command === "corepack" && args.join(" ") === "pnpm --version",
   });
 
   assert.deepEqual(result, [
     "corepack",
-    ["pnpm", "--filter", "@markartland/web", "build"],
+    ["pnpm", "--filter", "@muvka/web", "build"],
     { shell: false },
   ]);
 });
 
 // 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动器准备依赖后 Web 构建参数只覆盖 Web（2026-09-12）", () => {
-  assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@markartland/web", "build"]);
+  assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@muvka/web", "build"]);
 });
 
 // 回归来源：docs/fixlog/2026-10-07-web-startup-build-cache.md。
 test("regression: 启动重建先缓存 workspace 依赖再独立构建 Web（2026-10-07）", async (t) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-cached-startup-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-cached-startup-"));
   t.after(() => rmSync(rootDir, { recursive: true, force: true }));
   const calls = [];
   ensureRuntimeWebBuild({ rootDir, runBuild: (args) => calls.push(args) });
   assert.deepEqual(calls, [
-    ["exec", "turbo", "run", "build", "--filter=@markartland/web...", "--filter=!@markartland/web"],
-    ["--filter", "@markartland/web", "build"],
+    ["exec", "turbo", "run", "build", "--filter=@muvka/web...", "--filter=!@muvka/web"],
+    ["--filter", "@muvka/web", "build"],
   ]);
 });
 
 test("启动依赖构建失败时不继续构建 Web", async (t) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-failed-startup-build-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-failed-startup-build-"));
   t.after(() => rmSync(rootDir, { recursive: true, force: true }));
   const calls = [];
   assert.throws(
@@ -327,7 +327,7 @@ test("启动依赖构建失败时不继续构建 Web", async (t) => {
     /dependency build failed/,
   );
   assert.deepEqual(calls, [
-    ["exec", "turbo", "run", "build", "--filter=@markartland/web...", "--filter=!@markartland/web"],
+    ["exec", "turbo", "run", "build", "--filter=@muvka/web...", "--filter=!@muvka/web"],
   ]);
 });
 
@@ -403,7 +403,7 @@ test("regression: Windows 一键提交使用标准目录或显式 gh 路径（20
     platform: "win32",
     env: {
       ComSpec: "C:\\Windows\\System32\\cmd.exe",
-      MARKARTLAND_GH_PATH: "D:\\tools\\gh.exe",
+      MUVKA_GH_PATH: "D:\\tools\\gh.exe",
     },
     commandWorks: (command) => command === "D:\\tools\\gh.exe",
   });
@@ -419,7 +419,7 @@ test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07�
         env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
         commandWorks: () => false,
       }),
-    /GitHub CLI \(gh\) is required.*MARKARTLAND_GH_PATH/,
+    /GitHub CLI \(gh\) is required.*MUVKA_GH_PATH/,
   );
 });
 
@@ -519,7 +519,7 @@ test("healthy native modules never download; a successful downloader still needs
 });
 
 test("reuses an existing production Web build even when sources change", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-build-"));
   const appDir = join(rootDir, "apps", "web", "src");
   const buildDir = join(rootDir, "apps", "web", ".next");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
@@ -542,7 +542,7 @@ test("reuses an existing production Web build even when sources change", async (
 });
 
 test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产构建（2026-09-13）", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-stale-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-build-stale-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
   await mkdir(buildDir, { recursive: true });
@@ -556,7 +556,7 @@ test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产�
 });
 
 test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（2026-09-13）", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-current-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-build-current-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
   const pagePath = join(rootDir, "apps", "web", "src", "page.tsx");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
@@ -585,7 +585,7 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
   assert.equal(head.status, 0, head.stderr);
   const builtAt = new Date();
   await writeFile(
-    join(buildDir, "markartland-build.json"),
+    join(buildDir, "muvka-build.json"),
     `${JSON.stringify({
       version: 1,
       gitHead: head.stdout.trim(),
@@ -607,7 +607,7 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
 
 // 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 浏览器壳缺少生产构建时先构建再申请运行实例（2026-09-23）", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-launch-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-launch-"));
   const calls = [];
   const runtime = await launchRuntime({
     ensureBuild: () =>
@@ -620,8 +620,8 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
               "turbo",
               "run",
               "build",
-              "--filter=@markartland/web...",
-              "--filter=!@markartland/web",
+              "--filter=@muvka/web...",
+              "--filter=!@muvka/web",
             ]);
             calls.push("dependencies");
             return;
@@ -688,17 +688,17 @@ test("regression: 二次打开复用运行中的服务，不重建、不报错�
 });
 
 test("regression: 无 Git 的便携构建保留复用能力且拒绝未知 marker 版本（2026-09-13）", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-portable-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-build-portable-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
   await mkdir(buildDir, { recursive: true });
   await mkdir(runtimeBinDir, { recursive: true });
   await writeFile(join(buildDir, "BUILD_ID"), "portable-build\n");
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
-  await writeFile(join(buildDir, "markartland-build.json"), '{"version":1}\n');
+  await writeFile(join(buildDir, "muvka-build.json"), '{"version":1}\n');
 
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
-  await writeFile(join(buildDir, "markartland-build.json"), '{"version":2}\n');
+  await writeFile(join(buildDir, "muvka-build.json"), '{"version":2}\n');
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 
@@ -714,7 +714,7 @@ async function sourceTreeFixture({ name, builtAt }) {
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
   await writeFile(sourceFile, "export default function Page() { return null; }\n");
   await writeFile(
-    join(buildDir, "markartland-build.json"),
+    join(buildDir, "muvka-build.json"),
     `${JSON.stringify(builtAt ? { version: 1, builtAt: builtAt.toISOString() } : { version: 1 })}\n`,
   );
   return { rootDir, sourceFile };
@@ -728,7 +728,7 @@ async function touchAfter(file, base, offsetMs) {
 test("regression: 无 Git 的源码树按源码时间判定新鲜度（2026-09-21）", async () => {
   const builtAt = new Date();
   const { rootDir, sourceFile } = await sourceTreeFixture({
-    name: "markartland-runtime-build-source-tree-",
+    name: "muvka-runtime-build-source-tree-",
     builtAt,
   });
 
@@ -744,7 +744,7 @@ test("regression: 无 Git 的源码树按源码时间判定新鲜度（2026-09-2
 test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-07）", async () => {
   const builtAt = new Date();
   const { rootDir, sourceFile } = await sourceTreeFixture({
-    name: "markartland-runtime-build-unrelated-dirs-",
+    name: "muvka-runtime-build-unrelated-dirs-",
     builtAt,
   });
   await touchAfter(sourceFile, builtAt, -60_000);
@@ -757,10 +757,10 @@ test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-
   // 它的 mtime 比构建新是常态，同样不算源码变化。
   const unrelated = [
     join(rootDir, "docs", "fixlog", "2026-10-07-probe.md"),
-    join(rootDir, "release", "MarkArtLand-Trial-Windows-x64", "manifest.json"),
+    join(rootDir, "release", "Muvka-Trial-Windows-x64", "manifest.json"),
     join(rootDir, ".workbuddy-ai", "memory", "2026-10-07.md"),
     join(rootDir, ".tmp", "2026-10-07-audit-gate.log"),
-    join(rootDir, ".tmp-visual-check", "markartland.sqlite-wal"),
+    join(rootDir, ".tmp-visual-check", "muvka.sqlite-wal"),
     join(rootDir, "apps", "web", ".next-verify", "static", "chunks", "latest.js"),
   ];
   for (const file of unrelated) {
@@ -777,7 +777,7 @@ test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-
 
 test("regression: 无 Git 的源码树缺少构建时间戳时不复用（2026-09-21）", async () => {
   const { rootDir } = await sourceTreeFixture({
-    name: "markartland-runtime-build-no-timestamp-",
+    name: "muvka-runtime-build-no-timestamp-",
     builtAt: null,
   });
 
@@ -785,7 +785,7 @@ test("regression: 无 Git 的源码树缺少构建时间戳时不复用（2026-0
 });
 
 test("regression: 便携运行时不带 src，配置文件再新也复用随包产物（2026-09-21）", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-shipped-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-build-shipped-"));
   const webDir = join(rootDir, "apps", "web");
   const buildDir = join(webDir, ".next");
   const runtimeBinDir = join(webDir, "node_modules", "next", "dist", "bin");
@@ -795,15 +795,15 @@ test("regression: 便携运行时不带 src，配置文件再新也复用随包�
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
   // 打包脚本会把 .next 原样复制（mtime 变成打包时刻）并删掉 src；此处不给 builtAt，
   // 复现"复制过来的产物时间晚于构建时间"这一最容易误判为过期的情形。
-  await writeFile(join(buildDir, "markartland-build.json"), '{"version":1}\n');
-  await writeFile(join(webDir, "package.json"), '{"name":"@markartland/web"}\n');
+  await writeFile(join(buildDir, "muvka-build.json"), '{"version":1}\n');
+  await writeFile(join(webDir, "package.json"), '{"name":"@muvka/web"}\n');
   await writeFile(join(webDir, "next.config.ts"), "export default {};\n");
 
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
 });
 
 test("regression: does not reuse a production build when its Web runtime dependency is missing (20260816)", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-dependency-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-dependency-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
   const runtimeBin = join(runtimeBinDir, "next");
@@ -833,7 +833,7 @@ test("detects registry tarball network failures without treating lockfile errors
 });
 
 test("switches registry on cache fetch failure without deleting existing dependencies", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-fallback-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-install-fallback-"));
   mkdirSync(join(rootDir, "node_modules", ".pnpm"), { recursive: true });
   writeFileSync(join(rootDir, "node_modules", ".pnpm", "partial"), "leftover");
 
@@ -881,7 +881,7 @@ test("switches registry on cache fetch failure without deleting existing depende
 });
 
 test("does not switch registry for non-network install failures", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-lockfile-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-install-lockfile-"));
   const calls = [];
 
   await assert.rejects(
@@ -947,7 +947,7 @@ test("wall deadline advances to next cache source; cancellation and kill failure
 });
 
 test("failed cache preparation preserves live dependencies and lockfile; never runs install", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-fetch-failure-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-fetch-failure-"));
   mkdirSync(join(rootDir, "node_modules"));
   writeFileSync(join(rootDir, "node_modules", "keep"), "working runtime");
   writeFileSync(join(rootDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
@@ -971,7 +971,7 @@ test("failed cache preparation preserves live dependencies and lockfile; never r
 });
 
 test("successful preparation installs offline exactly once and never retries a failed install", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-offline-install-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-offline-install-"));
   const calls = [];
   await assert.rejects(
     prepareWorkspaceDependencies({
@@ -1216,7 +1216,7 @@ test("launcherPrTitle skips launcher-owned commits, keeps an existing tag, and f
 });
 
 test("normalizes tracked text files to the repository line-ending policy", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-eol-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-eol-"));
   await mkdir(join(rootDir, "tools"), { recursive: true });
   await writeFile(join(rootDir, "README.md"), "one\r\ntwo\r\n");
   await writeFile(join(rootDir, "tools", "run.cmd"), "echo one\necho two\n");
@@ -1234,7 +1234,7 @@ test("normalizes tracked text files to the repository line-ending policy", async
 });
 
 test("does not auto-stage suspicious untracked credentials", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-stage-guard-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "muvka-stage-guard-"));
   const git = (...args) => {
     const result = spawnSync("git", args, { cwd: rootDir, encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);

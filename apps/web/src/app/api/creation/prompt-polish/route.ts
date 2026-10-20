@@ -10,7 +10,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { POLISH_MAX_INPUT_CHARS, polishCreationPrompt } from "@/lib/server/creationPromptPolish";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { CreationGenerationModeSchema, GenerationModalitySchema } from "@markartland/shared";
+import { CreationGenerationModeSchema, GenerationModalitySchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

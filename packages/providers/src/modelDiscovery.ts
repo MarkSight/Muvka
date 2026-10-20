@@ -10,7 +10,7 @@
  * 边界：只发一次 GET，不重试、不写缓存；缓存与 HTTP 错误码映射由 `modelDiscoveryCache` 负责。
  * 契约由 `__tests__/modelDiscovery.test.ts` 锁定。
  */
-import type { ModelKind, ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ModelKind, ProviderConfig, ProviderDef } from "@muvka/shared";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 
 /**

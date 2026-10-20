@@ -12,7 +12,7 @@ import type {
   GenerationInputRole,
   GenerationRecipe,
   GenerationRecipeInput,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS,

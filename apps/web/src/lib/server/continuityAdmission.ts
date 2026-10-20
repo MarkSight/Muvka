@@ -12,7 +12,7 @@
  *
  * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-016、D-017）
  */
-import { type MarkArtLandDb, scriptEpisodes } from "@markartland/db";
+import { type MuvkaDb, scriptEpisodes } from "@muvka/db";
 import {
   type ContinuityAck,
   ContinuityAckSchema,
@@ -20,7 +20,7 @@ import {
   ContinuityAdmissionResultSchema,
   type ContinuityAuditResult,
   ContinuityEnforcement,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { auditEpisodeContinuity, fingerprintContinuityAudit } from "./continuityAudit";
@@ -51,7 +51,7 @@ export type ContinuityAdmissionInput = z.input<typeof ContinuityAdmissionInputSc
  * 不回写审计结果、不改变分集设置；同一输入重复调用结果一致。
  */
 export function admitEpisodeContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: ContinuityAdmissionInput,
 ): DomainResult<ContinuityAdmissionResult> {
   const parsed = ContinuityAdmissionInputSchema.safeParse(input);

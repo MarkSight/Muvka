@@ -4,8 +4,8 @@ import {
   PersonalProviderDefinitionInputSchema,
   type ProviderConfig,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
-import { ProviderDefSchema } from "@markartland/shared";
+} from "@muvka/shared";
+import { ProviderDefSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { createAsyncJobTransport } from "../asyncJob.js";
 import { runOpenAiImage } from "../openaiImage.js";

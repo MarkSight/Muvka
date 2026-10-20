@@ -1,7 +1,7 @@
 ---
 name: ad-spot-script
 description: Write one shootable ad spot script from the campaign blueprint and channel strategy: second-by-second beats, shots, on-screen copy, and CTA.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

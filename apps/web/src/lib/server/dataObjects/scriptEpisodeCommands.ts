@@ -18,7 +18,7 @@
  */
 
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   episodeProductionWorkspaces,
@@ -28,7 +28,7 @@ import {
   scriptWorkspaces,
   storyboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   ClipBriefSchema,
   type ContinuityAuditItem,
@@ -40,7 +40,7 @@ import {
   newId,
   now,
   projectChange,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { auditEpisodeContinuity } from "../continuityAudit";
@@ -108,7 +108,7 @@ export function isComicDramaScenario(projectType: string | null | undefined): bo
  * 保证「读一下项目」不会顺手升级历史项目。
  */
 export function resolveEpisodeContinuityDefaults(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
 ): EpisodeContinuityDefaults {
   const id = projectId?.trim();
@@ -164,7 +164,7 @@ export function applyEpisodeContinuityDefaults(
  * 修订内保住所有行）。连续性设置按所属项目的场景取默认值（D-016）。
  */
 export function createProjectedScriptEpisode(
-  db: Pick<MarkArtLandDb, "select" | "insert">,
+  db: Pick<MuvkaDb, "select" | "insert">,
   input: typeof scriptEpisodes.$inferInsert,
 ) {
   const continuity = applyEpisodeContinuityDefaults(
@@ -193,7 +193,7 @@ export function createProjectedScriptEpisode(
  * `changed: true`）。这是元数据：计划补丁删掉一个片段时，已生成的媒体与候选行保持不动。
  */
 export function saveProductionProjectionIndex(
-  db: Pick<MarkArtLandDb, "select" | "insert" | "update">,
+  db: Pick<MuvkaDb, "select" | "insert" | "update">,
   input: {
     projectId: string;
     scriptEpisodeId: string;
@@ -262,7 +262,7 @@ export function saveProductionProjectionIndex(
  * 查不到就是 `not_found`；成功后返回更新后的行并附 `script_episodes` 项目变更。
  */
 export function updateScriptEpisodeState(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   patch: { extractState: string; errorReason?: string | null },
@@ -291,7 +291,7 @@ export function updateScriptEpisodeState(
  * 已生成的媒体与候选行不动，只解绑。
  */
 export function deleteScriptEpisodes(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   ids: string[],
 ): DomainResult<{ count: number; deletedIds: string[] }> {
@@ -367,7 +367,7 @@ export type ClipPlanCommitResult =
  * 连续性设置取项目场景的默认值，新剧集版本从 0 起。
  */
 export function commitClipPlanRow(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   rowId: string,
   batchId?: string,
@@ -576,7 +576,7 @@ export interface EpisodeContinuityUpgradePreview {
  * 无论写没写都会返回审计预览：升级后会被拦下的项与计数。
  */
 export function upgradeEpisodeContinuityPolicy(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: UpgradeEpisodeContinuityPolicyInput,
 ): DomainResult<EpisodeContinuityUpgradePreview> {
@@ -681,7 +681,7 @@ export function upgradeEpisodeContinuityPolicy(
 
 /** `episode` 是算这份预览时的调用前快照，写入成功后用它拼「改前值」。 */
 function buildUpgradePreview(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   episode: typeof scriptEpisodes.$inferSelect,
   target: EpisodeContinuitySetting,

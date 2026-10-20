@@ -765,6 +765,7 @@ export function VisualContinuityPanel({
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },

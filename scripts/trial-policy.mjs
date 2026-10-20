@@ -15,7 +15,7 @@ const LAST_USABLE = Object.freeze({
   day: 0x5a44 ^ MASK,
 });
 
-/** 构建期注入的版本取值（`package-portable.mjs` 打包时以 `NEXT_PUBLIC_MARKARTLAND_EDITION` 传入）。 */
+/** 构建期注入的版本取值（`package-portable.mjs` 打包时以 `NEXT_PUBLIC_MUVKA_EDITION` 传入）。 */
 export const TRIAL_EDITION = "trial";
 /** 试用失败的稳定错误码：launcher 用它作退出日志前缀，测试按字面量断言。 */
 export const TRIAL_ERROR_CODES = Object.freeze({
@@ -29,7 +29,7 @@ export const TRIAL_ERROR_CODES = Object.freeze({
  *
  * 参数缺省读构建期注入的版本标记；开发、服务器部署等非 trial 构建一律不受限。
  */
-export function shouldEnforceTrial(edition = process.env.NEXT_PUBLIC_MARKARTLAND_EDITION) {
+export function shouldEnforceTrial(edition = process.env.NEXT_PUBLIC_MUVKA_EDITION) {
   return edition === TRIAL_EDITION;
 }
 
@@ -62,10 +62,10 @@ export function evaluateTrialDate(now = new Date()) {
  */
 export function trialErrorMessage(code) {
   if (code === TRIAL_ERROR_CODES.expired) {
-    return "MarkArtLand 试用期已结束（有效期至 2026-09-30）。";
+    return "幕咔试用期已结束（有效期至 2026-09-30）。";
   }
   if (code === TRIAL_ERROR_CODES.stateInvalid) {
-    return "MarkArtLand 试用状态校验失败，请联系试用版提供方。";
+    return "幕咔试用状态校验失败，请联系试用版提供方。";
   }
-  return "系统时间异常，MarkArtLand 试用版无法启动。";
+  return "系统时间异常，幕咔试用版无法启动。";
 }

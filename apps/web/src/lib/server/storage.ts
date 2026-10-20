@@ -22,15 +22,15 @@ import {
 } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   dataRoot,
   materializeForProvider,
   normalizeStoredRef,
   toDataRef,
   writeBootstrapDataRoot,
-} from "@markartland/db";
-import { newId } from "@markartland/shared";
-import { MAX_GENERATED_MEDIA_BYTES } from "@markartland/shared";
+} from "@muvka/db";
+import { newId } from "@muvka/shared";
+import { MAX_GENERATED_MEDIA_BYTES } from "@muvka/shared";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { ResourceBudgetError, writeResponseToFile } from "./resourceBudget";
 
@@ -62,7 +62,7 @@ export function defaultStorageRoot(): string {
  * Legacy: 历史上根目录是 `settings` 表里的 `storage_root` 行（可被用户改到任意目录），
  * 现在只由 Data Root 决定；改根目录走 {@link setStorageRoot}。
  */
-export function storageRoot(_db: MarkArtLandDb): string {
+export function storageRoot(_db: MuvkaDb): string {
   return defaultStorageRoot();
 }
 
@@ -77,8 +77,9 @@ export type DataRootCandidate =
 /**
  * 切换 Data Root 之前的候选目录校验：通过后由 {@link setStorageRoot} 写进引导配置。
  *
- * 目录不存在会先创建（`recursive`）；有 `markartland.sqlite` 视为完整库目录，空目录视为全新安装，
- * 其他情况（有文件但没有库）按 `missing_database` 拒绝——避免把用户的普通目录当成数据目录写坏。
+ * 目录不存在会先创建（`recursive`）；有 `muvka.sqlite`（或改名前的 `markartland.sqlite`）视为完整库目录，
+ * 空目录视为全新安装，其他情况（有文件但没有库）按 `missing_database` 拒绝——避免把用户的普通目录当成数据目录写坏。
+ * 旧库文件名在这里仍然识别，是为了让用户选中旧数据目录后能交给启动迁移改名，不是运行期双读。
  * 任何 IO 异常统一归为 `inaccessible`；本函数不写引导配置，只做判定。
  */
 export function validateDataRootCandidate(root: string): DataRootCandidate {
@@ -89,7 +90,7 @@ export function validateDataRootCandidate(root: string): DataRootCandidate {
       return { ok: false, root: resolved, code: "not_directory" };
     }
     const entries = readdirSync(resolved);
-    if (entries.includes("markartland.sqlite")) {
+    if (entries.includes("muvka.sqlite") || entries.includes("markartland.sqlite")) {
       return { ok: true, root: resolved, kind: "complete" };
     }
     if (entries.length === 0) {
@@ -105,10 +106,10 @@ export function validateDataRootCandidate(root: string): DataRootCandidate {
  * 把用户选定的根目录写进引导配置，返回解析后的绝对路径；校验不通过抛 `DataRootCandidate` 的 code。
  *
  * 空串回落到当前 `dataRoot()`（等于不改位置）。写入的是引导配置而不是数据库，所以随后所有
- * `dataRoot()` 调用都会切到新目录；但环境变量 `MARKARTLAND_DATA_DIR` 优先级更高——它一旦设置，
+ * `dataRoot()` 调用都会切到新目录；但环境变量 `MUVKA_DATA_DIR` 优先级更高——它一旦设置，
  * 这次写入不会改变当前生效的 Data Root（见 `packages/db/src/dataRoot.ts`）。既有文件不会自动搬迁。
  */
-export function setStorageRoot(_db: MarkArtLandDb, root: string): string {
+export function setStorageRoot(_db: MuvkaDb, root: string): string {
   const candidate = validateDataRootCandidate(root.trim() || dataRoot());
   if (!candidate.ok) throw new Error(candidate.code);
   return writeBootstrapDataRoot(candidate.root);
@@ -118,7 +119,7 @@ export function setStorageRoot(_db: MarkArtLandDb, root: string): string {
  * 取分类目录并建好它（新建时权限 0700），返回宿主绝对路径。
  * 目录已存在时不改权限，所以别把这里当权限修复入口。
  */
-function categoryDir(db: MarkArtLandDb, category: StorageCategory): string {
+function categoryDir(db: MuvkaDb, category: StorageCategory): string {
   const dir = join(storageRoot(db), category);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
@@ -169,7 +170,7 @@ const REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
  * `signal` 取消与 `allowedPrivateOrigins` 私有源白名单直接透传给出站策略。
  */
 export async function storeRemoteAsset(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   url: string,
   category: StorageCategory,
   signal?: AbortSignal,
@@ -199,7 +200,7 @@ export async function storeRemoteAsset(
  * 扩展名按 content-type 查表，未知类型落 `.bin`。文件权限 0600。
  */
 export function storeBytes(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   bytes: Uint8Array,
   category: StorageCategory,
   contentType: string,
@@ -270,7 +271,7 @@ function statDir(dir: string): { files: number; bytes: number } {
  * 返回的 `root` 是 Data Root 本身（不是 `storage` 目录），设置页用它显示数据位置；
  * 只读，不创建目录，缺失的分类按 0 计。
  */
-export function storageStats(db: MarkArtLandDb): { root: string; categories: CategoryStat[] } {
+export function storageStats(db: MuvkaDb): { root: string; categories: CategoryStat[] } {
   const root = dataRoot();
   const storage = storageRoot(db);
   return {
@@ -289,7 +290,7 @@ export function storageStats(db: MarkArtLandDb): { root: string; categories: Cat
  * 把指向已删文件的资产行重置为未生成；对账范围只有资产与衍生资产，分镜图、视频候选等
  * 不在其中，其他调用方若不配对应的对账步骤就会留下指向缺失文件的引用。
  */
-export function clearCategory(db: MarkArtLandDb, category: StorageCategory): void {
+export function clearCategory(db: MuvkaDb, category: StorageCategory): void {
   const dir = join(storageRoot(db), category);
   if (!existsSync(dir)) return;
   for (const entry of readdirSync(dir)) {
@@ -303,7 +304,7 @@ export function clearCategory(db: MarkArtLandDb, category: StorageCategory): voi
  * 目录还不存在时跳过而不是失败：首次启动时存储目录尚未创建，不该因此拒绝所有媒体请求。
  * 返回宿主绝对路径，交给 `resolveLocalMedia` 与 realpath 后的文件路径做比较。
  */
-export function allowedMediaRoots(db: MarkArtLandDb): string[] {
+export function allowedMediaRoots(db: MuvkaDb): string[] {
   const roots = new Set<string>();
   for (const r of [dataRoot(), storageRoot(db)]) {
     try {

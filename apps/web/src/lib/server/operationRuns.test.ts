@@ -2,7 +2,7 @@
  * `operationRuns.ts` 的契约测试：DAG 就绪判定、工作流状态计算与状态管理逻辑。
  */
 
-import type { OperationEdge } from "@markartland/shared";
+import type { OperationEdge } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   computePredecessors,

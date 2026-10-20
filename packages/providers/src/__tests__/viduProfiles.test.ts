@@ -1,8 +1,8 @@
-import { type GenerationRecipe, normalizeGenerationRecipe } from "@markartland/shared";
+import { type GenerationRecipe, normalizeGenerationRecipe } from "@muvka/shared";
 import {
   type GenerationCapabilityProfile,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {

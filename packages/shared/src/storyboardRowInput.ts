@@ -75,6 +75,8 @@ function sameAssetIdList(left: readonly string[], right: readonly string[]): boo
 /** 分镜写入主体契约；结构化资产引用与旧版显式 ID 列表必须一致。 */
 const StoryboardRowInputSchemaBase = z
   .object({
+    /** 已有镜头修订必须携带真实ID，防止原地修订退化为整集替换。 */
+    id: z.string().trim().min(1).optional(),
     /** 所属场次编号。 */
     sceneNo: z.number().int().nonnegative(),
     /** 场次内从 0 开始的镜头顺序。 */
@@ -258,6 +260,7 @@ export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchemaBase>;
  */
 export function storyboardRowInputToWriteRow(row: StoryboardRowInput): Record<string, unknown> {
   return {
+    ...(row.id !== undefined ? { id: row.id } : {}),
     sceneNo: row.sceneNo,
     order: row.order,
     durationSec: row.durationSec,

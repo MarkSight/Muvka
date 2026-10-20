@@ -40,13 +40,13 @@ release/
 apps/desktop/
 
 # Local data
-.markartland/
+.muvka/
 /outputs/
 
 # Local scratch that tools and agents pick by habit (smoke-test requests, receipts, rendered files).
 # Keep it out of git **and** out of the lint/format walk: an untracked file here otherwise turns
 # `pnpm validate` red in the `biome check .` step for whoever runs it next, with a failure that has
-# nothing to do with their change. The repo's own local output dirs are `.markartland/` and `/outputs/`.
+# nothing to do with their change. The repo's own local output dirs are `.muvka/` and `/outputs/`.
 artifacts/
 
 .pptx-workspace/

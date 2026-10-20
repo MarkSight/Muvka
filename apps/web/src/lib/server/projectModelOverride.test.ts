@@ -12,7 +12,7 @@
  * 断言全是运行时断言（真实 sqlite），不扫源码文本。
  */
 import { join } from "node:path";
-import { createDb, modelBindings, providerConfigs, runMigrations, users } from "@markartland/db";
+import { createDb, modelBindings, providerConfigs, runMigrations, users } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { defaultModelRefForKind } from "./defaultModels";

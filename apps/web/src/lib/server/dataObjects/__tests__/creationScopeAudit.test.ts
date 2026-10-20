@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   creationScopes,
   mediaCandidates,
@@ -8,7 +8,7 @@ import {
   runMigrations,
   tasks,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { auditCreationScopeProjection, repairCreationScopeProjection } from "../creationScopeAudit";
@@ -20,13 +20,13 @@ const DRIZZLE_DIR = fileURLToPath(
 
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedUsersAndProjects(db: MarkArtLandDb): void {
+function seedUsersAndProjects(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -43,7 +43,7 @@ function seedUsersAndProjects(db: MarkArtLandDb): void {
 
 // 故意用非确定性 id（不用 'scs-proj-<projectId>'），证明审计只按
 // kind='project' + project_id 查询推导期望 scope，不假设 id 格式。
-function seedScopes(db: MarkArtLandDb): void {
+function seedScopes(db: MuvkaDb): void {
   db.insert(creationScopes)
     .values([
       { id: "scs-priv-1", kind: "private", ownerUserId: "usr_1", createdAt: T0 },
@@ -54,23 +54,13 @@ function seedScopes(db: MarkArtLandDb): void {
     .run();
 }
 
-function insertTask(
-  db: MarkArtLandDb,
-  id: string,
-  projectId: string,
-  scopeId: string | null,
-): void {
+function insertTask(db: MuvkaDb, id: string, projectId: string, scopeId: string | null): void {
   db.insert(tasks)
     .values({ id, projectId, scopeId, type: "video_generation", createdAt: T0 })
     .run();
 }
 
-function insertCandidate(
-  db: MarkArtLandDb,
-  id: string,
-  projectId: string,
-  scopeId: string | null,
-): void {
+function insertCandidate(db: MuvkaDb, id: string, projectId: string, scopeId: string | null): void {
   db.insert(mediaCandidates)
     .values({
       id,
@@ -84,13 +74,13 @@ function insertCandidate(
     .run();
 }
 
-function taskScope(db: MarkArtLandDb, id: string): string | null {
+function taskScope(db: MuvkaDb, id: string): string | null {
   return (
     db.select({ scopeId: tasks.scopeId }).from(tasks).where(eq(tasks.id, id)).get()?.scopeId ?? null
   );
 }
 
-function candidateScope(db: MarkArtLandDb, id: string): string | null {
+function candidateScope(db: MuvkaDb, id: string): string | null {
   return (
     db
       .select({ scopeId: mediaCandidates.scopeId })

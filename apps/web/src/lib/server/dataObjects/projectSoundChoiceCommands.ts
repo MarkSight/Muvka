@@ -8,8 +8,8 @@
  * 被 `ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现调用形态的表写入。
  */
 
-import { type MarkArtLandDb, projectSoundChoices, soundLibraryEntries } from "@markartland/db";
-import { type ProjectSoundChoiceTarget, newId, now } from "@markartland/shared";
+import { type MuvkaDb, projectSoundChoices, soundLibraryEntries } from "@muvka/db";
+import { type ProjectSoundChoiceTarget, newId, now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -45,7 +45,7 @@ function targetCondition(projectId: string, target: SoundChoiceTarget) {
  * 关闭场景床 → `invalid_input`。已有该目标的行时原地覆盖。
  */
 export function setProjectSoundChoice(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: SoundChoiceTarget & { entryId: string | null },
 ) {
@@ -100,7 +100,7 @@ export function setProjectSoundChoice(
 
 /** 清除一个目标的选择（回到自动挑选）；本来就没有选择时 `reused: true`。 */
 export function clearProjectSoundChoice(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   target: SoundChoiceTarget,
 ) {
@@ -117,7 +117,7 @@ export function clearProjectSoundChoice(
 }
 
 /** 列出项目内全部选择，按目标稳定排序；缺 projectId 返回空数组。 */
-export function listProjectSoundChoices(db: MarkArtLandDb, context: OperationContext) {
+export function listProjectSoundChoices(db: MuvkaDb, context: OperationContext) {
   const projectId = projectIdFrom(context);
   if (!projectId) return [];
   return db

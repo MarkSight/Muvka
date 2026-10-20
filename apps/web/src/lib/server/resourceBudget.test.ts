@@ -28,7 +28,7 @@ describe("resource budgets", () => {
   });
 
   it("streams within the byte budget and removes a rejected partial file", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "markartland-budget-"));
+    const dir = await mkdtemp(join(tmpdir(), "muvka-budget-"));
     const accepted = join(dir, "accepted.bin");
     await expect(writeResponseToFile(new Response("1234"), accepted, 4)).resolves.toBe(4);
     await expect(readFile(accepted, "utf8")).resolves.toBe("1234");

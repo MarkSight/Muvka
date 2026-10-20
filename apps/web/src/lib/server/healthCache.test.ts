@@ -1,4 +1,4 @@
-import type { ConnectionStatus } from "@markartland/providers";
+import type { ConnectionStatus } from "@muvka/providers";
 import { describe, expect, it, vi } from "vitest";
 import { createHealthStatusCache } from "./healthCache";
 

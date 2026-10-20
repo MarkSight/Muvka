@@ -9,7 +9,7 @@ import { requireProject } from "@/lib/server/guard";
 import { enqueueChapterOutlineGenerationResult } from "@/lib/server/novelTasks";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { novels, storyBible } from "@markartland/db";
+import { novels, storyBible } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

@@ -5,7 +5,7 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   deliveryGateRuns,
   deliveryTimelines,
@@ -17,7 +17,7 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import {
   createOrReuseDeliveryGateRun,
@@ -50,7 +50,7 @@ const migrationFolder = join(
 export const KIT_PROJECT_ID = "p";
 export const KIT_EPISODE_ID = "ep";
 
-export function makeAssemblyDb(): MarkArtLandDb {
+export function makeAssemblyDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationFolder);
   db.insert(users)
@@ -82,7 +82,7 @@ export function makeAssemblyDb(): MarkArtLandDb {
 
 /** 加一条轨：分镜 `sb_<n>`、已选视频候选 `vc_<n>`（可选无候选）；`dialogue` 为该镜台词条数。 */
 export function addTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   n: number,
   options: {
     aspect?: string;
@@ -146,7 +146,7 @@ export function addTrack(
 
 /** 给一个分镜写一批逐句 TTS 候选（同一任务）；`endMs` 为各句终点。 */
 export function addTtsLines(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   storyboardId: string,
   taskId: string,
   endsMs: number[],
@@ -183,7 +183,7 @@ export function addTtsLines(
 
 /** 显式采用某任务的完整预混；逐句检查点本身不会改变当前采用结果。 */
 export function selectTtsPremix(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   storyboardId: string,
   taskId: string,
   audioPath?: string,
@@ -217,7 +217,7 @@ const timelineContext = {
 
 /** 给一条轨造轨成片 + 通过的门禁 run，并以给定 key 预览一份单轨时间线；返回时间线 id。 */
 export function previewTimelineForTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   trackId: string,
   timelineKey: string,
   aspectRatio = "9:16",
@@ -278,7 +278,7 @@ export function previewTimelineForTrack(
 }
 
 /** 把预览时间线走完 queued → running → succeeded，返回输出候选 id。 */
-export function succeedTimeline(db: MarkArtLandDb, timelineId: string): string {
+export function succeedTimeline(db: MuvkaDb, timelineId: string): string {
   const outputId = `out_${timelineId}`;
   db.insert(mediaCandidates)
     .values({
@@ -317,7 +317,7 @@ export function fakeReadinessDeps(
 
 /** 一集已出厂成片：剧集 + 成功的 final 时间线 + 输出候选 + pass 门禁运行（合集成员资格的全部前提）。 */
 export function seedDeliveredEpisode(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   n: number,
   options: { aspect?: string; locale?: string; draft?: boolean } = {},
 ) {

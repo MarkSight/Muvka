@@ -15,8 +15,8 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, saveCommerceConfig } from "./commerce";
 import { encodeModelRef } from "./llm";
@@ -112,17 +112,17 @@ function fixture(personal: boolean, admin: boolean) {
 describe("旧视频回执审计回归", () => {
   beforeEach(() => {
     dataRoot = mkdtempSync(join(tmpdir(), "audit-legacy-video-"));
-    previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "official");
+    previousDataRoot = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = dataRoot;
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "official");
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     for (const db of databases.splice(0)) db.$client.close();
-    if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+    if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = previousDataRoot;
     rmSync(dataRoot, { recursive: true, force: true });
   });
 

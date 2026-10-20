@@ -1,4 +1,4 @@
-import type { CreativePlan, SourceCatalog } from "@markartland/shared";
+import type { CreativePlan, SourceCatalog } from "@muvka/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   adSeriesPlan,

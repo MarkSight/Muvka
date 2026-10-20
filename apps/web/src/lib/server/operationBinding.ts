@@ -10,15 +10,15 @@
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md §D-003
  */
 
-import type { ProductionResult } from "@markartland/shared/creativePlan";
-import { productionError, productionOk } from "@markartland/shared/creativePlan";
+import type { ProductionResult } from "@muvka/shared/creativePlan";
+import { productionError, productionOk } from "@muvka/shared/creativePlan";
 import {
   type DeploymentBinding,
   OPERATION_KINDS,
   type OperationKind,
   isLegacyOnlyKind,
-} from "@markartland/shared/operationNode";
-import { DeploymentBindingSchema } from "@markartland/shared/operationNode";
+} from "@muvka/shared/operationNode";
+import { DeploymentBindingSchema } from "@muvka/shared/operationNode";
 
 // ── 原生 H3 模式标识（新工作流，不是遗留 TTS/lipsync） ──────────────────────────────────────
 

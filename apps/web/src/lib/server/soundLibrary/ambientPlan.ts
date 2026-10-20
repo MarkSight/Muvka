@@ -4,7 +4,7 @@
  * 纯函数：只吃分镜事实、resolver 产出的 cue、素材库候选清单，不读库、不渲染音频；产出交给
  * `ffmpeg.ts` 的预混参数构建去落地。挑选对同一输入确定且可复现，混音电平数值都是自评初值，均可注入。
  */
-import type { SoundEntryState, SoundListeningReview, SoundQaState } from "@markartland/shared";
+import type { SoundEntryState, SoundListeningReview, SoundQaState } from "@muvka/shared";
 import type { ShotAudioMode } from "../shotAudioPlan";
 import type { SoundCue } from "./soundCueResolver";
 

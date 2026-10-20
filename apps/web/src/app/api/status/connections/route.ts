@@ -18,8 +18,8 @@ import { cachedConnectionSnapshot } from "@/lib/server/healthCache";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
-import type { ConnectionStatus } from "@markartland/providers";
-import type { ModelKind } from "@markartland/shared";
+import type { ConnectionStatus } from "@muvka/providers";
+import type { ModelKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

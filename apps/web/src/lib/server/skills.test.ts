@@ -1,7 +1,7 @@
 /**
  * 技能库（`skills.ts`）的存储与发现测试：用户技能写在 Data Root 下的 `skills/`，内置技能包保持只读。
  *
- * fixture 说明：每个用例把 `MARKARTLAND_DATA_DIR` 指向临时目录，`afterEach` 恢复原值并删掉该目录，
+ * fixture 说明：每个用例把 `MUVKA_DATA_DIR` 指向临时目录，`afterEach` 恢复原值并删掉该目录，
  * 因此不会碰到开发机真实的技能库。
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,13 +29,13 @@ describe("skills storage", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mal-skills-root-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = root;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = root;
   });
 
   afterEach(() => {
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     rmSync(root, { recursive: true, force: true });
   });
 

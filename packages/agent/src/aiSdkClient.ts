@@ -375,7 +375,7 @@ let lifecycleCallCounter = 0;
  * Qwen 模型额外做三件事：
  * 1. `enable_thinking: false`——显式关掉本地模型的思考输出（正文里混进推理的兜底见
  *    `VISIBLE_ANSWER_SYSTEM_GUARD` 与 `stripInlineReasoningBlocks`）；
- * 2. 未开原生工具（`MARKARTLAND_QWEN_NATIVE_TOOLS !== "true"`）时，把工具 schema 与 DSML 协议
+ * 2. 未开原生工具（`MUVKA_QWEN_NATIVE_TOOLS !== "true"`）时，把工具 schema 与 DSML 协议
  *    拼进 system 并把 `toolChoice` 设为 `none`，让模型只能走文本协议；开了原生工具则改为
  *    `parallel_tool_calls: false`；
  * 3. 输出上限：请求值缺失或 ≥ 262144 时不传 `maxOutputTokens`，让 vLLM 按实际 prompt 长度
@@ -452,11 +452,11 @@ function isQwenModel(model?: string): boolean {
 }
 
 /**
- * 本地 Qwen 是否支持原生工具调用：只有环境变量 `MARKARTLAND_QWEN_NATIVE_TOOLS` 显式为 `true`
+ * 本地 Qwen 是否支持原生工具调用：只有环境变量 `MUVKA_QWEN_NATIVE_TOOLS` 显式为 `true`
  * 才算开，默认走 DSML 文本协议。
  */
 function qwenNativeToolsEnabled(): boolean {
-  return typeof process !== "undefined" && process.env.MARKARTLAND_QWEN_NATIVE_TOOLS === "true";
+  return typeof process !== "undefined" && process.env.MUVKA_QWEN_NATIVE_TOOLS === "true";
 }
 
 // ── 生命周期摘要 ─────────────────────────────────────────────────────────────────

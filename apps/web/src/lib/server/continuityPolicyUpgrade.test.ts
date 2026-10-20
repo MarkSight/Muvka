@@ -9,14 +9,14 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   projects,
   runMigrations,
   scriptEpisodes,
   storyboards,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { getEpisodeContinuity, updateEpisodeContinuity } from "./dataObjects/continuityCommands";
@@ -28,7 +28,7 @@ import {
 } from "./dataObjects/scriptEpisodeCommands";
 
 /** 三个项目（漫画短剧 / 广告系列 / 另一个漫画短剧项目）+ 各一集，均从 `manual` + `off` 起步。 */
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   db.insert(users)
@@ -96,7 +96,7 @@ function context(
 }
 
 /** 直接读剧集行验证落库状态；行不在就抛错，避免断言静默通过。 */
-function episodeRow(db: MarkArtLandDb, id: string) {
+function episodeRow(db: MuvkaDb, id: string) {
   const row = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, id)).get();
   if (!row) throw new Error(`episode ${id} missing`);
   return row;

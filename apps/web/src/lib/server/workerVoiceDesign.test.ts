@@ -12,7 +12,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assets, mediaCandidates, storyboards, voiceProfiles } from "@markartland/db";
+import { assets, mediaCandidates, storyboards, voiceProfiles } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeVoiceDb, voiceTask } from "./__fixtures__/voiceWorkerKit";
@@ -40,7 +40,7 @@ vi.mock("./outboundPolicy", () => {
 import { runVoiceDesign } from "./workers";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-voice-design-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 const DESIGN_MODEL = encodeModelRef(
   "qwen3-tts-voicedesign-local",
   "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
@@ -50,11 +50,11 @@ const PRESET_MODEL = encodeModelRef(
   "Qwen3-TTS-12Hz-1.7B-CustomVoice",
 );
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 beforeEach(() => {

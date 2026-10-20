@@ -15,7 +15,7 @@
  * docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   imageFlows,
@@ -23,7 +23,7 @@ import {
   mediaCandidates,
   projects,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type AssetMentionCatalogItem,
   type GenerationIntent,
@@ -36,7 +36,7 @@ import {
   composeStoryboardImagePrompt,
   normalizeResolution,
   stripNegationClauses,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type AgentRecallContext,
@@ -108,7 +108,7 @@ export interface ProjectAgentTurnContextResult {
  * 所以这里不能顺手加格式。
  */
 export function buildProjectAgentTurnContext(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   surface?: ProjectSurfaceContext,
 ): string;
@@ -117,13 +117,13 @@ export function buildProjectAgentTurnContext(
  * 调用方按 `ok` 判分支，参数非法或无召回内容都以 `DomainResult` 表达，不抛异常。
  */
 export function buildProjectAgentTurnContext(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   surface: ProjectSurfaceContext | undefined,
   recall: ProjectAgentTurnRecallInput,
 ): DomainResult<ProjectAgentTurnContextResult>;
 export function buildProjectAgentTurnContext(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   surface?: ProjectSurfaceContext,
   recall?: ProjectAgentTurnRecallInput,
@@ -180,7 +180,7 @@ export function buildProjectAgentTurnContext(
  * 纯读、无副作用；风格包缺失时正负锚点为 `null`，调用方按「没锚点」处理。
  */
 export function buildGenerationEnvelope(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetKind: GenerationTargetKind | "video",
   target?: { aspect?: string | null; resolution?: string | null },
@@ -264,7 +264,7 @@ export interface CompileImageGenerationInput {
  * 行上的图片路径），也不猜哪一张是基准。
  */
 function selectedCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetKind: "asset" | "derived_asset",
   targetId: string,
@@ -299,7 +299,7 @@ function selectedCandidate(
  * 放弃规范连续性，而不是拿半个计划继续。
  */
 function inferredAssetGenerationPlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileImageGenerationInput,
 ): AssetGenerationPlan | null {
   if (input.generationPlan) return input.generationPlan;
@@ -358,7 +358,7 @@ function inferredAssetGenerationPlan(
  * 编译失败由 `DomainResult` 的 `ok: false` 表达，两者不能混。
  */
 function compileTargetContinuity(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileImageGenerationInput,
 ): ReturnType<typeof compileContinuityMaterials> | null {
   if (input.targetKind === "image_flow") return null;
@@ -398,7 +398,7 @@ function legacyRole(material: MaterialRef): IntentMaterial["role"] | null {
  * 留一条；有 `assetId` 的材料顺带带上资产名做 `label`，方便模型按名字引用。
  */
 function projectContinuityForLegacyTransport(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   compiled: CompiledContinuityMaterials,
 ): {
   material: IntentMaterial[];
@@ -457,7 +457,7 @@ function projectContinuityForLegacyTransport(
  * 目标行不存在时抛 `Error("... not found: <id>")`；跨项目 id 与不存在同处理。
  */
 export function compileImageGenerationRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileImageGenerationInput,
 ): CompiledImageGenerationIntent {
   const continuityResult = compileTargetContinuity(db, input);
@@ -543,7 +543,7 @@ export function compileImageGenerationRequest(
  * worker 的图片派发路径已经用它。
  */
 export function compileImageGenerationIntent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileImageGenerationInput,
 ): GenerationIntent {
   return compileImageGenerationRequest(db, input).intent;
@@ -552,7 +552,7 @@ export function compileImageGenerationIntent(
 /**
  * 取项目的图片质量档；项目行不存在返回 `null`，由 `normalizeResolution` 落到默认档位。
  */
-function projectImageQuality(db: MarkArtLandDb, projectId: string): string | null {
+function projectImageQuality(db: MuvkaDb, projectId: string): string | null {
   return (
     db
       .select({ imageQuality: projects.imageQuality })
@@ -627,7 +627,7 @@ function normalizeVisualAssetPromptCanvas(prompt: string): string {
  * 行不存在（含 id 属于别的项目）时抛 `Error("... not found: <id>")`；只读。
  */
 function imageIntentTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: GenerationTargetKind,
   id: string,
@@ -741,7 +741,7 @@ function imageIntentTarget(
  * 唯一受顺序影响的是重名——按名称反查时，目录里靠后的同名项会覆盖靠前的。
  * 衍生资产的类型取自基础资产，取不到时按角色处理，只影响 `@图N` 后面的类型措辞。
  */
-function assetMentionCatalog(db: MarkArtLandDb, projectId: string) {
+function assetMentionCatalog(db: MuvkaDb, projectId: string) {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
   const baseById = new Map(base.map((row) => [row.id, row]));
   const derived = db
@@ -773,7 +773,7 @@ function assetMentionCatalog(db: MarkArtLandDb, projectId: string) {
  * 这决定提示词里引用的是衍生资产行还是基础资产行。
  */
 function storyboardPromptRefsFromManifest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   materials: readonly MaterialRef[],
 ): StoryboardAssetRef[] {
   return materials.flatMap((material): StoryboardAssetRef[] => {

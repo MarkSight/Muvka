@@ -39,7 +39,10 @@ describe("merged storyboard table", () => {
     const table = storyboardTableSource();
     // 确认框与 confirmed:true 重提由显式调用路径持有，不放在 mutation 的 onError 里做异步 UI。
     expect(table).toContain("const submitImages = async");
-    expect(table).toContain("generateImages.mutateAsync({ storyboardIds, confirmed: true })");
+    expect(table).toContain("submitWithContinuityConfirmation(");
+    expect(table).toContain("generateImages.mutateAsync({ storyboardIds, confirmed })");
+    expect(table).toContain("requestJson<");
+    expect(table).toContain("result.failure.body.failures");
     expect(table).not.toContain("onError: async");
     // 「生成所选图片」一次提交全部所选，不再切 4 个一批。
     expect(table).toContain("runImages(selectedImageIds)");

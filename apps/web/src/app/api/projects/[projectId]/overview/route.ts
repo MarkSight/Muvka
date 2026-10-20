@@ -13,7 +13,7 @@ import {
   episodeProductionWorkspaces,
   scriptEpisodes,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

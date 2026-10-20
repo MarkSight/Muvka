@@ -1,12 +1,12 @@
-import { createDb, projects, runMigrations, users } from "@markartland/db";
+import { createDb, projects, runMigrations, users } from "@muvka/db";
 import {
   AsyncJobPendingError,
   AsyncJobRejectedError,
   AsyncJobSubmissionUnknownError,
   OpenAiImageRejectedError,
   runOpenAiImage,
-} from "@markartland/providers";
-import { ProviderConfigSchema, ProviderDefSchema } from "@markartland/shared";
+} from "@muvka/providers";
+import { ProviderConfigSchema, ProviderDefSchema } from "@muvka/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import {
@@ -90,7 +90,7 @@ describe("commercial credit ledger", () => {
     await withCreditCharge(db, { ...input, personal: true }, async () => "result");
     expect(balance(db, "u")).toBe(100);
     expect(accountCommerce(db, "a").unlimited).toBe(true);
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
     expect(accountCommerce(db, "a").unlimited).toBe(false);
     await expect(withCreditCharge(db, input, async () => "bad")).rejects.toThrow(
       "official_server_required",

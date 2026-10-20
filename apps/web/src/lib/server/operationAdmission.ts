@@ -15,15 +15,15 @@ import {
   type ProductionResult,
   productionError,
   productionOk,
-} from "@markartland/shared";
-import { type BudgetView, BudgetViewSchema, checkBudgetHardCap } from "@markartland/shared";
+} from "@muvka/shared";
+import { type BudgetView, BudgetViewSchema, checkBudgetHardCap } from "@muvka/shared";
 import {
   EDGE_TYPES,
   type EdgeType,
   type OperationEdge,
   type OperationEdgeCondition,
   validatePortCompatibility,
-} from "@markartland/shared/operationGraph";
+} from "@muvka/shared/operationGraph";
 import {
   type CapabilityVariant,
   OPERATION_KINDS,
@@ -31,7 +31,7 @@ import {
   type OperationKind,
   type OperationNodeCategory,
   type OperationPort,
-} from "@markartland/shared/operationNode";
+} from "@muvka/shared/operationNode";
 import { z } from "zod";
 
 // ── 准入输入 schema ────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@
  * 边界：只删本集（按 objectKind + objectId 定位）的自动快照，不碰其他对象类别与命名快照。
  * {@link EPISODE_AUTOMATIC_SNAPSHOT_LIMIT} 是默认上限，revisions 路由把它报给前端。
  */
-import { type MarkArtLandDb, versionSnapshots } from "@markartland/db";
+import { type MuvkaDb, versionSnapshots } from "@muvka/db";
 import { and, asc, eq } from "drizzle-orm";
 import { episodeRevisionObjectKind } from "./episodeRevisionSerializer";
 
@@ -21,7 +21,7 @@ export const EPISODE_AUTOMATIC_SNAPSHOT_LIMIT = 50;
  * @throws {RangeError} `keepAutomatic` 不是非负整数时——这是配置值，非法就直接失败。
  */
 export function pruneEpisodeRevisionSnapshots(
-  db: Pick<MarkArtLandDb, "select" | "delete">,
+  db: Pick<MuvkaDb, "select" | "delete">,
   projectId: string,
   episodeId: string,
   keepAutomatic = EPISODE_AUTOMATIC_SNAPSHOT_LIMIT,

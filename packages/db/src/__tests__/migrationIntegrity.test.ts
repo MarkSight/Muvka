@@ -13,13 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  type MarkArtLandDb,
-  createDb,
-  ensureSecuritySchema,
-  projects,
-  runMigrations,
-} from "../index.js";
+import { type MuvkaDb, createDb, ensureSecuritySchema, projects, runMigrations } from "../index.js";
 import {
   ensureOperationNodeSchema,
   ensurePersonalProviderSchema,
@@ -62,7 +56,7 @@ function loadJournal(): Journal {
 }
 
 function migrationsBefore(tagSuffix: string): string {
-  const folder = mkdtempSync(join(tmpdir(), "markartland-migration-fixture-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-migration-fixture-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   const journal = loadJournal();
@@ -91,7 +85,7 @@ afterEach(() => {
  * 内联 UNIQUE 约束在 SQLite 里落地为自动索引，所以「键已被约束覆盖、却又补了第二个
  * 具名索引」的调和会在这里显示成 2 而不是 1——这正是 0009 调和必须避开的重复唯一约束。
  */
-function uniqueIndexCount(db: MarkArtLandDb, table: string, columns: readonly string[]): number {
+function uniqueIndexCount(db: MuvkaDb, table: string, columns: readonly string[]): number {
   const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
     name: string;
     unique: number;

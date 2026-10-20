@@ -1,34 +1,42 @@
 /**
- * 分镜规划警示的库装配（D-319 / D-322 最小形态）：读一集已落库的分镜行，交给只读校验器，返回警示。
- *
- * 数据通道：`storyboards.video_desc`（原始 JSON，不经 schema 默认值，才查得出缺键）+ 首帧参考
- * （`storyboard_assets` 里的角色资产）+ 项目单集目标时长 + 分集剧本字数 → `validateStoryboardPlan`。
- * 边界：只读；现算不落库——警示是分镜的派生结论，存下来只会过期。写库路径（agent 的分镜写入工具）
- * 与制作页读取路径都调这一个函数。
- * 局限：场景光照变体（`lighting_variant_missing`）需要场景资产的变体事实，目前没有可读来源，这里不传 `scene`，
- * 该项不会产出；资产的变体模型落地后再接。
+ * 分镜规划检查的只读装配 owner：已存分镜展示与生成候选提交使用同一个校验器。
+ * 候选只在内存合并；写入事务在删除旧内容之前调用，失败不能留下初稿或媒体副作用。
+ * 场景光照变体尚无完整读取来源，因此仍不传 scene，不虚构该项检查能力。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
+  derivedAssets,
   projects,
   scriptEpisodes,
   storyboardAssets,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
+import { normalizeStoryboardInput, resolveStoryboardAssetRefs } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   type PlanShot,
   type StoryboardPlanFinding,
+  type StoryboardPlanFindingCode,
   validateStoryboardPlan,
 } from "./storyboardPlanValidator";
+import { assetMentionCatalog, rowCarriesAssetRefs } from "./storyboardWrite";
 import { loadAudioRoster } from "./trackAudioPlan";
+
+type PlanRow = {
+  id: string;
+  sceneNo: number;
+  order: number;
+  durationSec: number;
+  visualPrompt: string;
+  videoDesc: unknown;
+};
+type Reference = { assetId: string; assetKind: string };
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** 缺键或非字符串视为缺失（`undefined`），空串保留——校验器据此区分「没写」与「写了空」。 */
 function optionalText(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
@@ -50,13 +58,13 @@ function dialogueOf(value: unknown): PlanShot["dialogue"] {
   });
 }
 
-/** 对一集分镜做只读校验；集内没有分镜返回空数组。 */
-export function collectStoryboardPlanFindings(
-  db: MarkArtLandDb,
+/** 项目与分集双重隔离的现有镜头快照；候选合并不改这份数据。 */
+function episodeRows(
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   scriptEpisodeId: string,
-): StoryboardPlanFinding[] {
-  const rows = db
+): PlanRow[] {
+  return db
     .select()
     .from(storyboards)
     .where(
@@ -64,19 +72,18 @@ export function collectStoryboardPlanFindings(
     )
     .orderBy(asc(storyboards.sceneNo), asc(storyboards.order))
     .all();
-  if (rows.length === 0) return [];
+}
 
-  const referenced = new Map<string, string[]>();
-  const characterIds = new Set(
-    db
-      .select({ id: assets.id })
-      .from(assets)
-      .where(and(eq(assets.projectId, projectId), eq(assets.type, "character")))
-      .all()
-      .map((asset) => asset.id),
-  );
+/** 只读本集镜头的实际挂接，保留引用类型以区分底资产与衍生资产。 */
+function episodeReferences(
+  db: Pick<MuvkaDb, "select">,
+  projectId: string,
+  rows: readonly PlanRow[],
+) {
+  const refs = new Map<string, Reference[]>();
+  if (rows.length === 0) return refs;
   for (const link of db
-    .select({ storyboardId: storyboardAssets.storyboardId, assetId: storyboardAssets.assetId })
+    .select()
     .from(storyboardAssets)
     .where(
       and(
@@ -89,33 +96,73 @@ export function collectStoryboardPlanFindings(
     )
     .orderBy(asc(storyboardAssets.order))
     .all()) {
-    if (!characterIds.has(link.assetId)) continue;
-    referenced.set(link.storyboardId, [...(referenced.get(link.storyboardId) ?? []), link.assetId]);
+    refs.set(link.storyboardId, [...(refs.get(link.storyboardId) ?? []), link]);
   }
+  return refs;
+}
 
-  const shots: PlanShot[] = rows.map((row, index) => {
-    const desc = (row.videoDesc ?? {}) as Record<string, unknown>;
-    const continuity = (desc.continuityState ?? {}) as Record<string, unknown>;
-    return {
-      id: row.id,
-      order: index,
-      sceneKey: String(row.sceneNo),
-      durationSec: row.durationSec,
-      shotSize: optionalText(desc.shotSize),
-      cameraMovement: optionalText(desc.cameraMovement),
-      lighting: optionalText(desc.lighting),
-      cameraPosition: optionalText(desc.cameraPosition),
-      visual: text(desc.visual) || row.visualPrompt,
-      characterAction: text(desc.characterAction),
-      dialogue: dialogueOf(desc.dialogue),
-      referencedAssetIds: referenced.get(row.id) ?? [],
-      timeOfDay: optionalText(continuity.timeOfDay),
-      weather: optionalText(continuity.weather),
-    };
-  });
+/** 衍生角色引用在审计中归到父角色；不改变实际挂接的有效资产。 */
+function characterReferenceResolver(db: Pick<MuvkaDb, "select">, projectId: string) {
+  const characters = new Set(
+    db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.type, "character")))
+      .all()
+      .map((asset) => asset.id),
+  );
+  const bases = new Map(
+    db
+      .select({ id: derivedAssets.id, baseAssetId: derivedAssets.baseAssetId })
+      .from(derivedAssets)
+      .where(eq(derivedAssets.projectId, projectId))
+      .all()
+      .map((asset) => [asset.id, asset.baseAssetId]),
+  );
+  return (refs: readonly Reference[]) => [
+    ...new Set(
+      refs.flatMap((ref) => {
+        const id = ref.assetKind === "derived_asset" ? bases.get(ref.assetId) : ref.assetId;
+        return id && characters.has(id) ? [id] : [];
+      }),
+    ),
+  ];
+}
 
-  const episodeRow = db
-    .select({ content: scriptEpisodes.content })
+/** 两个消费面共用事实装配与规则阈值，防止提交通过后页面再报同一问题。 */
+function checkRows(
+  db: Pick<MuvkaDb, "select">,
+  projectId: string,
+  scriptEpisodeId: string,
+  rows: readonly PlanRow[],
+  references: ReadonlyMap<string, Reference[]>,
+): StoryboardPlanFinding[] {
+  if (rows.length === 0) return [];
+  const characterIds = characterReferenceResolver(db, projectId);
+  const shots: PlanShot[] = [...rows]
+    .sort((a, b) => a.sceneNo - b.sceneNo || a.order - b.order)
+    .map((row, order) => {
+      const desc = (row.videoDesc ?? {}) as Record<string, unknown>;
+      const continuity = (desc.continuityState ?? {}) as Record<string, unknown>;
+      return {
+        id: row.id,
+        order,
+        sceneKey: String(row.sceneNo),
+        durationSec: row.durationSec,
+        shotSize: optionalText(desc.shotSize),
+        cameraMovement: optionalText(desc.cameraMovement),
+        lighting: optionalText(desc.lighting),
+        cameraPosition: optionalText(desc.cameraPosition),
+        visual: text(desc.visual) || row.visualPrompt,
+        characterAction: text(desc.characterAction),
+        dialogue: dialogueOf(desc.dialogue),
+        referencedAssetIds: characterIds(references.get(row.id) ?? []),
+        timeOfDay: optionalText(continuity.timeOfDay),
+        weather: optionalText(continuity.weather),
+      };
+    });
+  const episode = db
+    .select({ id: scriptEpisodes.id })
     .from(scriptEpisodes)
     .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)))
     .get();
@@ -124,12 +171,91 @@ export function collectStoryboardPlanFindings(
     .from(projects)
     .where(eq(projects.id, projectId))
     .get()?.durationSec;
-
   return validateStoryboardPlan({
     shots,
-    roster: loadAudioRoster(db, projectId),
-    ...(episodeRow && durationSec
-      ? { episode: { scriptChars: episodeRow.content.length, durationSec } }
-      : {}),
+    roster: loadAudioRoster(db as MuvkaDb, projectId),
+    ...(episode && durationSec ? { episode: { durationSec } } : {}),
   });
+}
+
+/** 读取本集现状供页面审计；只读，不改历史分镜。 */
+export function collectStoryboardPlanFindings(
+  db: Pick<MuvkaDb, "select">,
+  projectId: string,
+  scriptEpisodeId: string,
+): StoryboardPlanFinding[] {
+  const rows = episodeRows(db, projectId, scriptEpisodeId);
+  return checkRows(db, projectId, scriptEpisodeId, rows, episodeReferences(db, projectId, rows));
+}
+
+/**
+ * 检查候选写入后的全集；调用方先校验结构化引用。rows 已经过宿主入口归一化。
+ * 新行使用 rows[index] 标识，让模型能定位本次参数；定向更新保留其它镜头与未声明的引用。
+ * 所有读取都按 projectId 收窄，无写入、副作用或模型调用。
+ */
+export function collectCandidateStoryboardPlanFindings(
+  db: Pick<MuvkaDb, "select">,
+  projectId: string,
+  scriptEpisodeId: string,
+  rows: readonly Record<string, unknown>[],
+  replace: boolean,
+): StoryboardPlanFinding[] {
+  const existing = episodeRows(db, projectId, scriptEpisodeId);
+  const references = episodeReferences(db, projectId, existing);
+  const catalog = assetMentionCatalog(db as MuvkaDb, projectId);
+  let proposed: (PlanRow & { writeId: string })[] = replace
+    ? []
+    : existing.map((row) => ({ ...row, writeId: row.id }));
+  for (const [index, row] of rows.entries()) {
+    const normalized = normalizeStoryboardInput(row, index);
+    const previous =
+      (typeof row.id === "string" ? proposed.find((item) => item.writeId === row.id) : undefined) ??
+      proposed.find(
+        (item) => item.sceneNo === normalized.sceneNo && item.order === normalized.order,
+      );
+    const id = `rows[${index}]`;
+    references.set(
+      id,
+      rowCarriesAssetRefs(row)
+        ? resolveStoryboardAssetRefs(row, catalog).refs
+        : previous
+          ? (references.get(previous.id) ?? [])
+          : [],
+    );
+    proposed = proposed.filter((item) => item.id !== previous?.id);
+    proposed.push({
+      ...normalized,
+      id,
+      writeId: previous?.writeId ?? (typeof row.id === "string" ? row.id : id),
+    });
+  }
+  return checkRows(db, projectId, scriptEpisodeId, proposed, references);
+}
+
+const REPAIR_INSTRUCTIONS: Record<StoryboardPlanFindingCode, string> = {
+  dialogue_overflow:
+    "Fit every line and its pauses into this shot: split at dialogue boundaries or adjust duration within the episode target. Preserve all dialogue.",
+  speaker_not_referenced:
+    "Bind each on-screen speaker to an existing character or its effective variant. Never invent asset IDs.",
+  static_run:
+    "Revise this repeated shot run to implement the scene's intended framing and camera rhythm.",
+  no_reverse_shot:
+    "Plan actual reverse-shot or over-the-shoulder dialogue coverage, and describe the camera positions and consistent screen directions.",
+  text_as_content:
+    "Convey the information through filmable action or planned post-production graphics; do not ask the image model to draw readable text.",
+  schema_incomplete: "Supply all missing required camera fields using the declared schema.",
+  script_density:
+    "Fit plannedDurationMs and dialogueNeedMs within durationSec. Reallocate or split shots while preserving all dialogue and the project target; if the source cannot fit, report the conflict without claiming completion.",
+  lighting_variant_missing:
+    "Use an existing scene variant matching the shot's time and weather; do not invent references.",
+};
+
+/** 反馈保留机器码和计算证据，模型不必从界面短文猜测修改位置。 */
+export function storyboardPlanRepairHints(findings: readonly StoryboardPlanFinding[]) {
+  return findings.map((finding) => ({
+    code: finding.code,
+    paths: finding.shotIds.length ? finding.shotIds : ["episode"],
+    message: REPAIR_INSTRUCTIONS[finding.code],
+    evidence: finding.detail,
+  }));
 }

@@ -16,7 +16,7 @@
  */
 
 import { api } from "@/lib/api";
-import type { TaskState, TaskType } from "@markartland/shared";
+import type { TaskState, TaskType } from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 

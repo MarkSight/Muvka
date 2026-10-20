@@ -1,4 +1,4 @@
-import type { ProviderDef } from "@markartland/shared";
+import type { ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { ttsVoiceModesFor } from "./catalogVoiceModes";
 

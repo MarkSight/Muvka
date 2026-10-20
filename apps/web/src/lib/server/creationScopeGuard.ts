@@ -7,8 +7,8 @@
  * - 伪造或悬空的 scopeId 同样读作不存在（统一 404）。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
-import { creationScopes } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
+import { creationScopes } from "@muvka/db";
 
 /**
  * 守卫结果。拒绝原因目前只有 `not_found`——私密越权、跨用户、已删除项目都返回它，统一成 404；
@@ -30,7 +30,7 @@ export type CreationScopeGuardResult =
  * 让越权与「不存在」在外部看来一样。只读，不改数据。
  */
 export function assertCreationScopeAccess(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   scopeId: string,
 ): CreationScopeGuardResult {
@@ -66,7 +66,7 @@ export function assertCreationScopeAccess(
  * `not_found`（此时作用域尚未建立）。
  */
 export function resolveProjectCreationScopeForUser(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   projectId: string,
 ): CreationScopeGuardResult {

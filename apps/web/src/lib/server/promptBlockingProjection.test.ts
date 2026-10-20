@@ -1,4 +1,4 @@
-import type { StoryboardBlocking } from "@markartland/shared";
+import type { StoryboardBlocking } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { mergeCameraDirectives, projectBlockingToPromptText } from "./promptBlockingProjection";
 

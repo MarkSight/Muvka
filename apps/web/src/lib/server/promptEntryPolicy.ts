@@ -11,7 +11,7 @@
  * 边界：本模块不读库、不解析模型、不调 LLM，只做字段判定；`isSnapshotAuthorized` 只查字段是否非空，
  * 不比对 `canonicalHash` 的内容，也不校验快照与计划是否一致。
  */
-import type { GenerationSnapshot } from "@markartland/shared";
+import type { GenerationSnapshot } from "@muvka/shared";
 
 // ── 快照授权（production_v1） ────────────────────────────────────────────
 

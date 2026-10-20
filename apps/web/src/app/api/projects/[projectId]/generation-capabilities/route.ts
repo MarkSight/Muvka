@@ -14,8 +14,8 @@ import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { resolveOwnerIdForProject } from "@/lib/server/providerConfigResolution";
 import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
-import { PromptTargetKind } from "@markartland/shared";
-import type { ModelDef, ProviderDef } from "@markartland/shared";
+import { PromptTargetKind } from "@muvka/shared";
+import type { ModelDef, ProviderDef } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /** 提示词目标类别 → 解析默认模型时用的能力类别；图像类目标都看图像模型。 */

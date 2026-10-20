@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import type { LlmClient, LlmResponse } from "@markartland/agent";
-import { type MarkArtLandDb, createDb, runMigrations, users } from "@markartland/db";
+import type { LlmClient, LlmResponse } from "@muvka/agent";
+import { type MuvkaDb, createDb, runMigrations, users } from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { generateThreadTitle, scheduleThreadTitleGeneration } from "../../creationThreadTitle";
 import {
@@ -18,13 +18,13 @@ const DRIZZLE_DIR = fileURLToPath(
 /** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedUser(db: MarkArtLandDb): void {
+function seedUser(db: MuvkaDb): void {
   db.insert(users)
     .values([{ id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 }])
     .run();
@@ -58,7 +58,7 @@ function scriptedClient(
 }
 
 async function titleOf(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   threadId: string,
 ): Promise<{ title: string; titleSource: string }> {
   const thread = getCreationThreadForUser(db, "usr_1", threadId);

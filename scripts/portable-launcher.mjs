@@ -114,11 +114,11 @@ export function assertPortableTrial(dataRoot, now = new Date()) {
 }
 
 /**
- * 定位应用根目录：优先 `MARKARTLAND_PORTABLE_APP_ROOT`（`runtime/boot.cjs` 启动时设置为包内 app 目录），
+ * 定位应用根目录：优先 `MUVKA_PORTABLE_APP_ROOT`（`runtime/boot.cjs` 启动时设置为包内 app 目录），
  * 否则按「本脚本在 `<appRoot>/scripts` 下」回推一层，便于在仓库里直接运行。
  */
 function resolveApplicationRoot() {
-  const configured = process.env.MARKARTLAND_PORTABLE_APP_ROOT;
+  const configured = process.env.MUVKA_PORTABLE_APP_ROOT;
   if (configured) return resolve(configured);
   return resolve(dirname(fileURLToPath(import.meta.url)), "..");
 }
@@ -140,7 +140,7 @@ function openSystemBrowser(url) {
  * 便携包的主流程：校验试用 → 复用或启动运行时 → 打开浏览器，然后守着子进程直到退出。
  *
  * `runtime-host.mjs` 从包里动态 import（不是仓库依赖），并通过环境变量告诉它用包内自带的 node 与
- * `apps/web` 目录，Data Root 沿用宿主布局（试用状态就读这里）。`MARKARTLAND_NO_BROWSER=1` 时不
+ * `apps/web` 目录，Data Root 沿用宿主布局（试用状态就读这里）。`MUVKA_NO_BROWSER=1` 时不
  * 开浏览器，供自动化与无桌面环境使用。复用已有服务时 `child` 为 null，立即返回不守着。
  * 收到 SIGINT/SIGTERM 先停运行时再退出；正常退出路径返回运行实例。
  */
@@ -151,15 +151,15 @@ export async function runPortableLauncher({ appRoot = resolveApplicationRoot() }
     root: appRoot,
     env: {
       ...process.env,
-      MARKARTLAND_RUNTIME_NODE: process.execPath,
-      MARKARTLAND_RUNTIME_WEB_DIR: join(appRoot, "apps", "web"),
+      MUVKA_RUNTIME_NODE: process.execPath,
+      MUVKA_RUNTIME_WEB_DIR: join(appRoot, "apps", "web"),
     },
   });
   assertPortableTrial(layout.dataRoot);
   const instance = await runtimeModule.acquireRuntimeInstance(layout);
   const runtime = await runtimeModule.startRuntime(layout, instance);
-  console.log(`MARKARTLAND_READY ${runtime.origin}`);
-  if (process.env.MARKARTLAND_NO_BROWSER !== "1") openSystemBrowser(runtime.origin);
+  console.log(`MUVKA_READY ${runtime.origin}`);
+  if (process.env.MUVKA_NO_BROWSER !== "1") openSystemBrowser(runtime.origin);
   if (!runtime.child) return runtime;
   const cleanup = () => runtimeModule.stopRuntime(runtime, "portable_launcher_exit");
   process.once("SIGINT", () => cleanup().finally(() => process.exit(0)));

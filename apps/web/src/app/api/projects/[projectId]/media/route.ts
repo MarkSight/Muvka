@@ -18,7 +18,7 @@ import { requireProject } from "@/lib/server/guard";
 import { canReadProjectMediaRef, parseSingleByteRangeHeader } from "@/lib/server/mediaPathPolicy";
 import { measured, measuredAsync } from "@/lib/server/perf";
 import { allowedMediaRoots } from "@/lib/server/storage";
-import { materializeForProvider, toDataRef } from "@markartland/db";
+import { materializeForProvider, toDataRef } from "@muvka/db";
 import { NextResponse } from "next/server";
 
 /** 扩展名 → MIME，按小写扩展名匹配；未列出的扩展名回退 `application/octet-stream`。 */
@@ -47,7 +47,7 @@ const CONTENT_TYPES: Record<string, string> = {
  * `Content-Range: bytes *\/size`）。空文件单独回 200 加 `Content-Length: 0`，不进流。
  * 错误：403 `forbidden`（越界、不是 Data Root 引用、属于别的项目）、404 `not_found`（路径解析失败或
  * 文件不存在）。
- * 副作用：无；只读。`measured*` 只是性能采样，默认不输出（`MARKARTLAND_PERF_LOG=1` 才打印）。
+ * 副作用：无；只读。`measured*` 只是性能采样，默认不输出（`MUVKA_PERF_LOG=1` 才打印）。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;

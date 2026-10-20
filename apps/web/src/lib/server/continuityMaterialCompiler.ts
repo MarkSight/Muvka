@@ -15,14 +15,14 @@
  */
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   mediaCandidates,
   storyboards,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type MaterialManifest,
   type MaterialRef,
@@ -32,7 +32,7 @@ import {
   productionError,
   productionOk,
   validateMaterialManifest,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, asc, eq } from "drizzle-orm";
 import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import {
@@ -192,7 +192,7 @@ function validateCompiled(
  * 位置为空返回 `null`，由调用方按「素材不可用」处理。查询都带 `projectId`，跨项目行查不到。
  */
 function assetTargetLocation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: Extract<ContinuityMaterialTarget, { kind: "asset" | "derived_asset" }>,
   candidateId: string | undefined,
@@ -242,7 +242,7 @@ function assetTargetLocation(
  * `slice` 只承载目标身份与生成模式，是提供给 provider 的最小计划切片，不含 shot/fact 集合。
  */
 function compileAssetTarget(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileContinuityMaterialInput,
   target: Extract<ContinuityMaterialTarget, { kind: "asset" | "derived_asset" }>,
 ): ProductionResult<CompiledContinuityMaterials> {
@@ -290,11 +290,7 @@ function compileAssetTarget(
  * 分镜目标的计划切片：goal 取 `visualPrompt`，为空时回落 `videoDesc.visual`，再为空用行 id 兜底。
  * 行不属于本项目或不存在时返回 `null`（调用方按 `invalid_input` 处理），不抛错。
  */
-function storyboardSlice(
-  db: MarkArtLandDb,
-  projectId: string,
-  storyboardId: string,
-): PlanSlice | null {
+function storyboardSlice(db: MuvkaDb, projectId: string, storyboardId: string): PlanSlice | null {
   const row = db
     .select({ visualPrompt: storyboards.visualPrompt, videoDesc: storyboards.videoDesc })
     .from(storyboards)
@@ -316,7 +312,7 @@ function storyboardSlice(
  * 轨道目标的计划切片：goal 取轨道 prompt，`shotIds` 按 `video_track_storyboards.order` 收集成员分镜。
  * 行不属于本项目或不存在时返回 `null`，不抛错。
  */
-function trackSlice(db: MarkArtLandDb, projectId: string, trackId: string): PlanSlice | null {
+function trackSlice(db: MuvkaDb, projectId: string, trackId: string): PlanSlice | null {
   const track = db
     .select({ prompt: videoTracks.prompt })
     .from(videoTracks)
@@ -353,7 +349,7 @@ function trackSlice(db: MarkArtLandDb, projectId: string, trackId: string): Plan
  * 失败一律是 `ProductionResult` 的失败项，不抛异常；只读，可重复调用且结果稳定。
  */
 export function compileContinuityMaterials(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CompileContinuityMaterialInput,
 ): ProductionResult<CompiledContinuityMaterials> {
   const { target } = input;

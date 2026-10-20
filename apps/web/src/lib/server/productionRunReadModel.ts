@@ -10,9 +10,9 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现
  * 表写入的调用形态。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import { productionBudgetEvents, productionEvents, productionRuns } from "@markartland/db";
-import { type BudgetEvent, type RunView, applyBudgetEvents } from "@markartland/shared";
+import type { MuvkaDb } from "@muvka/db";
+import { productionBudgetEvents, productionEvents, productionRuns } from "@muvka/db";
+import { type BudgetEvent, type RunView, applyBudgetEvents } from "@muvka/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { type DomainResult, domainFailure, domainSuccess } from "./dataObjects/contracts";
 
@@ -33,7 +33,7 @@ export interface RunReadModel {
  * 组装口径：已完成交付物取 `deliverable_completed` 事件里的 deliverableId，missing 是期望集减去它；
  * 待决策 id 是「请求过但没解决」的差集。
  */
-export function readRunView(db: MarkArtLandDb, runId: string): DomainResult<RunReadModel> {
+export function readRunView(db: MuvkaDb, runId: string): DomainResult<RunReadModel> {
   const run = db.select().from(productionRuns).where(eq(productionRuns.id, runId)).get();
   if (!run) return domainFailure("not_found", "run not found");
 

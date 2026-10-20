@@ -10,7 +10,7 @@
 "use client";
 
 import { keepStreamWhileVisible } from "@/lib/client/projectStreamVisibility";
-import type { ProjectChange } from "@markartland/shared";
+import type { ProjectChange } from "@muvka/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";

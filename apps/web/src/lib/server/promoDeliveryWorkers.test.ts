@@ -7,7 +7,7 @@
  *（帧号数组，非空才被视为有证据）。
  */
 
-import { type OperationRecord, createProductionServices } from "@markartland/shared";
+import { type OperationRecord, createProductionServices } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { buildCompositeFfmpegArgs } from "./ffmpeg";
 import {

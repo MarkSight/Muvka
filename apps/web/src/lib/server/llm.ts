@@ -2,7 +2,7 @@
  * LLM 调用的统一入口：解析文本模型与凭证，挂上审计、用量、遥测与计费，再把调用交给 AI SDK 客户端。
  *
  * 数据通道：provider 配置行（按 owner 折叠层级：个人连接 → 系统连接）+ 可见 provider 定义
- * → `resolveTextLlm` / `resolveTextModelCandidate` → `AiSdkClient`（`@markartland/agent`）→ provider。
+ * → `resolveTextLlm` / `resolveTextModelCandidate` → `AiSdkClient`（`@muvka/agent`）→ provider。
  * 每次调用的用量写进 `usage` 表，完整输入输出写审计，长输出与超时另写诊断日志（`llmDiagnostics`）。
  * 调用契约（D-022）：`purpose` 缺省 `worker_text`，超时与单次输出上限取自 `DEFAULT_LLM_POLICIES[purpose]`；
  *   实际输出上限取「请求值、provider 能力位、用途上限」三者最小（`clampOutputTokens`）；
@@ -28,20 +28,15 @@ import {
   errorCodeForFinishReason,
   providerErrorAllowsRetry,
   retryDecision,
-} from "@markartland/agent";
-import {
-  type DbTransaction,
-  type MarkArtLandDb,
-  materializeForProvider,
-  modelBindings,
-} from "@markartland/db";
-import { resolveTextModel } from "@markartland/providers";
+} from "@muvka/agent";
+import { type DbTransaction, type MuvkaDb, materializeForProvider, modelBindings } from "@muvka/db";
+import { resolveTextModel } from "@muvka/providers";
 import {
   type ProviderConfig,
   type ProviderDef,
   TEXT_GENERATION_TOKEN_LIMIT,
   newId,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
@@ -195,7 +190,7 @@ export function resolveTextModelCandidate(
  * 否则抛「没有可用文本模型」的中文提示（文案直接给用户看）。
  */
 export function resolveTextLlm(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   modelName?: string | null,
 ): ResolvedText {
@@ -208,7 +203,7 @@ export function resolveTextLlm(
  * `ownerId` 可以是 null（归属未知），此时可见性等同于项目不存在，只看系统层。
  */
 export function resolveTextLlmForOwner(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
   modelName?: string | null,
 ): ResolvedText {
@@ -264,11 +259,7 @@ export function resolveTextLlmForOwner(
  * 与其让任务中心堆一排必死任务，不如在提交时就 409 给出可行动的错误。
  * 只做静态解析（连接启用状态 + 定义/模型名能对上），不发探测请求；真正的请求期失败仍归 worker。
  */
-export function textModelRefAvailable(
-  db: MarkArtLandDb,
-  projectId: string,
-  modelRef: string,
-): boolean {
+export function textModelRefAvailable(db: MuvkaDb, projectId: string, modelRef: string): boolean {
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
     ...hydrateProviderConfig(entry.config),
@@ -292,7 +283,7 @@ export function textModelRefAvailable(
  * `projectId` 用于定位项目覆盖行与解析凭证层（个人连接 → 系统回退）。
  */
 export function defaultTextModelName(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): string | undefined {
   const override = projectModelOverrideRef(db, projectId, "text");
@@ -307,7 +298,7 @@ export function defaultTextModelName(
  * 不传 ref 会静默丢掉全局默认绑定（D-004）。
  */
 export function defaultTextModelNameForOwner(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
 ): string | undefined {
   // 用户显式默认优先，且原样返回：它的连接没了就必须以 connection_unavailable 失败，
@@ -388,7 +379,7 @@ function actualTextUnits(response: LlmResponse): number | null {
  * 调用不计费）。`stream` 不接受覆盖，固定按项目解析。
  */
 export function buildRecordingLlmClient(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   source: string,
   innerOverride?: LlmClient,
@@ -701,7 +692,7 @@ function withLifecycleAudit(
  * 注入路径。`options.upload` 供测试替换上传实现。
  */
 export async function prepareProviderSkillUploadOptions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: LlmCallInput,
   resolved: ResolvedText,
   options: {

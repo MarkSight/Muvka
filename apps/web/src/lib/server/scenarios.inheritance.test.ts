@@ -1,5 +1,5 @@
-import { createDb, runMigrations } from "@markartland/db";
-import type { ScenarioConfigInput } from "@markartland/shared";
+import { createDb, runMigrations } from "@muvka/db";
+import type { ScenarioConfigInput } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { checkProviderPrerequisites, resolveInheritance, saveScenarioConfig } from "./scenarios.js";
 

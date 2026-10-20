@@ -27,12 +27,8 @@ import {
   type DiscoveredProviderModel,
   ModelDiscoveryError,
   discoverProviderModels,
-} from "@markartland/providers";
-import {
-  type ModelKind,
-  ModelKind as ModelKindSchema,
-  type ProviderDef,
-} from "@markartland/shared";
+} from "@muvka/providers";
+import { type ModelKind, ModelKind as ModelKindSchema, type ProviderDef } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 interface CatalogModel {

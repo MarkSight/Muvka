@@ -14,12 +14,12 @@
  * 本文件是 `episodeRevisionHeads` 与 `versionSnapshots` 的命令 owner，注释里不得出现调用形态的表写入。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   episodeProductionWorkspaces,
   scriptEpisodes,
   versionSnapshots,
-} from "@markartland/db";
-import { now, projectChange } from "@markartland/shared";
+} from "@muvka/db";
+import { now, projectChange } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
   episodeRevisionObjectKind,
@@ -84,7 +84,7 @@ function validNote(note: string | undefined) {
  * 版本不一致时由 `snapshotEpisodeBeforeMutation` 返回 `version_conflict`。
  */
 export function saveEpisodeRevision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   episodeId: string,
   input: { reason: Exclude<EpisodeRevisionReason, "restore">; note?: string },
@@ -238,7 +238,7 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
  * 再依次写回正文、工作区、分镜与视频轨；任一步失败抛 {@link RevisionAbort}，整笔事务回滚。
  */
 export function restoreEpisodeRevision(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   episodeId: string,
   snapshotId: string,

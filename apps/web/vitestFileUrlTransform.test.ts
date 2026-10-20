@@ -36,12 +36,12 @@ describe("Vitest repository file URL restoration", () => {
   });
 
   it("restores Windows drive /@fs/ paths without doubling the drive letter", () => {
-    const transformed = `const db = new URL("/@fs/D:/3.开发/MarkArtLand/packages/db/drizzle", ${locationOwner});`;
+    const transformed = `const db = new URL("/@fs/D:/3.开发/Muvka/packages/db/drizzle", ${locationOwner});`;
 
     // Identical on both platforms: a drive path is absolute on Windows and a
     // rooted POSIX path; both yield a single drive in the file URL.
     expect(restoreRepositoryFileUrls(transformed, webRoot)).toBe(
-      'const db = new URL("file:///D:/3.%E5%BC%80%E5%8F%91/MarkArtLand/packages/db/drizzle");',
+      'const db = new URL("file:///D:/3.%E5%BC%80%E5%8F%91/Muvka/packages/db/drizzle");',
     );
   });
 
@@ -63,15 +63,15 @@ describe("Vitest repository file URL restoration", () => {
 
   it("round-trips restored URLs back to file paths via fileURLToPath", async () => {
     const { fileURLToPath } = await import("node:url");
-    const transformed = `const db = new URL("/@fs/D:/3.开发/MarkArtLand/packages/db/drizzle", ${locationOwner});`;
+    const transformed = `const db = new URL("/@fs/D:/3.开发/Muvka/packages/db/drizzle", ${locationOwner});`;
     const restored = restoreRepositoryFileUrls(transformed, webRoot);
     const href = /new URL\("([^"]+)"\)/.exec(restored)?.[1];
 
     expect(href).toBeDefined();
     expect(fileURLToPath(href as string)).toBe(
       isWindows
-        ? "D:\\3.开发\\MarkArtLand\\packages\\db\\drizzle"
-        : "/D:/3.开发/MarkArtLand/packages/db/drizzle",
+        ? "D:\\3.开发\\Muvka\\packages\\db\\drizzle"
+        : "/D:/3.开发/Muvka/packages/db/drizzle",
     );
   });
 });

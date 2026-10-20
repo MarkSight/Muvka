@@ -14,7 +14,7 @@
  * 且「只认成功的评审记录」这条判据要留在实现里（不能只写在注释里）。
  */
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import type { QualityReadModel } from "./deliveryQualityReadModel";
 import {
   type ProjectWorkflowView,
@@ -80,7 +80,7 @@ export class WorkflowReviewGateError extends Error {
  * `evidenceTaskIds` 供审计，但不能推翻当前媒体证据。
  */
 export function evaluateProjectWorkflowReviewGates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetObjectIds: string[] = [],
   qualityReadModel?: QualityReadModel,
@@ -193,7 +193,7 @@ export function evaluateWorkflowReviewGates(
  * `workflow_review_gate_blocked`。注意它自己重新读一遍工作流视图，不接收调用方已有的视图。
  */
 export function assertProjectWorkflowReviewGates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   targetObjectIds: string[],
 ): void {

@@ -4,7 +4,7 @@
  * 与 `migrate.ts` 的 `runMigrations()` 一起在启动时调用；全部语句幂等，中断后重跑安全。
  * 这里只加表、加列，不改写既有行；结构真相在 `schema.ts`，冻结的 `drizzle/**` 不碰。
  */
-import type { MarkArtLandDb } from "./client.js";
+import type { MuvkaDb } from "./client.js";
 
 /** 一条「旧库缺失、当前读取方却需要」的列定义。 */
 interface RequiredColumn {
@@ -88,7 +88,7 @@ const REQUIRED_LEGACY_COLUMNS: readonly RequiredColumn[] = [
  * 否则老库会缺列；判据由 `migrate.ts` 计算后传入。
  */
 export function ensureLegacySchemaCompatibility(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   { repairPromoPurpose = true }: { repairPromoPurpose?: boolean } = {},
 ): void {
   const client = db.$client;
@@ -230,14 +230,14 @@ export function ensureLegacySchemaCompatibility(
 }
 
 /** sqlite_master 里是否有该表；用于跳过不存在的最小测试库。 */
-function tableExists(db: MarkArtLandDb, table: string): boolean {
+function tableExists(db: MuvkaDb, table: string): boolean {
   return Boolean(
     db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
 /** 表上是否有该列（表不存在时返回 false，由调用方先判断表）。 */
-function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
+function columnExists(db: MuvkaDb, table: string, column: string): boolean {
   const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
   return columns.some((candidate) => candidate.name === column);
 }

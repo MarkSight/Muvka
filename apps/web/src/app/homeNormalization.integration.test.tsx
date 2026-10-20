@@ -545,7 +545,7 @@ describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
 
   it("renders the app name in the top bar", () => {
     const html = renderShell();
-    expect(html).toContain("MarkArtLand");
+    expect(html).toContain("Muvka");
   });
 
   it("renders the session rail aside with aria label", () => {

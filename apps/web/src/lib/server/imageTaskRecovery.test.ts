@@ -3,7 +3,7 @@ import {
   AsyncJobGenerationFailedError,
   AsyncJobRejectedError,
   AsyncJobSubmissionUnknownError,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import { describe, expect, it } from "vitest";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import { imageTaskFailure } from "./imageTaskRecovery";

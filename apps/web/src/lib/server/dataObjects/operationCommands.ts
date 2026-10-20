@@ -22,15 +22,15 @@
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 import { createHash } from "node:crypto";
-import { operationCommandReceipts } from "@markartland/db";
+import { operationCommandReceipts } from "@muvka/db";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   operationEdges,
   operationNodeRevisions,
   projects,
   workflowDefinitions,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   NonNegativeIntSchema,
   PlanIdSchema,
@@ -38,7 +38,7 @@ import {
   newId,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   EDGE_TYPES,
   type EdgeType,
@@ -46,7 +46,7 @@ import {
   OperationEdgeConditionSchema,
   OperationEdgeSchema,
   validateOperationGraph,
-} from "@markartland/shared/operationGraph";
+} from "@muvka/shared/operationGraph";
 import {
   type DeploymentBinding,
   DeploymentBindingSchema,
@@ -63,7 +63,7 @@ import {
   isLegacyOnlyKind,
   validateNodeKindCategory,
   validatePortUniqueness,
-} from "@markartland/shared/operationNode";
+} from "@muvka/shared/operationNode";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
@@ -239,7 +239,7 @@ export const DeleteOperationInputSchema = z
 export type DeleteOperationInput = z.input<typeof DeleteOperationInputSchema>;
 
 /** 命令层实际用到的数据库能力；刻意不含删除——本模块只追加修订行，不物理删数据。 */
-type QueryDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+type QueryDb = Pick<MuvkaDb, "select" | "insert" | "update">;
 
 /** 项目存在且未进回收站（`deletedAt === 0`）；项目身份由认证入口建立，这里只校验引用归属。 */
 function projectExists(db: QueryDb, projectId: string) {
@@ -407,7 +407,7 @@ function missing() {
  * 副作用：追加一行工作流定义，`revision: 0`、`state: "draft"`。
  */
 function createWorkflowCommand(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: CreateWorkflowInput,
 ): ProductionResult<{ workflow: WorkflowDefinitionRevision; reused: boolean }> {
   const parsed = CreateWorkflowInputSchema.safeParse(input);
@@ -476,7 +476,7 @@ function createWorkflowCommand(
  * 不同、或已归档 → `stale_revision`；同 id 同内容返回已有节点（`reused: true`），不写库。
  */
 function addOperationCommand(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: AddOperationInput,
 ): ProductionResult<{ operation: OperationNode; revision: number; reused: boolean }> {
   const parsed = AddOperationInputSchema.safeParse(input);
@@ -555,7 +555,7 @@ function addOperationCommand(
  * 端口或图校验不过 → `invalid_input`；工作流或节点找不到 → `reference_unavailable`。
  */
 function updateOperationCommand(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: UpdateOperationInput,
 ): ProductionResult<{ operation: OperationNode; revision: number }> {
   const parsed = UpdateOperationInputSchema.safeParse(input);
@@ -616,7 +616,7 @@ function updateOperationCommand(
  * 已存在的同内容边原样返回，不重复写。边的 `revision` 取工作流推进后的修订号。
  */
 function linkOperationsCommand(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: LinkOperationsInput,
 ): ProductionResult<{ edge: OperationEdge }> {
   const parsed = LinkOperationsInputSchema.safeParse(input);
@@ -679,7 +679,7 @@ function linkOperationsCommand(
  * 仍被边引用的节点拒绝归档（`invalid_input`），先删边再归档。
  */
 function deleteOperationCommand(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: DeleteOperationInput,
 ): ProductionResult<{ operationId: string; revision: number }> {
   const parsed = DeleteOperationInputSchema.safeParse(input);
@@ -726,10 +726,10 @@ function deleteOperationCommand(
  * 查回执、执行命令、写回执都在同一个事务里。
  */
 function withReceipt<T>(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   command: string,
   input: { projectId: string; requestId: string },
-  execute: (db: MarkArtLandDb | DbTransaction) => ProductionResult<T>,
+  execute: (db: MuvkaDb | DbTransaction) => ProductionResult<T>,
 ): ProductionResult<T> {
   /** 递归按键名排序，让同一份入参的不同键序得到同一个哈希。 */
   const stable = (value: unknown): unknown =>
@@ -790,7 +790,7 @@ function withReceipt<T>(
  * 入参不合法返回 `invalid_input`；归属、CAS 与复用的判定见被调用命令。
  */
 export function createWorkflow(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: CreateWorkflowInput,
 ): ReturnType<typeof createWorkflowCommand> {
   const parsed = CreateWorkflowInputSchema.safeParse(input);
@@ -805,7 +805,7 @@ export function createWorkflow(
  * 入参不合法返回 `invalid_input`。
  */
 export function addOperation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: AddOperationInput,
 ): ReturnType<typeof addOperationCommand> {
   const parsed = AddOperationInputSchema.safeParse(input);
@@ -817,7 +817,7 @@ export function addOperation(
  * 更新节点的入口：先解析入参，再交给 {@link updateOperationCommand}；修订号 CAS 语义见该命令。
  */
 export function updateOperation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: UpdateOperationInput,
 ): ReturnType<typeof updateOperationCommand> {
   const parsed = UpdateOperationInputSchema.safeParse(input);
@@ -831,7 +831,7 @@ export function updateOperation(
  * 连接节点的入口：先解析入参，再交给 {@link linkOperationsCommand}；整图校验与错误码见该命令。
  */
 export function linkOperations(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: LinkOperationsInput,
 ): ReturnType<typeof linkOperationsCommand> {
   const parsed = LinkOperationsInputSchema.safeParse(input);
@@ -845,7 +845,7 @@ export function linkOperations(
  * 归档节点的入口：先解析入参，再交给 {@link deleteOperationCommand}；修订号 CAS 与边引用检查见该命令。
  */
 export function deleteOperation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: DeleteOperationInput,
 ): ReturnType<typeof deleteOperationCommand> {
   const parsed = DeleteOperationInputSchema.safeParse(input);

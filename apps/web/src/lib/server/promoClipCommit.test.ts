@@ -6,8 +6,8 @@ import {
   scriptEpisodes,
   scriptWorkspaces,
   users,
-} from "@markartland/db";
-import type { ClipBrief } from "@markartland/shared";
+} from "@muvka/db";
+import type { ClipBrief } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { commitClipPlanRow } from "./dataObjects/scriptEpisodeCommands";

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 // route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
-const { createDb, runMigrations, projects, users } = await import("@markartland/db");
+const { createDb, runMigrations, projects, users } = await import("@muvka/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
@@ -153,7 +153,7 @@ describe("POST /api/generations/validate", () => {
     ]);
 
     // 行登记后同一份草稿立即回到合法——与提交路径共享 `comfyWorkflowRowExists` 的同一结论。
-    const { comfyApiFiles } = await import("@markartland/db");
+    const { comfyApiFiles } = await import("@muvka/db");
     db.insert(comfyApiFiles)
       .values({
         id: "cwf_9dd4d011930123fe",

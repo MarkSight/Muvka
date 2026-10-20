@@ -18,16 +18,16 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   mediaCandidates,
   storyboardAssets,
   storyboards,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import type { StoryboardBlocking, VideoDesc } from "@markartland/shared";
-import { canonicalizeStoryboardReferences, newId } from "@markartland/shared";
+} from "@muvka/db";
+import type { StoryboardBlocking, VideoDesc } from "@muvka/shared";
+import { canonicalizeStoryboardReferences, newId } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { selectMediaCandidate } from "./mediaCandidates";
 
@@ -76,7 +76,7 @@ export interface StoryboardSlotInput {
  * 不自己开事务，调用方负责事务边界（`storyboardWrite.ts` 在自己的事务里调用）。
  */
 export function upsertStoryboardRowBySlot(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: StoryboardSlotInput,
 ): { id: string; created: boolean } {
   const explicit = input.id
@@ -150,7 +150,7 @@ export function upsertStoryboardRowBySlot(
  * 幂等：第二遍跑不再有可修复项（测试断言 `canonicalizedReferences` 归零）。没有关联行的行
  * 保留 `@图N` 原样，留给重新生成时再规范。
  */
-export function repairStoryboardRows(db: MarkArtLandDb): {
+export function repairStoryboardRows(db: MuvkaDb): {
   repairedPrompts: number;
   removedDuplicates: number;
   canonicalizedReferences: number;
@@ -270,7 +270,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
  * 幂等：第二次跑时已经没有 from 的候选行。同一媒体类型下两条历史行都有已选候选时，保留最新的
  * 显式选择，并让幸存分镜镜像它。
  */
-function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: string): void {
+function reparentStoryboardMediaCandidates(db: MuvkaDb, from: string, to: string): void {
   const sourceCandidates = db
     .select()
     .from(mediaCandidates)
@@ -372,7 +372,7 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
 }
 
 /** 启动维护入口：进程内只跑一次全部行修复，之后直接返回。 */
-export function ensureStoryboardRowsRepaired(db: MarkArtLandDb): void {
+export function ensureStoryboardRowsRepaired(db: MuvkaDb): void {
   if (repairedThisProcess) return;
   repairStoryboardRows(db);
   repairedThisProcess = true;

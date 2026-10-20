@@ -7,14 +7,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   projects,
   runMigrations,
   toDataRef,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { materializeMediaVersion } from "../dataObjects/mediaVersionCommands";
 import { createVoiceProfile, markVoiceProfileReady } from "../dataObjects/voiceProfileCommands";
 
@@ -24,7 +24,7 @@ export function projectContext(projectId = "prj_1") {
   return { projectId, actor: "user" as const, source: "api" as const, operationId: "op_kit" };
 }
 
-export function makeRouteKitDb(): MarkArtLandDb {
+export function makeRouteKitDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db);
   db.insert(users)
@@ -59,8 +59,8 @@ export function makeRouteKitDb(): MarkArtLandDb {
   return db;
 }
 
-/** 把占位音频字节落到 Data Root（调用方需已设置 `MARKARTLAND_DATA_DIR`）并登记成 usr_1 的音频媒体版本。 */
-export function seedAudioVersion(db: MarkArtLandDb, dataRoot: string, label: string): string {
+/** 把占位音频字节落到 Data Root（调用方需已设置 `MUVKA_DATA_DIR`）并登记成 usr_1 的音频媒体版本。 */
+export function seedAudioVersion(db: MuvkaDb, dataRoot: string, label: string): string {
   const directory = join(dataRoot, "storage", "audio");
   mkdirSync(directory, { recursive: true });
   const file = join(directory, `${label}.wav`);
@@ -77,7 +77,7 @@ export function seedAudioVersion(db: MarkArtLandDb, dataRoot: string, label: str
 }
 
 /** 播种一条草稿音色（设计来源）。 */
-export function seedDraftProfile(db: MarkArtLandDb, projectId: string, name: string) {
+export function seedDraftProfile(db: MuvkaDb, projectId: string, name: string) {
   const created = createVoiceProfile(db, projectContext(projectId), {
     name,
     sourceKind: "designed",
@@ -89,12 +89,7 @@ export function seedDraftProfile(db: MarkArtLandDb, projectId: string, name: str
 }
 
 /** 播种一条已就绪的设计音色。 */
-export function seedReadyProfile(
-  db: MarkArtLandDb,
-  dataRoot: string,
-  projectId: string,
-  name: string,
-) {
+export function seedReadyProfile(db: MuvkaDb, dataRoot: string, projectId: string, name: string) {
   const draft = seedDraftProfile(db, projectId, name);
   const ready = markVoiceProfileReady(db, projectContext(projectId), draft.id, {
     anchorMediaVersionId: seedAudioVersion(db, dataRoot, draft.id),

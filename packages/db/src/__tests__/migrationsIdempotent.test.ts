@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentSessions,
   chapters,
   createDb,
@@ -10,13 +10,13 @@ import {
   providerConfigs,
   runMigrations,
   tasks,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 
 const migrationsFolder = join(__dirname, "..", "..", "drizzle");
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsFolder);
   return db;

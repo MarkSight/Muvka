@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   deliveryGateRuns,
@@ -19,13 +19,13 @@ import {
   videoCandidates,
   videoTrackReferences,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type ContinuityKeyframeCandidate,
   type ResolveCapabilityProfileInput,
   resolveCapabilityProfile,
-} from "@markartland/providers";
-import type { AssetVisualSpec, ContinuityAuditItem } from "@markartland/shared";
+} from "@muvka/providers";
+import type { AssetVisualSpec, ContinuityAuditItem } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -54,7 +54,7 @@ import {
  * - `unavailable`：剧集读模型读不出来，永远不会变成 ready。
  *
  * 跨层：`admitContinuityGeneration` → 剧集准入 / 身份策略 / 载体计划 / 冻结 gate →
- * `@markartland/providers` 的能力解析 → 真实 sqlite（跑真实迁移）与临时 Data Root。
+ * `@muvka/providers` 的能力解析 → 真实 sqlite（跑真实迁移）与临时 Data Root。
  * 替身：无 mock；能力 profile 用显式输入构造，provider 与视觉服务都不参与。
  */
 
@@ -82,16 +82,16 @@ const SELECTED_HASH = "hash-character-canonical";
 const SNAPSHOT_REF = JSON.stringify({ canonicalHash: "snapshot-hash-1" });
 const INPUT_FINGERPRINT = "fingerprint-1";
 const fixtureDataRoot = mkdtempSync(join(tmpdir(), "continuity-admission-data-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
-process.env.MARKARTLAND_DATA_DIR = fixtureDataRoot;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
+process.env.MUVKA_DATA_DIR = fixtureDataRoot;
 
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(fixtureDataRoot, { recursive: true, force: true });
 });
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
   db.insert(users)
@@ -107,7 +107,7 @@ function makeDb(): MarkArtLandDb {
 }
 
 function seedEpisode(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
   enforcement: "off" | "warn" | "block_deterministic",
   projectId = "prj_1",
@@ -126,7 +126,7 @@ function seedEpisode(
     .run();
 }
 
-function seedMediaVersion(db: MarkArtLandDb, dataRef: string, sha256: string): void {
+function seedMediaVersion(db: MuvkaDb, dataRef: string, sha256: string): void {
   db.insert(mediaAssetVersions)
     .values({
       id: `mav_${sha256}`,
@@ -173,7 +173,7 @@ function sceneSpec(canonicalName = "Alley"): AssetVisualSpec {
 }
 
 function seedAsset(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     type: string;
@@ -207,7 +207,7 @@ function seedAsset(
 }
 
 function seedDerivedAsset(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { id: string; baseAssetId: string; imagePath?: string | null; hash?: string | null },
 ): void {
   db.insert(derivedAssets)
@@ -226,7 +226,7 @@ function seedDerivedAsset(
 }
 
 function seedStoryboard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     episodeId?: string | null;
@@ -283,7 +283,7 @@ function seedStoryboard(
 }
 
 function seedTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     episodeId?: string | null;
@@ -319,7 +319,7 @@ function seedTrack(
 }
 
 function seedSelectedMediaCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     targetKind: "asset" | "derived_asset" | "storyboard";
@@ -369,7 +369,7 @@ function gateFingerprintFor(input: {
 }
 
 function seedGateRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     candidateKind: "media_candidate" | "video_candidate";
@@ -446,7 +446,7 @@ function firstFrameOnlyProfileInput(): ResolveCapabilityProfileInput {
 }
 
 /** 场景 + 角色 + 道具：都带媒体版本、哈希与规范的 visualSpec。 */
-function seedVisualSubjects(db: MarkArtLandDb): void {
+function seedVisualSubjects(db: MuvkaDb): void {
   seedAsset(db, {
     id: "asset_scene",
     type: "scene",
@@ -473,7 +473,7 @@ function seedVisualSubjects(db: MarkArtLandDb): void {
 }
 
 function admit(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: Parameters<typeof admitContinuityGeneration>[1],
 ): ContinuityGenerationAdmissionResult {
   const result = admitContinuityGeneration(db, input);
@@ -481,7 +481,7 @@ function admit(
   return result.value;
 }
 
-function admitFailure(db: MarkArtLandDb, input: Parameters<typeof admitContinuityGeneration>[1]) {
+function admitFailure(db: MuvkaDb, input: Parameters<typeof admitContinuityGeneration>[1]) {
   const result = admitContinuityGeneration(db, input);
   if (result.ok) throw new Error("expected the admission to fail");
   return result;
@@ -1474,7 +1474,7 @@ describe("生成入口共享的 continuity admission", () => {
   });
 });
 
-function tableCounts(db: MarkArtLandDb): Record<string, number> {
+function tableCounts(db: MuvkaDb): Record<string, number> {
   return {
     tasks: db.select({ id: tasks.id }).from(tasks).all().length,
     mediaCandidates: db.select({ id: mediaCandidates.id }).from(mediaCandidates).all().length,
@@ -1484,3 +1484,42 @@ function tableCounts(db: MarkArtLandDb): Record<string, number> {
     assets: db.select({ id: assets.id }).from(assets).all().length,
   };
 }
+
+// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
+it("regression: 重跑同一视觉警告不因检查记录 id 改变而再次确认（2026-10-20）", () => {
+  const db = makeDb();
+  seedVisualSubjects(db);
+  seedSelectedMediaCandidate(db, {
+    id: "mcd_repeat",
+    targetKind: "asset",
+    targetId: "asset_char",
+    filePath: SELECTED_IMAGE,
+    snapshotRef: SNAPSHOT_REF,
+    inputFingerprint: INPUT_FINGERPRINT,
+  });
+  seedMediaVersion(db, SELECTED_IMAGE, SELECTED_HASH);
+  seedGateRun(db, {
+    id: "dgr_repeat",
+    candidateKind: "media_candidate",
+    candidateId: "mcd_repeat",
+    status: "warn",
+    filePath: SELECTED_IMAGE,
+    snapshotRef: SNAPSHOT_REF,
+    inputFingerprint: INPUT_FINGERPRINT,
+  });
+  const input = { projectId: "prj_1", target: { kind: "asset" as const, assetId: "asset_char" } };
+  const before = admit(db, input);
+  db.update(deliveryGateRuns)
+    .set({ id: "dgr_repeat_new" })
+    .where(eq(deliveryGateRuns.id, "dgr_repeat"))
+    .run();
+  const after = admit(db, input);
+  expect(after.details.confirmationFingerprint).toBe(before.details.confirmationFingerprint);
+  db.update(deliveryGateRuns)
+    .set({ status: "fail" })
+    .where(eq(deliveryGateRuns.id, "dgr_repeat_new"))
+    .run();
+  const failed = admit(db, input);
+  expect(failed.decision).toBe("blocked");
+  expect(failed.details.confirmationFingerprint).not.toBe(before.details.confirmationFingerprint);
+});

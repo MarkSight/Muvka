@@ -16,7 +16,7 @@ import {
 } from "@/lib/server/dataObjects/creativePlanCommands";
 import { requireProject } from "@/lib/server/guard";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import { PlanPatchSchema } from "@markartland/shared";
+import { PlanPatchSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

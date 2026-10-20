@@ -30,7 +30,7 @@ const {
   mediaAssetVersions,
   projects,
   users,
-} = await import("@markartland/db");
+} = await import("@muvka/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
@@ -45,7 +45,7 @@ const { materializeMediaVersion, ensureScopeMembership } = await import(
 const { createGenerationRequest } = await import(
   "@/lib/server/dataObjects/generationRequestCommands"
 );
-const { MINIMAX_GENERATION_PROFILES } = await import("@markartland/providers");
+const { MINIMAX_GENERATION_PROFILES } = await import("@muvka/providers");
 
 runMigrations(db);
 db.insert(users)

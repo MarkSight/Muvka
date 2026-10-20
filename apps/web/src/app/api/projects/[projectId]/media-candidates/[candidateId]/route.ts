@@ -9,10 +9,37 @@
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { selectMediaCandidate } from "@/lib/server/mediaCandidates";
+import { deleteMediaCandidate, selectMediaCandidate } from "@/lib/server/mediaCandidates";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 type Params = { params: Promise<{ projectId: string; candidateId: string }> };
+
+const DeleteBody = z.object({ confirmed: z.literal(true) }).strict();
+
+/**
+ * 已确认的单张图片删除：requireProject 隔离项目，DeleteBody 拒绝隐式确认。
+ * deleteMediaCandidate 的薄适配层；成功 {deleted:true}，无候选404、状态不允许409、请求无效400。
+ * 只移除候选与当前投影，不创建任务或回收媒体字节；重复删除404且无副作用。
+ */
+export async function DELETE(req: Request, ctx: Params) {
+  const { projectId, candidateId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const parsed = DeleteBody.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "invalid_body" }, { status: 400 });
+  const { db } = serverContext();
+  const result = deleteMediaCandidate(db, { projectId, candidateId });
+  if ("error" in result) {
+    return NextResponse.json(
+      { error: result.error },
+      {
+        status: result.error === "candidate_not_found" ? 404 : 409,
+      },
+    );
+  }
+  return NextResponse.json(result);
+}
 
 /**
  * 选中一个媒体候选（不需要人工确认）。

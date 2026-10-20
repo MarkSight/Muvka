@@ -9,7 +9,7 @@ import {
   videoCandidates,
   videoTrackReferences,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { upsertLastFrameReference } from "./dataObjects/trackCommands";
@@ -48,7 +48,7 @@ const operation = {
 
 describe("连贯性媒体运行时链路", () => {
   it("原子发布 EOF 回退帧，并拒绝 worker 的过期指纹", async () => {
-    const root = mkdtempSync(join(tmpdir(), "markartland-continuity-media-"));
+    const root = mkdtempSync(join(tmpdir(), "muvka-continuity-media-"));
     const db = mediaDb();
     try {
       db.insert(videoCandidates)

@@ -1,8 +1,8 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assets } from "@markartland/db";
-import type { MarkArtLandDb } from "@markartland/db";
+import { assets } from "@muvka/db";
+import type { MuvkaDb } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,11 +23,11 @@ import { GET } from "./route";
 
 const ctx = (projectId: string) => ({ params: Promise.resolve({ projectId }) });
 const dataRoot = mkdtempSync(join(tmpdir(), "mal-voice-list-"));
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 describe("GET voice-profiles", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");
@@ -87,7 +87,7 @@ describe("GET voice-profiles", () => {
 
 describe("GET voice-profiles assetId", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

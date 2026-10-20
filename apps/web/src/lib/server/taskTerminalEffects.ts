@@ -12,7 +12,7 @@
  * 边界：不写任务行本身（任务中心负责），不重试，也不生成内容。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   assets,
   chapters,
@@ -23,10 +23,10 @@ import {
   inArray,
   tasks,
   videoCandidates,
-} from "@markartland/db";
-import { type TaskType, TaskType as TaskTypeSchema, newId, now } from "@markartland/shared";
-import { ACTIVE_GENERATION_STATES, isActiveGenerationState } from "@markartland/shared/enums";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { type TaskType, TaskType as TaskTypeSchema, newId, now } from "@muvka/shared";
+import { ACTIVE_GENERATION_STATES, isActiveGenerationState } from "@muvka/shared/enums";
+import type { TaskRow } from "@muvka/tasks";
 import { updateAsset } from "./dataObjects/assetCommands";
 import {
   transitionAssetGeneration,
@@ -135,7 +135,7 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
  * 只读任务行，随后写关联对象；不写任务行、不入队新任务。
  * `failureReason` 为空时用兜底文案（任务在生成开始前就失败，没有具体原因可写）。
  */
-export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void {
+export function applyTaskTerminalEffects(db: MuvkaDb, task: TaskRow): void {
   if (task.state !== "failed" && task.state !== "cancelled") return;
   const id = task.relatedObject?.id;
   if (!id) return;
@@ -238,7 +238,7 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
 }
 
 /** 同一章节已有另一活动任务时，旧任务的终态与流错误不得覆盖它。 */
-export function hasOtherActiveChapterTask(db: MarkArtLandDb, task: TaskRow): boolean {
+export function hasOtherActiveChapterTask(db: MuvkaDb, task: TaskRow): boolean {
   const id = task.relatedObject?.id;
   if (!id || task.relatedObject?.kind !== "chapter") return false;
   return db
@@ -260,7 +260,7 @@ export function hasOtherActiveChapterTask(db: MarkArtLandDb, task: TaskRow): boo
 
 /** 只收口仍活动且未被另一任务接管的章节；迟到失败不能覆盖已保存的成功。 */
 function settleChapterTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   context: Parameters<typeof updateChapter>[1],
   failureReason: string,
@@ -298,7 +298,7 @@ function settleChapterTask(
  *（pending 时被取消、重启回收）。已是终态或不属于本任务的行不动；命令口对重复调用幂等。
  */
 function settleDeliveryAssembly(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   context: Parameters<typeof updateAsset>[1],
   outcome: "fail" | "cancel",
@@ -340,11 +340,7 @@ const ASSEMBLY_TASK_FAILED = "assembly_task_failed";
  * 清理该轨上仍在 `generating` 的候选：已经提交到远端的标成 `abandoned_pending`，
  * 交给远端恢复流程收尾（远端作业可能还在跑，不能当没提交过）；还没提交的直接丢弃。
  */
-function cleanupCancelledVideoCandidates(
-  db: MarkArtLandDb,
-  projectId: string,
-  trackId: string,
-): void {
+function cleanupCancelledVideoCandidates(db: MuvkaDb, projectId: string, trackId: string): void {
   const timestamp = now();
   const candidates = db
     .select()
@@ -376,7 +372,7 @@ function cleanupCancelledVideoCandidates(
  * 失败置 `failed`，取消置 `idle`（可以再次绑定）；已是终态的行不动，避免覆盖成功结果。
  */
 function updateActiveVoiceBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   assetId: string,
   context: Parameters<typeof updateAsset>[1],

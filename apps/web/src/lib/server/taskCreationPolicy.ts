@@ -1,20 +1,20 @@
 /**
  * Web 侧的任务创建门禁与工作流绑定解析：入队前在这里统一挡住被禁用的任务类型与错误入口。
  *
- * 边界：类型与入口的合法性判定在 `@markartland/shared` 的 `assertTaskCreatable`，本模块只做抛错适配，
+ * 边界：类型与入口的合法性判定在 `@muvka/shared` 的 `assertTaskCreatable`，本模块只做抛错适配，
  * 不复制共享层的策略枚举（`taskCreationPolicy.test.ts` 用源码断言钉住这一点）。
  * 工作流绑定按项目场景解析，解析不到不阻塞创建（`strict` 例外）。
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：不得出现共享层
  * 拒绝错误 code 的字面量（源码与注释都算）。
  */
-import { type MarkArtLandDb, eq, projects } from "@markartland/db";
+import { type MuvkaDb, eq, projects } from "@muvka/db";
 import {
   type TaskEntrypoint,
   type TaskType,
   assertTaskCreatable,
   resolveWorkflowTaskBinding,
   workflowTaskBindingCandidates,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { auditOwner } from "./audit/auditOwner";
 import { resolveProjectScenario } from "./scenarios";
 
@@ -37,7 +37,7 @@ export function assertTaskEntrypoint(type: TaskType, entrypoint: TaskEntrypoint)
  * 候选为空（场景没有对象工作流）时 strict 也不抛：老任务类型仍然可以通过。
  */
 export function resolveProjectTaskBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: {
     type: TaskType;

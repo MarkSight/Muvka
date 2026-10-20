@@ -7,9 +7,9 @@
  * 不变量：每个入队函数先过 `assertTaskEntrypoint(type, "page_route")`，再交给 `createOrReuseActive`
  * 判重（同项目 pending/running 中 type + model + relatedObject + payload 完全相同的任务会被复用）。
  */
-import { type MarkArtLandDb, storyBible } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
-import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
+import { type MuvkaDb, storyBible } from "@muvka/db";
+import { newId, now } from "@muvka/shared";
+import type { CreateTaskResult, TaskCenter, TaskRow } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { defaultModelRefForKind } from "./defaultModels";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
@@ -46,7 +46,7 @@ interface ChapterWritingTarget {
  * 需要知道这次是新建还是复用（以及是否要改状态）时用 {@link enqueueStoryBibleGenerationResult}。
  */
 export function enqueueStoryBibleGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   novel: StoryBibleNovel,
@@ -60,7 +60,7 @@ export function enqueueStoryBibleGeneration(
  * 避免把一个正在跑的任务的版本号再推高。
  */
 export function enqueueStoryBibleGenerationResult(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   novel: StoryBibleNovel,
@@ -82,7 +82,7 @@ export function enqueueStoryBibleGenerationResult(
 
 /** 入队章节大纲生成，只返回任务行；判断复用见 {@link enqueueChapterOutlineGenerationResult}。 */
 export function enqueueChapterOutlineGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   novel: ChapterOutlineNovel,
@@ -95,7 +95,7 @@ export function enqueueChapterOutlineGeneration(
  * `maxRetries: 0`：失败不自动重排——重跑会重复追加章节，重试只走用户手动入口。
  */
 export function enqueueChapterOutlineGenerationResult(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   novel: ChapterOutlineNovel,
@@ -121,7 +121,7 @@ export function enqueueChapterOutlineGenerationResult(
 
 /** 入队章节正文写作，只返回任务行；判断复用见 {@link enqueueChapterWritingResult}。 */
 export function enqueueChapterWriting(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   chapter: ChapterWritingTarget,
@@ -136,7 +136,7 @@ export function enqueueChapterWriting(
  * 是否真的自动重排还要看抛出的错误自己有没有声明可重试（瞬时错误声明，鉴权/参数错误不声明）。
  */
 export function enqueueChapterWritingResult(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   chapter: ChapterWritingTarget,
@@ -164,7 +164,7 @@ export function enqueueChapterWritingResult(
  * 把故事圣经行置为 `queued` 并递增 `version`；行不存在就新建（新行 version 从 0 起）。
  * 读改写在一个事务里完成，避免同一次点击触发两次入队时版本号互相覆盖。
  */
-function markStoryBibleQueued(db: MarkArtLandDb, projectId: string, novelId: string): void {
+function markStoryBibleQueued(db: MuvkaDb, projectId: string, novelId: string): void {
   db.transaction((tx) => {
     const existing = tx.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
     if (existing) {

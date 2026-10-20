@@ -65,10 +65,10 @@ describe("assets media preview consistency", () => {
   });
 
   it("imports shared browser-safe helpers through concrete subpaths", () => {
-    expect(source).not.toContain('from "@markartland/shared"');
+    expect(source).not.toContain('from "@muvka/shared"');
     // 2026-09-26 收敛后页面不再直接 import projectOptions；素材表画幅由投影 owner 引入，
     // 具体子路径（不走 barrel）的约定随实现迁到 owner。
-    expect(projectionOwnerSource).toContain('from "@markartland/shared/projectOptions"');
+    expect(projectionOwnerSource).toContain('from "@muvka/shared/projectOptions"');
   });
 
   it("lets generated asset images and videos open the shared lightbox", () => {

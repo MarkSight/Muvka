@@ -16,14 +16,14 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   projects,
   scriptEpisodes,
   storyboards,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { ClipBriefSchema, newId, normalizeResolution, now } from "@markartland/shared";
+} from "@muvka/db";
+import { ClipBriefSchema, newId, normalizeResolution, now } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 /**
@@ -33,7 +33,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
  * 这次没有需要新建的轨（分集没有分镜，或全部分镜都已挂接）。
  */
 export function buildEpisodeTracks(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   scriptEpisodeId: string,
 ): string[] {
@@ -140,11 +140,7 @@ export function buildEpisodeTracks(
  * `promoBatchOrchestrator` 在投影之后立刻用它兜底：投影没产出任何轨就抛
  * `promo_storyboard_tracks_missing`，让批次失败而不是继续跑空的分镜。
  */
-export function hasEpisodeTracks(
-  db: MarkArtLandDb,
-  projectId: string,
-  scriptEpisodeId: string,
-): boolean {
+export function hasEpisodeTracks(db: MuvkaDb, projectId: string, scriptEpisodeId: string): boolean {
   return (
     db
       .select({ id: videoTracks.id })

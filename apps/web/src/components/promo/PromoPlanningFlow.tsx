@@ -26,7 +26,7 @@ import { api } from "@/lib/api";
 import { useWorkspaceTaskRefresh } from "@/lib/client/workspaceTaskRefresh";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { type ClipBrief, ClipBriefSchema } from "@markartland/shared";
+import { type ClipBrief, ClipBriefSchema } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 

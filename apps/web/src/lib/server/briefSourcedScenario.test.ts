@@ -1,14 +1,14 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   projects,
   runMigrations,
   scriptEpisodes,
   scriptWorkspaces,
   users,
-} from "@markartland/db";
-import { scenarioSourceKind } from "@markartland/shared";
+} from "@muvka/db";
+import { scenarioSourceKind } from "@muvka/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   CreativeDocumentTaskError,
@@ -60,7 +60,7 @@ const BRIEF_SCENARIOS = [
   },
 ] as const;
 
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 /** 建一个带 intro 的项目并返回 id；`projectType` 决定走哪个场景。 */
 function makeProject(projectType: string, intro: string): string {

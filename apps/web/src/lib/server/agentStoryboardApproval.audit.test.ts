@@ -4,9 +4,9 @@ import {
   type ToolContext,
   buildAgentToolRegistry,
   createToolApprovalCredential,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   projects,
@@ -15,8 +15,8 @@ import {
   storyboardAssets,
   storyboards,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,7 @@ const row = {
   cameraPosition: "与角色同高，正前方",
   videoDesc: {},
 };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 let storyboardId: string;
 let requested: Parameters<NonNullable<ToolApprovalContext["request"]>>[0] | undefined;
 

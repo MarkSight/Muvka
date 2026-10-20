@@ -10,14 +10,14 @@
  *（音频绑定保留，其后是分镜图，再是资产），不得在 worker 里另写一份。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   storyboardAssets,
   storyboards,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { VideoDescSchema, newId } from "@markartland/shared";
+} from "@muvka/db";
+import { VideoDescSchema, newId } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { replaceTrackReferences } from "./dataObjects/trackCommands";
 
@@ -36,7 +36,7 @@ const REWRITABLE_KINDS = new Set(["asset", "derived_asset", "storyboard_image", 
  * `dropForeignKinds` 给提示词生成 worker 用——它本来就整体重建视觉引用，这些类别照旧被丢弃。
  */
 export function computeTrackReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackId: string,
   options: { dropForeignKinds?: boolean } = {},
@@ -127,7 +127,7 @@ export function computeTrackReferences(
  * 都视为没改，由随后的连续性准入给出权威结论。
  */
 export function syncTrackReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackId: string,
 ): { changed: boolean } {

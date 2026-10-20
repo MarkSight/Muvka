@@ -1,6 +1,6 @@
-import type { LlmCallInput, LlmClient, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmClient, LlmResponse } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   eq,
@@ -12,8 +12,8 @@ import {
   storyBible,
   tasks,
   users,
-} from "@markartland/db";
-import { readAssetVisualSpec } from "@markartland/shared";
+} from "@muvka/db";
+import { readAssetVisualSpec } from "@muvka/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createGenerationStreamRegistry } from "./generationStream";
 import { runAssetExtraction } from "./workers";
@@ -35,7 +35,7 @@ function visualSpec(
   return { version: 1, kind, canonicalName, aliases, sourceRefs: [] };
 }
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, `${process.cwd()}/../../packages/db/drizzle`);
   db.insert(users)
@@ -62,7 +62,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function insertTask(db: MarkArtLandDb, id: string) {
+function insertTask(db: MuvkaDb, id: string) {
   db.insert(tasks)
     .values({
       id,
@@ -78,7 +78,7 @@ function insertTask(db: MarkArtLandDb, id: string) {
 }
 
 describe("asset extraction worker", () => {
-  let db: MarkArtLandDb;
+  let db: MuvkaDb;
 
   beforeEach(() => {
     db = makeDb();

@@ -1,6 +1,6 @@
-import type { LlmCallInput, LlmClient, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmClient, LlmResponse } from "@muvka/agent";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   chapters,
   createDb,
   eq,
@@ -10,7 +10,7 @@ import {
   storyBible,
   tasks,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createGenerationStreamRegistry } from "./generationStream";
 import { runChapterOutlineGeneration } from "./workers";
@@ -29,7 +29,7 @@ const validOutline = JSON.stringify([
   { title: "转折", outline: "冲突升级。" },
 ]);
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, `${process.cwd()}/../../packages/db/drizzle`);
   db.insert(users)
@@ -61,7 +61,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-function insertTask(db: MarkArtLandDb) {
+function insertTask(db: MuvkaDb) {
   db.insert(tasks)
     .values({
       id: "task-outline",
@@ -78,7 +78,7 @@ function insertTask(db: MarkArtLandDb) {
 }
 
 describe("chapter outline worker", () => {
-  let db: MarkArtLandDb;
+  let db: MuvkaDb;
 
   beforeEach(() => {
     db = makeDb();

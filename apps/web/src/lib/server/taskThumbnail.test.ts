@@ -6,8 +6,8 @@ import {
   runMigrations,
   storyboards,
   videoTracks,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveTaskThumbnails } from "./taskThumbnail";
 

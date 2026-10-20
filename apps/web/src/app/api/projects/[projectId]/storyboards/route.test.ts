@@ -1,4 +1,4 @@
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ import { makeRouteKitDb } from "@/lib/server/__fixtures__/voiceSoundRouteKit";
 import { GET } from "./route";
 
 const ctx = { params: Promise.resolve({ projectId: "prj_1" }) };
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 describe("GET storyboards planFindings", () => {
   beforeEach(() => {

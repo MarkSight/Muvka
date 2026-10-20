@@ -27,14 +27,14 @@
 
 import { createHash } from "node:crypto";
 
-import type { DbTransaction, MarkArtLandDb } from "@markartland/db";
+import type { DbTransaction, MuvkaDb } from "@muvka/db";
 import {
   operationNodeRevisions,
   productionEvents,
   productionOperations,
   productionRuns,
   workflowDefinitions,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type NodeRunState,
   NonNegativeIntSchema,
@@ -43,8 +43,8 @@ import {
   type RunStatus,
   newId,
   now,
-} from "@markartland/shared";
-import { OperationEdgeSchema, detectCycle, isExecutionEdge } from "@markartland/shared";
+} from "@muvka/shared";
+import { OperationEdgeSchema, detectCycle, isExecutionEdge } from "@muvka/shared";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -78,7 +78,7 @@ const ProductionSubmissionIdentitySchema = z
   .strict();
 
 /** 提交前持久化未知标记；同操作、项目、任务及活动状态 CAS 只准入一次。 */
-export function claimProductionOperationSubmission(db: MarkArtLandDb, raw: unknown): boolean {
+export function claimProductionOperationSubmission(db: MuvkaDb, raw: unknown): boolean {
   const parsed = ProductionSubmissionIdentitySchema.safeParse(raw);
   if (!parsed.success) return false;
   const input = parsed.data;
@@ -102,7 +102,7 @@ export function claimProductionOperationSubmission(db: MarkArtLandDb, raw: unkno
 }
 
 /** 只有明确未受理才清除原未知标记；真实回执与其它任务身份不受影响。 */
-export function clearRejectedProductionSubmission(db: MarkArtLandDb, raw: unknown): boolean {
+export function clearRejectedProductionSubmission(db: MuvkaDb, raw: unknown): boolean {
   const parsed = ProductionSubmissionIdentitySchema.safeParse(raw);
   if (!parsed.success) return false;
   const input = parsed.data;
@@ -158,7 +158,7 @@ function separateNoteNodes(
  * 占位行的 `attempt` 为 0，因此不会被当成真实尝试去推进。
  */
 function registerNoteNodePlaceholders(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   runId: string,
   noteNodeIds: string[],
@@ -577,7 +577,7 @@ function outcomeToOperationState(
  * 图在启动时冻结进事件，之后不再变动，所以这里可以直接当事实来源用。
  */
 function readGraphSnapshot(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   runId: string,
 ): { nodeIds: string[]; edges: OperationEdge[] } | null {
   const event = db
@@ -599,7 +599,7 @@ function readGraphSnapshot(
  * `inputHash` 直接用操作键填充（同一运行同一节点同一尝试只会有一行），初始状态 `registered`。
  */
 function registerWorkflowNodeOperation(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   runId: string,
   nodeId: string,
@@ -631,7 +631,7 @@ function registerWorkflowNodeOperation(
  * 同一个节点有多行时取 `attempt` 最大的一行；没有记录的节点值为 `null`。
  */
 function loadNodeOperationStates(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   runId: string,
   nodeIds: string[],
 ): Map<string, { state: string; attempt: number } | null> {
@@ -713,7 +713,7 @@ function buildRunState(
  * 隔离：`context.projectId` 与命令里的 `projectId` 不一致时报 `invalid_input`。
  */
 function startWorkflowRunInTransaction(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<WorkflowRunState> {
@@ -901,7 +901,7 @@ function startWorkflowRunInTransaction(
  * `not_found` 处理，不泄露存在性。
  */
 function advanceNodeRunInTransaction(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<AdvanceNodeRunResult> {
@@ -1132,7 +1132,7 @@ function advanceNodeRunInTransaction(
  * 访问（路由层用 `requireProject` 做隔离）。
  */
 export function getWorkflowRunSummary(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: unknown,
 ): DomainResult<WorkflowRunSummary> {
   const parsed = GetWorkflowRunSummaryInputSchema.safeParse(input);
@@ -1214,7 +1214,7 @@ export function getWorkflowRunSummary(
  * 不做包装。
  */
 export function startWorkflowRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: unknown,
 ): DomainResult<WorkflowRunState> {
@@ -1241,7 +1241,7 @@ export function startWorkflowRun(
  * 回滚手法与 {@link startWorkflowRun} 相同：抛局部 Symbol 触发回滚，再把失败结果还原返回。
  */
 export function advanceNodeRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: unknown,
 ): DomainResult<AdvanceNodeRunResult> {

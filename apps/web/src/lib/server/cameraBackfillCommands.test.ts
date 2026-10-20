@@ -9,7 +9,7 @@ import {
   videoCandidates,
   videoTrackReferences,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { backfillCandidate, createTrack, replaceTrackKeyframes } from "./dataObjects/trackCommands";

@@ -2,7 +2,7 @@
  * 托管文档合并引擎（`scripts/document-merge.mjs`）与 git 合并驱动的回归守卫。
  *
  * 为什么不用源码文本断言：合并由 git 在提交流程里调用（`.gitattributes` 的
- * `merge=markartland-document` driver），只有真跑函数与真调 `git check-attr` 才能证明
+ * `merge=muvka-document` driver），只有真跑函数与真调 `git check-attr` 才能证明
  * 驱动仍被绑定在托管路径上——绑定断了合并根本不会被触发，源码断言看不出来。
  * 守护的契约：只接管 `CHANGELOG.md` 与 `docs` 下的 markdown（嵌套目录也算）；合并结果稳定、
  * 幂等、无冲突标记；driver 按 git 的 `%A` 语义就地覆写当前侧。
@@ -96,7 +96,7 @@ test("is deterministic, idempotent, and free of conflict markers", () => {
 });
 
 test("command driver overwrites the current side with merged content", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-document-driver-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-document-driver-"));
   const basePath = join(dir, "base.md");
   const currentPath = join(dir, "current.md");
   const submittedPath = join(dir, "submitted.md");
@@ -127,7 +127,7 @@ test("repository attributes bind only managed markdown paths", () => {
     { cwd: ROOT, encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /CHANGELOG\.md: merge: markartland-document/);
-  assert.match(result.stdout, /docs\/ARCHITECTURE\.md: merge: markartland-document/);
+  assert.match(result.stdout, /CHANGELOG\.md: merge: muvka-document/);
+  assert.match(result.stdout, /docs\/ARCHITECTURE\.md: merge: muvka-document/);
   assert.match(result.stdout, /README\.md: merge: unspecified/);
 });

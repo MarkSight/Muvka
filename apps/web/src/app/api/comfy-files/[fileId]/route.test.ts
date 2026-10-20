@@ -44,7 +44,7 @@ describe("server edition", () => {
 
 describe("local edition", () => {
   it("ordinary signed-in user can delete, anonymous still 401", async () => {
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
     mocks.currentUser.mockResolvedValue(ordinary);
     expect((await call()).status).toBe(200);
     mocks.currentUser.mockResolvedValue(null);

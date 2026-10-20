@@ -1,5 +1,5 @@
 /**
- * `rebaseOntoOriginMain`（`scripts/markartland.mjs`）的集成守卫：在临时仓库里跑真实 git 变基。
+ * `rebaseOntoOriginMain`（`scripts/muvka.mjs`）的集成守卫：在临时仓库里跑真实 git 变基。
  *
  * 为什么不用源码文本断言：变基行为由 git 决定，只有真仓库能验证「文档冲突自动合并后继续、
  * 代码冲突仍然报错」这条边界；伪造 git 状态反而测不到。
@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { rebaseOntoOriginMain } from "./markartland.mjs";
+import { rebaseOntoOriginMain } from "./muvka.mjs";
 
 /** 跑一条 git 命令；失败即抛错并带上输出，避免后续断言在坏仓库上给出误导性结论。 */
 function git(cwd, ...args) {
@@ -31,13 +31,13 @@ function git(cwd, ...args) {
  * 用来验证非文档冲突不被吞掉。`work` 分支在函数返回时已检出。
  */
 async function createConflictRepository({ mixed = false } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-document-rebase-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-document-rebase-"));
   git(dir, "init", "-b", "main");
   git(dir, "config", "user.name", "Merge Test");
   git(dir, "config", "user.email", "merge-test@example.invalid");
   await writeFile(
     join(dir, ".gitattributes"),
-    "* text=auto eol=lf\n/docs/**/*.md merge=markartland-document\n",
+    "* text=auto eol=lf\n/docs/**/*.md merge=muvka-document\n",
   );
   await writeFile(join(dir, "code.txt"), "base\n");
   await import("node:fs/promises").then(({ mkdir }) => mkdir(join(dir, "docs")));
@@ -97,7 +97,7 @@ test("keeps a submitted document modification when main deleted the base file", 
 });
 
 test("rebases only the new work commit when submission starts from divergent main", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "markartland-divergent-main-submit-"));
+  const dir = await mkdtemp(join(tmpdir(), "muvka-divergent-main-submit-"));
   git(dir, "init", "-b", "main");
   git(dir, "config", "user.name", "Merge Test");
   git(dir, "config", "user.email", "merge-test@example.invalid");

@@ -14,8 +14,8 @@ import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { scriptEpisodes } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { scriptEpisodes } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

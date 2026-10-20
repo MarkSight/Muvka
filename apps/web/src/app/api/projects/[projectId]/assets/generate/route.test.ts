@@ -9,13 +9,13 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+} from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import {
   type PersonalProviderDefinitionInput,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const STUDIO_T2I = `comfyui::comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;
@@ -234,6 +234,23 @@ describe("asset generation continuity admission route", () => {
     expect(modelByAsset).toEqual({ canonical: STUDIO_REF1, initial: STUDIO_T2I });
   });
 
+  // 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
+  it("regression: API 返回完整原因，确认后同一资产再次提交不再要求确认（2026-10-20）", async () => {
+    state.defaultModel = STUDIO_T2I;
+    const first = await POST(request({ assetIds: ["canonical"] }), context);
+    expect(first.status).toBe(409);
+    expect(await first.json()).toMatchObject({
+      error: "continuity_confirmation_required",
+      details: { confirmationWarnings: [expect.objectContaining({ code: "unverifiable_legacy" })] },
+    });
+    expect(state.created).toHaveLength(0);
+    expect(
+      (await POST(request({ assetIds: ["canonical"], confirmed: true }), context)).status,
+    ).toBe(200);
+    expect((await POST(request({ assetIds: ["canonical"] }), context)).status).toBe(200);
+    expect(state.created).toHaveLength(2);
+  });
+
   it("keeps legacy request bodies and defaults no-image targets to initial", async () => {
     const response = await POST(request({ assetIds: ["initial"] }), context);
     expect(response.status).toBe(200);
@@ -285,8 +302,9 @@ describe("asset generation continuity admission route", () => {
     );
     expect(unconfirmed.status).toBe(409);
     await expect(unconfirmed.json()).resolves.toMatchObject({
-      error: "replace_confirmation_required",
-      code: "replace_confirmation_required",
+      error: "continuity_confirmation_required",
+      code: "continuity_confirmation_required",
+      details: { identityPolicyFailure: "replace_confirmation_required" },
     });
     expect(state.created).toHaveLength(0);
 
@@ -328,7 +346,10 @@ describe("asset generation continuity admission route", () => {
       context,
     );
     expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ error: "selected_candidate_changed" });
+    await expect(response.json()).resolves.toMatchObject({
+      error: "continuity_confirmation_required",
+      details: { identityPolicyFailure: "selected_candidate_changed" },
+    });
     expect(state.created).toHaveLength(0);
     expect(state.transitions).toHaveLength(0);
   });
@@ -343,7 +364,8 @@ describe("asset generation continuity admission route", () => {
       assetId: "invalid",
       targetId: "invalid",
       name: "Missing visual spec",
-      code: "visual_spec_unavailable",
+      code: "continuity_confirmation_required",
+      details: { identityPolicyFailure: "visual_spec_unavailable" },
     });
     expect(state.created).toHaveLength(1);
     expect(state.created[0]).toMatchObject({ relatedObject: { kind: "asset", id: "initial" } });
@@ -354,7 +376,8 @@ describe("asset generation continuity admission route", () => {
     const response = await POST(request({ assetIds: ["invalid"] }), context);
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({
-      error: "visual_spec_unavailable",
+      error: "continuity_confirmation_required",
+      details: { identityPolicyFailure: "visual_spec_unavailable" },
       targetId: "invalid",
       failures: [{ assetId: "invalid", name: "Missing visual spec" }],
     });

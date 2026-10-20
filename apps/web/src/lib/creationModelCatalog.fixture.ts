@@ -1,11 +1,8 @@
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   DOUBAO_SEEDREAM_GENERATION_PROFILES,
-} from "@markartland/providers";
-import {
-  type GenerationCapabilityProfile,
-  projectGenerationCapabilityForUi,
-} from "@markartland/shared";
+} from "@muvka/providers";
+import { type GenerationCapabilityProfile, projectGenerationCapabilityForUi } from "@muvka/shared";
 import {
   type CreationModelAvailability,
   type CreationModelCatalogEntry,

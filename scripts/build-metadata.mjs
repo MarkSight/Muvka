@@ -1,8 +1,8 @@
 /**
  * 采集构建时的仓库身份，供启动器判断生产构建是否还能复用。
  *
- * 数据流：`scripts/next-build.mjs`（`@markartland/web` 的 `build` 脚本）在 Next 编译前调用本模块，
- * 结果写进 `.next/markartland-build.json`，启动器与 `scripts/markartland.mjs` 读取它。
+ * 数据流：`scripts/next-build.mjs`（`@muvka/web` 的 `build` 脚本）在 Next 编译前调用本模块，
+ * 结果写进 `.next/muvka-build.json`，启动器与 `scripts/muvka.mjs` 读取它。
  * 边界：只读 Git 状态，不写文件、不判断构建新鲜度，也不做路径解析。
  * 失败语义：Git 不可用或命令出错时返回 `null`；调用方不得把 `null` 当成工作区干净。
  */

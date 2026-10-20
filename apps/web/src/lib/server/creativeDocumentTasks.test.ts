@@ -3,7 +3,7 @@
  * FlowGuard 契约，以及后台技能的目标工作区。
  *
  * 跨层：任务入队与执行 → `dataObjects/creativePlanCommands` 的 envelope →
- * `flowGuardConfig` 的规则 → `@markartland/tasks` 的 TaskCenter → 真实 sqlite（跑真实迁移）。
+ * `flowGuardConfig` 的规则 → `@muvka/tasks` 的 TaskCenter → 真实 sqlite（跑真实迁移）。
  * 真实依赖：真实表与真实 TaskCenter；计划 fixture 取 `packages/shared` 的 `comicDramaPlan`。
  * 替身：只有技能 runner 由用例注入（`vi.fn`），provider 与 LLM 都不参与。
  * 时间控制：行时间戳固定为 1 或集号；等待与中断语义用显式 promise 与 AbortSignal 表达，不 sleep。
@@ -24,8 +24,8 @@ import {
   scriptWorkspaces,
   storyboards,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";

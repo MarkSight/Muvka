@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryGateRuns,
   deliveryTimelineItems,
   deliveryTimelines,
@@ -27,9 +27,9 @@ import {
   storyboards,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
-import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
 import {
@@ -108,7 +108,7 @@ export interface DeliveryTimelineWorkerRead extends DeliveryTimelineSnapshot {
 }
 
 /** 本模块用到的库能力子集，收窄是为了让测试能传轻量替身。 */
-type TimelineDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+type TimelineDb = Pick<MuvkaDb, "select" | "insert" | "update">;
 type TransactionalTimelineDb = TimelineDb & {
   transaction<T>(callback: (tx: TimelineDb) => T): T;
 };
@@ -699,7 +699,7 @@ function withPlannedAudio(
     return item;
   });
   if (!placed.every((item) => item.durationMs > 0)) return inputs;
-  const plan = planDeliveryAudio(db as unknown as MarkArtLandDb, context, placed);
+  const plan = planDeliveryAudio(db as unknown as MuvkaDb, context, placed);
   const audioByIndex = new Map<number, Record<string, unknown>>();
   keyed.forEach((entry, position) => {
     const freeze = plan.freezes[position];

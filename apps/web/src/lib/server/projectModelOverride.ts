@@ -17,8 +17,8 @@
  *   写入口校验三件事：定义对该项目 owner 可见、连接在该 owner 生效层已启用、模型在连接上合法
  *   （与 {@link setPersonalModelDefault} 同一判定，`modelSelectableOnConnection` 共用）。
  */
-import { type DbTransaction, type MarkArtLandDb, modelBindings } from "@markartland/db";
-import { type ModelKind, newId } from "@markartland/shared";
+import { type DbTransaction, type MuvkaDb, modelBindings } from "@muvka/db";
+import { type ModelKind, newId } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { encodeModelRef } from "./modelRef";
 import { modelSelectableOnConnection } from "./personalModels";
@@ -49,7 +49,7 @@ export class ProjectModelOverrideError extends Error {
 
 /** 读项目某类模型的显式覆盖；没有行返回 null（调用方继续走全局链）。 */
 export function projectModelOverride(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): ProjectModelOverride | null {
@@ -70,7 +70,7 @@ export function projectModelOverride(
 
 /** 项目覆盖的 ref（`providerId::modelName`）形态；没有覆盖返回 null。 */
 export function projectModelOverrideRef(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): string | null {
@@ -80,7 +80,7 @@ export function projectModelOverrideRef(
 
 /** 覆盖（或替换）项目某类模型的显式选择；同 `(projectId, kind, slot)` 上一行，重复提交幂等。 */
 export function setProjectModelOverride(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   input: { kind: ModelKind; providerId: string; modelName: string },
 ): void {
@@ -129,11 +129,7 @@ export function setProjectModelOverride(
 }
 
 /** 清除项目某类模型的显式覆盖，之后该项目回到全局解析链。幂等，没设过也是空操作。 */
-export function clearProjectModelOverride(
-  db: MarkArtLandDb,
-  projectId: string,
-  kind: ModelKind,
-): void {
+export function clearProjectModelOverride(db: MuvkaDb, projectId: string, kind: ModelKind): void {
   db.delete(modelBindings)
     .where(
       and(

@@ -7,7 +7,7 @@
  */
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { sep } from "node:path";
-import { materializeForProvider, toDataRef } from "@markartland/db";
+import { materializeForProvider, toDataRef } from "@muvka/db";
 import { isProjectMediaRef } from "./mediaPathPolicy";
 
 /** 通过闸门的媒体文件：`path` 是 realpath 后的宿主绝对路径，`size`/`mtimeMs` 供 Range 与缓存头使用。 */

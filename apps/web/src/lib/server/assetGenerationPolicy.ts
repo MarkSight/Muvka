@@ -17,7 +17,7 @@ import {
   canonicalJsonStringify,
   readAssetVisualSpec,
   validateMaterialManifest,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 生成模式：首次生成、保留身份（以现有形象为参考）、替换身份（重做形象）。 */
 export type AssetGenerationMode = "initial" | "preserve_identity" | "replace_identity";

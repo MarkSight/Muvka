@@ -17,7 +17,7 @@ import {
   scriptEpisodeAssets,
   scriptEpisodes,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { splitEpisodeAssetIds } from "../../../../p/[projectId]/assets/assetDefaultVisibilityModel";
 

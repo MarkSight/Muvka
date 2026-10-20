@@ -13,14 +13,14 @@
 
 import { basename, extname } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   chapters,
   derivedAssets,
   episodeProductionWorkspaces,
   scriptEpisodes,
   scriptWorkspaces,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, desc, eq, like } from "drizzle-orm";
 
 /** 一个被引用素材的图片文件引用；`localRef` 是 Data Root 引用，不是宿主路径。 */
@@ -50,7 +50,7 @@ const MENTION_CONTENT_LIMIT = 6000;
  * 但正文块按出现顺序各留一份。
  */
 export function resolveAgentMentionReferences(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   content: string,
 ): AgentMentionReferences {
@@ -85,7 +85,7 @@ export function resolveAgentMentionReferences(
  * 制作工作区（同名取最近更新的一个）——它们是三类不同的工作区，名字可能撞车，所以按这个顺序定优先级。
  */
 function lookupMention(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   kind: string,
   name: string,
@@ -137,7 +137,7 @@ function lookupMention(
  * 否则按名称模糊匹配取第一行。正文只用描述与提示词，不注入图片字节。
  */
 function lookupAssetMention(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   nameOrId: string,
 ): { body: string; files: AgentMentionFileRef[] } | null {

@@ -9,8 +9,8 @@
 import { serverContext } from "@/lib/server/context";
 import { promoteDerivedAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { assets, derivedAssets } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { assets, derivedAssets } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 

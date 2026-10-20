@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -34,7 +34,7 @@ const put = (projectId: string, body: unknown) =>
     }),
     ctx(projectId),
   );
-let db: MarkArtLandDb;
+let db: MuvkaDb;
 
 function register(projectId: string, layer: "ambient" | "music", label: string) {
   const result = registerSoundEntry(db, projectContext(projectId), {
@@ -50,7 +50,7 @@ function register(projectId: string, layer: "ambient" | "music", label: string) 
 
 describe("PUT sound-choices", () => {
   beforeEach(() => {
-    process.env.MARKARTLAND_DATA_DIR = dataRoot;
+    process.env.MUVKA_DATA_DIR = dataRoot;
     db = makeRouteKitDb();
     mocks.holder.db = db;
     mocks.currentUserId.mockResolvedValue("usr_1");

@@ -20,7 +20,7 @@ import {
   type QualityEvidence,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { DeliveryMediaFacts, DeliveryMediaProbeResult } from "./deliveryMediaProbe";
 import { clearDeliveryMediaProbeCache, probeDeliveryMedia } from "./deliveryMediaProbe";
 

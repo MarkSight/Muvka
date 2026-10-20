@@ -5,7 +5,7 @@
  * `gameplay_clip` 把它当图片（读 generatedImagePath ?? referenceImagePath）。收敛后
  * 每个分支在这里锁一次，两页只消费，不再各自为政。分支表见
  * .markgate/tasks/2026-09-26-收敛资产媒体投影三重复实现.md；kind 权威值域是
- * `@markartland/shared/enums` 的 `AssetType`（含 `gameplay_clip`）。
+ * `@muvka/shared/enums` 的 `AssetType`（含 `gameplay_clip`）。
  */
 
 import type { MediaCandidate } from "@/components/MediaCandidateStrip";

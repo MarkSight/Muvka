@@ -2386,7 +2386,7 @@ describe("AgentSession", () => {
       description: "Run from a deterministic host task",
       execution: "subagent",
       instructions: "HOST ROUTED INSTRUCTIONS",
-      markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+      muvka: { stage: "script", roles: ["executor"], skillKind: "executor" },
       allowedTools: ["write_project_state"],
       disableModelInvocation: true,
       enabled: true,
@@ -2461,7 +2461,7 @@ describe("AgentSession", () => {
       description: "Write script",
       execution: "inject",
       instructions: "MUST NOT BE INJECTED",
-      markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+      muvka: { stage: "script", roles: ["executor"], skillKind: "executor" },
       allowedTools: ["write_project_state"],
       enabled: true,
       version: 1,
@@ -2966,7 +2966,7 @@ describe("AgentSession", () => {
       description: "Plan production",
       execution: "inject",
       instructions: "Plan production.",
-      markartland: {
+      muvka: {
         stage: "production",
         roles: ["planner", "executor"],
         skillKind: "planner",
@@ -2980,7 +2980,7 @@ describe("AgentSession", () => {
       description: "Write script",
       execution: "inject",
       instructions: "Write script.",
-      markartland: {
+      muvka: {
         stage: "script",
         roles: ["planner", "executor"],
         skillKind: "executor",
@@ -3023,7 +3023,7 @@ describe("AgentSession", () => {
       description: "Write script",
       execution: "inject",
       instructions: "Write script.",
-      markartland: {
+      muvka: {
         stage: "script",
         roles: ["planner", "executor"],
         skillKind: "executor",
@@ -4610,5 +4610,114 @@ describe("regression: 停滞催促后继续，不抛 stalled（2026-10-10-生成
         agentMessageText(m.content).includes("repeated the exact same tool call"),
     );
     expect(stallNudges.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("regression: 当前智能体跨页面委托服务端改提示词并出图（2026-10-20）", () => {
+  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
+  it.each([false, true])("小说页续问不中断服务委托，scenario=%s", async (withScenario) => {
+    const calls: string[] = [];
+    const state = fakeState();
+    state.generateObjectPrompt = async () => {
+      calls.push("prompt");
+      return { taskId: "prompt-1", state: "pending" };
+    };
+    state.read = async () => {
+      calls.push("read");
+      return [{ id: "prompt-1", state: "succeeded" }];
+    };
+    state.createTask = async () => {
+      calls.push("image");
+      return { taskId: "image-1", state: "pending" };
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        usage: noUsage,
+        toolCalls: [
+          {
+            id: "prompt",
+            name: "generate_object_prompt",
+            arguments: { target: { kind: "asset", id: "linwan" }, mode: "regenerate" },
+          },
+        ],
+      },
+      {
+        text: "",
+        usage: noUsage,
+        toolCalls: [
+          {
+            id: "read",
+            name: "read_project_state",
+            arguments: { kind: "tasks", query: { ids: ["prompt-1"] } },
+          },
+        ],
+      },
+      {
+        text: "",
+        usage: noUsage,
+        toolCalls: [
+          {
+            id: "image",
+            name: "create_generation_task",
+            arguments: {
+              type: "asset_image_generation",
+              relatedObject: { kind: "asset", id: "linwan" },
+            },
+          },
+        ],
+      },
+      { text: "已提交林晚主卡生成。", usage: noUsage, toolCalls: [] },
+    ]);
+    const events: SessionEvent[] = [];
+    const session = new AgentSession({
+      sessionId: "delegation",
+      projectId: "p1",
+      model: "mock::text",
+      prompt: makePrompt(),
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+      llm,
+      onEvent: (event) => events.push(event),
+      scenarioModel: withScenario
+        ? {
+            objectGraph: { objects: ["asset"], relations: [] },
+            stageGraph: {
+              nodes: [
+                {
+                  id: "asset_design",
+                  type: "generate",
+                  label: "Asset design",
+                  inputObjects: [],
+                  outputObjects: ["asset"],
+                  actions: ["generate_prompt", "generate_media"],
+                  reviewGateId: null,
+                  parallel: false,
+                  when: null,
+                },
+              ],
+              edges: [],
+            },
+            capabilityBindings: [
+              {
+                nodeId: "asset_design",
+                skillSlots: [],
+                taskTypes: ["prompt_generation", "asset_image_generation"],
+                providerKinds: ["text", "image"],
+              },
+            ],
+            reviewGates: [],
+          }
+        : null,
+    });
+    await session.send("只修林晚这张主卡，其余不变", { surface: "novel" });
+    expect(calls).toEqual(["prompt", "read", "image"]);
+    expect(events.filter((event) => event.type === "workflow_route")).toMatchObject([
+      { route: { stage: "novel" } },
+    ]);
+    expect(
+      events.filter((event) => event.type === "tool_result").map((event) => event.result),
+    ).not.toEqual(expect.arrayContaining([expect.objectContaining({ error: expect.anything() })]));
   });
 });

@@ -5,7 +5,7 @@ name: promo-narrative-strategy
 description: Create a matrix-driven game-promotion strategy across audience, platform, duration, aspect, narrative style, hook, call to action, and mute readability.
 metadata:
   budget: one promotion strategy per invocation
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

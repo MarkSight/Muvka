@@ -13,7 +13,7 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { setStorageRoot, storageStats } from "@/lib/server/storage";
-import { defaultDataDir } from "@markartland/db";
+import { defaultDataDir } from "@muvka/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -42,7 +42,7 @@ const Body = z.object({ root: z.string() });
  * 鉴权与隔离：只允许系统管理员（`requireSystemAdmin`）。
  * 输入：body 为 `Body`；`root` 为空串时回落到当前 Data Root，等于不改。
  * 成功返回 `{ root, categories, default }`（与 GET 同形状），其中 `root` 是这次写进引导配置的目录；
- * 若 `MARKARTLAND_DATA_DIR` 已设置，生效目录仍是环境变量指定的那个。
+ * 若 `MUVKA_DATA_DIR` 已设置，生效目录仍是环境变量指定的那个。
  * 错误：body 非法 400 `invalid_input`（带 `fields`）；候选目录不可用 400，`error` 为稳定 code
  * `inaccessible`/`not_directory`/`missing_database`（非 Error 时兜底 `invalid_storage_root`）。
  * 副作用：覆盖写引导配置文件，不写数据库、不搬既有文件、不影响已建立的连接。
@@ -58,7 +58,7 @@ export async function PUT(req: Request) {
     );
   const { db } = serverContext();
   try {
-    // 候选目录有文件但不是 MarkArtLand 库时按 `missing_database` 拒掉，免得把用户的普通目录
+    // 候选目录有文件但不是 Muvka 库时按 `missing_database` 拒掉，免得把用户的普通目录
     // 当成数据目录写进去。
     const root = setStorageRoot(db, parsed.data.root);
     return NextResponse.json({ ...storageStats(db), root, default: defaultDataDir() });

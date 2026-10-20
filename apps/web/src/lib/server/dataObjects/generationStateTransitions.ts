@@ -14,13 +14,13 @@
  * 是这些状态列的唯一写入口，注释里不得出现调用形态的表写入。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   imageFlows,
   storyboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type GenerationMode,
   type GenerationSnapshot,
@@ -30,12 +30,12 @@ import {
   now,
   projectChange,
   withAssetProvenance,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
 /** 状态库只用到读取与更新；调用方传完整 db 或事务均可。 */
-type GenerationDb = Pick<MarkArtLandDb, "select" | "update">;
+type GenerationDb = Pick<MuvkaDb, "select" | "update">;
 
 /** 资产侧的动作集合；每种动作在 {@link rule} 里对应一条迁移。 */
 export type AssetGenerationAction =
@@ -73,7 +73,7 @@ const rule: Record<AssetGenerationAction, { from: string[]; to: string }> = {
  * 带 `retryable: true`）、`operation_failed`（迁移后读不回行）。
  */
 export function transitionAssetGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   target: Target,
   action: AssetGenerationAction,
@@ -180,7 +180,7 @@ const mediaRule: Record<MediaGenerationAction, { from: string[]; to: string }> =
  * 但这里读不回行时名称为分镜。
  */
 export function transitionStoryboardGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   action: MediaGenerationAction,
@@ -318,7 +318,7 @@ export function transitionTrackGeneration(
  * worker 那处条件里还缺 projectId——它是四种图片目标里唯一不归本模块管的一个，所以补成了迁移入口。
  */
 export function transitionImageFlowGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   action: MediaGenerationAction,
@@ -376,7 +376,7 @@ export function transitionImageFlowGeneration(
  * `succeed`/`recover` 清空 `audioError`。成功时发 `storyboards` 变更。
  */
 export function transitionStoryboardAudio(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
   action: MediaGenerationAction,

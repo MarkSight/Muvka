@@ -8,9 +8,9 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
-import { TaskCenter, type TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { now } from "@muvka/shared";
+import { TaskCenter, type TaskRow } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 

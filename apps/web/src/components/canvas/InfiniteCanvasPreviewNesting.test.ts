@@ -142,7 +142,7 @@ describe("InfiniteCanvas media previews", () => {
       "utf8",
     );
 
-    expect(source).toContain('from "@markartland/shared/projectOptions"');
+    expect(source).toContain('from "@muvka/shared/projectOptions"');
     expect(source).toContain("function nodePreviewRatio");
     expect(source).toContain('node.kind === "asset"');
     expect(source).toContain('node.kind === "derived"');

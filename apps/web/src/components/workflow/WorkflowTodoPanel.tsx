@@ -13,7 +13,7 @@
  */
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import type { WorkflowTodoKind, WorkflowTodoResult } from "@markartland/shared";
+import type { WorkflowTodoKind, WorkflowTodoResult } from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ListChecks, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";

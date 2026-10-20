@@ -13,7 +13,7 @@
  */
 
 import type { ComposerReferenceOption } from "@/components/generation/creationComposerModel";
-import type { GenerationInputRole } from "@markartland/shared";
+import type { GenerationInputRole } from "@muvka/shared";
 
 /**
  * 选择器的页签：只留两份资产列表（私有资产 / 项目资产）。

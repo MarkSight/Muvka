@@ -25,7 +25,7 @@ import {
   submitAction,
 } from "@/lib/client/productionRuns";
 import { useI18n } from "@/lib/i18n/provider";
-import type { RunView } from "@markartland/shared";
+import type { RunView } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";

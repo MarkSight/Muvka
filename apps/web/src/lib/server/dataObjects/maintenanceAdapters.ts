@@ -10,8 +10,8 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
  * 本文件只登记各修复 owner、不直接写表，注释里不得出现调用形态的表写入。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import { projects } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
+import { projects } from "@muvka/db";
 import { reconcileProjectAssets } from "../assetReconcile";
 import { recoverLegacyAssetMediaFromSessionSnapshots } from "../legacyAssetMediaRecovery";
 import { ensureMediaCandidatesBackfilled } from "../mediaCandidates";
@@ -104,7 +104,7 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
  * （见 `assetReconcile`），恢复必须赶在清空之前，否则可恢复的路径会被当成丢失清掉。
  * 各修复自身幂等；这里不做错误兜底，抛出即中断启动，由调用方决定是否继续。
  */
-export function runStartupDataRepairs(db: MarkArtLandDb): void {
+export function runStartupDataRepairs(db: MuvkaDb): void {
   recoverLegacyAssetMediaFromSessionSnapshots(db);
   ensureStoryboardRowsRepaired(db);
   ensureMediaCandidatesBackfilled(db);

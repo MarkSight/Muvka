@@ -2,9 +2,9 @@
  * 配乐规划（D-419）：按场景段聚合镜头情绪，决定整集用哪几段配乐、每段起止与电平，并安排集末钩子音。
  *
  * 纯函数：只吃分镜事实与素材库候选清单，不读库、不渲染音频；选曲对同一输入确定可复现。
- * 情绪桶词表在 `@markartland/shared` 的 `soundTaxonomy`；所有时长与电平数值是自评初值，均可注入。
+ * 情绪桶词表在 `@muvka/shared` 的 `soundTaxonomy`；所有时长与电平数值是自评初值，均可注入。
  */
-import { MUSIC_MOODS, type MusicBucketId } from "@markartland/shared";
+import { MUSIC_MOODS, type MusicBucketId } from "@muvka/shared";
 import { type SoundPoolEntry, selectPoolEntry } from "./ambientPlan";
 
 export interface MusicPlanShot {

@@ -9,7 +9,7 @@
  * 进程本地状态：进程重启即清空，所以重连只对同一实例内的进行中轮次有效。
  */
 
-import type { SessionEvent } from "@markartland/agent";
+import type { SessionEvent } from "@muvka/agent";
 
 /** 一轮运行中的会话：`settled` 在运行时清理完成后 resolve，取消接口等它。 */
 interface ActiveTurn {
@@ -132,9 +132,9 @@ export function createAgentTurnRegistry() {
 
 /** 进程级单例；agent 路由、画布与删除会话的接口共用同一个注册表。 */
 const runtimeGlobal = globalThis as typeof globalThis & {
-  __markartlandAgentTurnRegistry?: ReturnType<typeof createAgentTurnRegistry>;
+  __muvkaAgentTurnRegistry?: ReturnType<typeof createAgentTurnRegistry>;
 };
-if (!runtimeGlobal.__markartlandAgentTurnRegistry) {
-  runtimeGlobal.__markartlandAgentTurnRegistry = createAgentTurnRegistry();
+if (!runtimeGlobal.__muvkaAgentTurnRegistry) {
+  runtimeGlobal.__muvkaAgentTurnRegistry = createAgentTurnRegistry();
 }
-export const agentTurnRegistry = runtimeGlobal.__markartlandAgentTurnRegistry;
+export const agentTurnRegistry = runtimeGlobal.__muvkaAgentTurnRegistry;

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createDb, projects, runMigrations, users } from "@markartland/db";
+import { createDb, projects, runMigrations, users } from "@muvka/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   type EvaluateAndRecordDeliveryGateInput,

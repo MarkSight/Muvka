@@ -12,8 +12,8 @@
  * 幂等：`finalizeStreamedText` 在每个回合只由调用方调用一次；重复调用会多写一条 `assistant_text`。
  * 每个处理分支自带 try/catch——`session.emit()` 不隔离订阅者异常，这里抛错会中断整个回合。
  */
-import type { ProjectStateAccess } from "@markartland/agent";
-import type { SessionEvent } from "@markartland/agent";
+import type { ProjectStateAccess } from "@muvka/agent";
+import type { SessionEvent } from "@muvka/agent";
 import type { AuditOwner, AuditTraceHandle } from "./auditOwner";
 
 /**

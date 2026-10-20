@@ -10,7 +10,7 @@
  * 总结与压缩调用，把文本喂给这里的 reducer。压缩本身刻意不在这里做——只在需要压缩时置位。
  */
 
-import { ChapterMemoryDeltaSchema } from "@markartland/shared";
+import { ChapterMemoryDeltaSchema } from "@muvka/shared";
 
 /** 模型必须遵守的设定集合；`characters` 是覆盖语义，数组类字段是并集语义。 */
 export interface NovelKeyFacts {

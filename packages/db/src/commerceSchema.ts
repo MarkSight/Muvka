@@ -4,7 +4,7 @@
  * 每次启动都会跑：只做 `CREATE TABLE IF NOT EXISTS` 与补列，不改动既有行。
  * 凭证只追加不修改——纠错写反向凭证，当前余额由凭证聚合得出。
  */
-import type { MarkArtLandDb } from "./client.js";
+import type { MuvkaDb } from "./client.js";
 
 /**
  * 补齐账本与套餐结构；启动时可重复调用。
@@ -12,7 +12,7 @@ import type { MarkArtLandDb } from "./client.js";
  * 额外为旧库补 `video_candidates.billing_reference`：恢复流程要靠它找到已提交视频任务
  * 当初预占的计费引用，重新生成时才能复用同一引用而不是二次扣费。
  */
-export function ensureCommerceSchema(db: MarkArtLandDb) {
+export function ensureCommerceSchema(db: MuvkaDb) {
   db.$client.transaction(() => {
     db.$client.exec(`
       CREATE TABLE IF NOT EXISTS credit_ledger (

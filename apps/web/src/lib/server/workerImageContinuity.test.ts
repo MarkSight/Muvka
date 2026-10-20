@@ -22,8 +22,8 @@ import {
   storyboardAssets,
   storyboards,
   users,
-} from "@markartland/db";
-import { TaskCenter, type TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter, type TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { planAssetGeneration } from "./assetGenerationPolicy";
@@ -81,15 +81,15 @@ vi.mock("./outboundPolicy", () => ({
 }));
 
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-image-continuity-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
 });
 
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 

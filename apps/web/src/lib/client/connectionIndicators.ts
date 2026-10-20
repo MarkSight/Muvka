@@ -7,7 +7,7 @@
  * 不变量：`connectionEntries` 的返回顺序固定为文本、图像、视频、语音，界面按这个顺序排灯，
  * 测试也按这个顺序断言。
  */
-import { type ModelKind, modelKindForTask } from "@markartland/shared";
+import { type ModelKind, modelKindForTask } from "@muvka/shared";
 import { DICTIONARIES, type Dict, type Locale } from "../i18n/dictionaries";
 
 /** 判定忙碌所需的最小任务形状，只用到类型、状态与关联对象。 */

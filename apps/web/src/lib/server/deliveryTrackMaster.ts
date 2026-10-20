@@ -17,16 +17,16 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   materializeForProvider,
   mediaCandidates,
   resolveDataPath,
   toDataRef,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
-import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
+import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, eq } from "drizzle-orm";
 import { ASSEMBLY_RECIPE_VERSION } from "./deliveryAssemblyReadiness";
 import {
@@ -59,7 +59,7 @@ export interface SourceGateEvidence {
 export interface TrackMasterDeps {
   /** 取源视频候选的门证据；默认走与采用路由同口径的 `resolveMediaCandidateGateEvidence`。 */
   gateEvidence: (
-    db: MarkArtLandDb,
+    db: MuvkaDb,
     input: {
       projectId: string;
       candidateKind: "video_candidate";
@@ -186,7 +186,7 @@ function isTrackMasterSnapshot(ref: string | null): boolean {
 }
 
 /** 同轨现有轨成片（任意状态的 `track_master` 快照行）。 */
-function trackMasterRows(db: MarkArtLandDb, projectId: string, trackId: string) {
+function trackMasterRows(db: MuvkaDb, projectId: string, trackId: string) {
   return db
     .select()
     .from(mediaCandidates)
@@ -207,7 +207,7 @@ function trackMasterRows(db: MarkArtLandDb, projectId: string, trackId: string) 
  * 不经 `selectMediaCandidate`：后者按「图片 / 视频候选的连续性门」判定，口径与轨成片的门不同。
  */
 function applyTrackMasterSelection(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   trackId: string,
   candidateId: string,
@@ -239,7 +239,7 @@ function applyTrackMasterSelection(
  * 半成品会被删除。门没过时候选仍保留（带证据，可查原因）但不选中。
  */
 export async function deriveTrackMaster(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: DeriveTrackMasterInput,
   injected: Partial<TrackMasterDeps> = {},
 ): Promise<TrackMasterResult> {

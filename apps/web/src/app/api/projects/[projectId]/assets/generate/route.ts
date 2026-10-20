@@ -27,8 +27,8 @@ import {
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { imageModelReferenceLimit } from "@/lib/server/workers";
-import { assets, derivedAssets } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { assets, derivedAssets } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -219,7 +219,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           ? continuity.value.details.identityPolicyFailure
           : null;
       const code = continuity.ok
-        ? (identityPolicyFailure ?? continuity.value.errorCode ?? "continuity_unavailable")
+        ? continuity.value.decision === "requires_confirmation"
+          ? "continuity_confirmation_required"
+          : (identityPolicyFailure ?? continuity.value.errorCode ?? "continuity_unavailable")
         : continuity.code;
       failures.push({
         ...(target.kind === "asset" ? { assetId: target.id } : { derivedAssetId: target.id }),

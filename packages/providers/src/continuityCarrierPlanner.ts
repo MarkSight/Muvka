@@ -36,7 +36,7 @@ import {
   checkModeMaterialCompatibility,
   validateCapabilityProfile,
   validateMaterialManifest,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { z } from "zod";
 
 // ── 失败码：D-009 与 D-017 在页面、Agent、批量三条路径共用 ──────────────────────

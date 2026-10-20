@@ -7,7 +7,7 @@
  * 这种 model 只借它的端口：host 用用户连接里配置的地址——单用连接地址会打到错误的实例，
  * 单用 model 的字面地址又会丢开用户自己填的入口（未必从部署机本机访问）。
  */
-import type { ModelDef, ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ModelDef, ProviderConfig, ProviderDef } from "@muvka/shared";
 
 /**
  * 解析 model 实际使用的 base URL，优先级：model 端点与用户地址做端口拼接 → model 端点 →

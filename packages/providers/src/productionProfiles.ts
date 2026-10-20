@@ -17,7 +17,7 @@ import {
   GenerationCapabilityProfileSchema,
   type GenerationMode,
   type PromptStage,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { z } from "zod";
 
 // ── 服务族：每个族钉住一版官方契约基线 ─────────────────────────────────────────
@@ -1217,11 +1217,8 @@ export const KLING_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] =
 // transport) so a connected personal Ark key serves the creation home exactly
 // like the legacy project pages already do via `dispatchJob` → runOpenAiImage.
 //
-// Honesty rules mirrored from the local image profile: the composer's fixed
-// ratios are REALLY sent (dispatch computes Ark's explicit `size` pixel pair
-// from aspect + tier), and the tier list is exactly what the model declares
-// (Flash tops at 2K, the rest at 4K) — a tier label never promises pixels the
-// endpoint does not produce.
+// 创建页固定画幅经 worker 换算成 Ark 的明确像素尺寸，档位与模型声明保持一致。
+// Pro 与 Flash 的上限为 2K，档位不得承诺端点不接受的尺寸。
 
 export const DOUBAO_SEEDREAM_GENERATION_PROVIDER_ID = "doubao-seedream";
 const SEEDREAM_IMAGE_CHANNEL = "ark_openai_image";
@@ -1247,7 +1244,7 @@ const SEEDREAM_IMAGE_TIERS_4K = [
   { resolution: "2K", durationsSec: [1] },
   { resolution: "4K", durationsSec: [1] },
 ];
-/** Seedream 5.0 Flash declares 1K/2K only (no 4K tier). */
+/** Seedream 5.0 Pro 与 Flash 的产品档位为 1K/2K；Pro 上限见 Ark 图片生成 API。 */
 const SEEDREAM_IMAGE_TIERS_2K = SEEDREAM_IMAGE_TIERS_4K.slice(0, 2);
 
 function seedreamImageMode(
@@ -1299,7 +1296,7 @@ function seedreamProfile(
  */
 export const DOUBAO_SEEDREAM_5_0_PRO_GENERATION_PROFILE = seedreamProfile(
   "doubao-seedream-5-0-pro-260628",
-  SEEDREAM_IMAGE_TIERS_4K,
+  SEEDREAM_IMAGE_TIERS_2K,
 );
 export const DOUBAO_SEEDREAM_5_0_GENERATION_PROFILE = seedreamProfile(
   "doubao-seedream-5-0-260128",
@@ -1353,7 +1350,7 @@ const COMFYUI_LOCAL_RESPONSE_CONTRACT = "comfyui_local_dispatch";
  * 部署使用的规范 ComfyUI 工作流（2026-09-24，Tailscale H3 服务器上的 Config A，见
  * packages/providers/comfy-workflows/README.md）。文件按在服务器上校验过的字节原样提交；
  * 工作流 id 是内容寻址的（`comfyWorkflowStableId(kind, name, json)`），所以在任何
- * MarkArtLand 实例上按这些文件名注册同样的文件，就得到下面钉住的那些 id。
+ * Muvka 实例上按这些文件名注册同样的文件，就得到下面钉住的那些 id。
  */
 export const COMFYUI_LOCAL_WORKFLOW_FILES = [
   {

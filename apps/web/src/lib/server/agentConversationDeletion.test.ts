@@ -1,8 +1,8 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MarkArtLandDb } from "@markartland/db";
-import type { TaskCenter as TaskCenterType } from "@markartland/tasks";
+import type { MuvkaDb } from "@muvka/db";
+import type { TaskCenter as TaskCenterType } from "@muvka/tasks";
 /**
  * 删除会话的进程内收尾守卫：删掉落库行之后，缓存里的空闲维护计时器必须一并停掉。
  *
@@ -17,36 +17,36 @@ import type { TaskCenter as TaskCenterType } from "@markartland/tasks";
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-process.env.MARKARTLAND_DATA_DIR = mkdtempSync(join(tmpdir(), "agent-conversation-delete-"));
+const previousDataDir = process.env.MUVKA_DATA_DIR;
+process.env.MUVKA_DATA_DIR = mkdtempSync(join(tmpdir(), "agent-conversation-delete-"));
 
-const { TaskCenter } = await import("@markartland/tasks");
-const { createDb, projects, runMigrations, users } = await import("@markartland/db");
+const { TaskCenter } = await import("@muvka/tasks");
+const { createDb, projects, runMigrations, users } = await import("@muvka/db");
 const { AgentSessionNotFoundError, deleteAgentConversation, getAgentSession, saveAgentSession } =
   await import("./agent");
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const serverGlobal = globalThis as unknown as {
-  __markartland?: { db: MarkArtLandDb; taskCenter: TaskCenterType };
+  __muvka?: { db: MuvkaDb; taskCenter: TaskCenterType };
 };
-const previousServerContext = serverGlobal.__markartland;
+const previousServerContext = serverGlobal.__muvka;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrations);
-  serverGlobal.__markartland = { db, taskCenter: new TaskCenter(db, { pollMs: 100_000 }) };
+  serverGlobal.__muvka = { db, taskCenter: new TaskCenter(db, { pollMs: 100_000 }) };
   return db;
 }
 
 afterEach(() => {
-  serverGlobal.__markartland?.db.$client.close();
-  serverGlobal.__markartland = undefined;
+  serverGlobal.__muvka?.db.$client.close();
+  serverGlobal.__muvka = undefined;
 });
 
 afterAll(() => {
-  serverGlobal.__markartland = previousServerContext;
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  serverGlobal.__muvka = previousServerContext;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
 });
 
 describe("deleteAgentConversation 缓存收尾", () => {

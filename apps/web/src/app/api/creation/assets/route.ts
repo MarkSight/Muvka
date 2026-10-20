@@ -23,7 +23,7 @@ import {
 } from "@/lib/server/dataObjects/mediaMembershipCommands";
 import { removeScopeMembership } from "@/lib/server/dataObjects/mediaVersionCommands";
 import { syncProjectProductionMedia } from "@/lib/server/dataObjects/projectProductionMedia";
-import type { MarkArtLandDb } from "@markartland/db";
+import type { MuvkaDb } from "@muvka/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -52,7 +52,7 @@ const RemovePrivateAssetBodySchema = z
  * 直接用 raw SQL 读 `projects`：列表 owner 只暴露 DTO，这里只需要 `user_id` 与 `deleted_at` 两个
  * 判定列，不读整行也不改状态。
  */
-function ownsLiveProject(db: MarkArtLandDb, userId: string, projectId: string): boolean {
+function ownsLiveProject(db: MuvkaDb, userId: string, projectId: string): boolean {
   const row = db.$client
     .prepare("SELECT user_id, deleted_at FROM projects WHERE id = ?")
     .get(projectId) as { user_id: string; deleted_at: number } | undefined;

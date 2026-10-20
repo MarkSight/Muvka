@@ -13,5 +13,5 @@
 *.woff binary
 *.woff2 binary
 
-/CHANGELOG.md merge=markartland-document
-/docs/**/*.md merge=markartland-document
+/CHANGELOG.md merge=muvka-document
+/docs/**/*.md merge=muvka-document

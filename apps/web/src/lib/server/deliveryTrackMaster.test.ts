@@ -8,7 +8,7 @@ import {
   mediaCandidates,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -25,18 +25,18 @@ import {
 } from "./deliveryTrackMaster";
 import { FfmpegAbortedError, type FfmpegCommandRunner } from "./ffmpeg";
 
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 let root = "";
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "track-master-"));
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
 });
 afterAll(() => {
   if (previousDataDir === undefined) {
-    Reflect.deleteProperty(process.env, "MARKARTLAND_DATA_DIR");
+    Reflect.deleteProperty(process.env, "MUVKA_DATA_DIR");
   } else {
-    process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+    process.env.MUVKA_DATA_DIR = previousDataDir;
   }
   rmSync(root, { recursive: true, force: true });
 });

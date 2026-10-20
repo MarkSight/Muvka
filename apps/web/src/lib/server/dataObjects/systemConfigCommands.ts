@@ -21,12 +21,12 @@
 import { createHash } from "node:crypto";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   comfyApiFiles,
   modelBindings,
   personalProviderDefinitions,
   providerConfigs,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type ExistingPersonalModelRef,
   PERSONAL_PROVIDER_ID_PREFIX,
@@ -36,7 +36,7 @@ import {
   isPersonalProviderId,
   newId,
   now,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { repairInvalidDefaultModelBindings } from "../defaultModels";
 import {
@@ -75,7 +75,7 @@ export class MissingRequiredProviderInputs extends Error {
  * 与内置定义同级，走同一套封存、掩码与必填检查。
  */
 export function upsertProviderConfig(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   def: ProviderDef,
   patch: {
     enabled?: boolean;
@@ -203,7 +203,7 @@ function assertRequiredInputs(
  * 删除一条个人 provider 连接。幂等：行不存在（已经删过或从没建过）是空操作。
  * 只按 `(providerId, ownerId)` 删，不动系统行。
  */
-export function deleteProviderConfig(db: MarkArtLandDb, providerId: string, ownerId: string): void {
+export function deleteProviderConfig(db: MuvkaDb, providerId: string, ownerId: string): void {
   db.delete(providerConfigs)
     .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, ownerId)))
     .run();
@@ -214,7 +214,7 @@ export function deleteProviderConfig(db: MarkArtLandDb, providerId: string, owne
  * 已存在就改 provider/模型，不存在就按 `bnd` 前缀新生成 id；两种情况的调用方都不用先查。
  */
 export function upsertGlobalModelBinding(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     kind: "text" | "image" | "video" | "tts";
     slot: string;
@@ -252,7 +252,7 @@ export function upsertGlobalModelBinding(
  * 会造出新 id，让已冻结的请求引用变成孤儿（D-004）。
  */
 export function createComfyWorkflowFile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { name: string; kind: "image" | "video" | "audio"; json: string },
 ) {
   // 内容寻址：同一个 workflow（kind、name、json 都相同）重复导入复用既有行，
@@ -277,7 +277,7 @@ export function createComfyWorkflowFile(
  * 打回 `adapting`。`created` 告诉调用方是否需要为新行发起适配。
  */
 export function ensureComfyWorkflowFile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { name: string; kind: "image" | "video" | "audio"; json: string },
 ) {
   const id = comfyWorkflowStableId(input.kind, input.name, input.json);
@@ -287,7 +287,7 @@ export function ensureComfyWorkflowFile(
 }
 
 /** 把 workflow 行标成适配失败并记下原因；供适配流程在解析或试跑失败时调用。 */
-export function failComfyWorkflowFile(db: MarkArtLandDb, id: string, reason: string) {
+export function failComfyWorkflowFile(db: MuvkaDb, id: string, reason: string) {
   db.update(comfyApiFiles)
     .set({ status: "failed", errorReason: reason })
     .where(eq(comfyApiFiles.id, id))
@@ -295,7 +295,7 @@ export function failComfyWorkflowFile(db: MarkArtLandDb, id: string, reason: str
 }
 
 /** 删除 workflow 行，返回实际删除的行数（0 表示行本来就不在）。 */
-export function deleteComfyWorkflowFile(db: MarkArtLandDb, id: string) {
+export function deleteComfyWorkflowFile(db: MuvkaDb, id: string) {
   return db.delete(comfyApiFiles).where(eq(comfyApiFiles.id, id)).run().changes;
 }
 
@@ -387,7 +387,7 @@ function stableJson(value: unknown): string {
  * {@link PersonalProviderModelConflict}，内置定义不参与（它们不属于任何用户，也改不了）。
  */
 export function createPersonalProviderDefinition(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     userId: string;
     requestId: string;
@@ -504,7 +504,7 @@ export function createPersonalProviderDefinition(
  * 只改定义自己的行，凭证行保持原 id：改模型不会让用户已保存的 API key 失效。
  */
 export function updatePersonalProviderDefinition(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: {
     userId: string;
     providerId: string;
@@ -567,7 +567,7 @@ export function updatePersonalProviderDefinition(
  * 事务内顺序固定：先删凭证行、再删定义行，最后清发现缓存并写墓碑。
  */
 export function deletePersonalProviderDefinition(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { userId: string; providerId: string },
 ): { deleted: boolean } {
   const existing = db
@@ -615,11 +615,7 @@ export function deletedDefinitionSettingsKey(userId: string, providerId: string)
 }
 
 /** 该用户此前是否删过这个定义（是则重复删除回 204）。非个人 id 直接 false。 */
-export function definitionWasDeletedBy(
-  db: MarkArtLandDb,
-  providerId: string,
-  userId: string,
-): boolean {
+export function definitionWasDeletedBy(db: MuvkaDb, providerId: string, userId: string): boolean {
   if (!isPersonalProviderId(providerId)) return false;
   return Boolean(
     db.$client
@@ -629,11 +625,7 @@ export function definitionWasDeletedBy(
 }
 
 /** 路由在任何跨用户判断之前用它确认归属；非个人 id 一律 false。 */
-export function definitionIsOwnedBy(
-  db: MarkArtLandDb,
-  providerId: string,
-  userId: string,
-): boolean {
+export function definitionIsOwnedBy(db: MuvkaDb, providerId: string, userId: string): boolean {
   if (!isPersonalProviderId(providerId)) return false;
   const row = db
     .select({ userId: personalProviderDefinitions.userId })

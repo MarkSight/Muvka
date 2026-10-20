@@ -4,7 +4,7 @@
  * 数据通道：项目类型/题材/风格 → `resolveFlowGuardSkillCandidates` 经技能路由矩阵解析候选 →
  * `buildFlowGuardRules` 派生规则 → `agent.ts` 建会话时交给 `createFlowGuard`；提示词生成的
  * 依赖前置条件另由 `promptGeneration` 在入队与 worker 启动时调 `assertPromptPrerequisites` 复查。
- * 边界：本模块只提供规则与判据，判定逻辑在 `@markartland/agent` 的 `flowGuard.ts`；两点都是深防不是 owner
+ * 边界：本模块只提供规则与判据，判定逻辑在 `@muvka/agent` 的 `flowGuard.ts`；两点都是深防不是 owner
  * —— 真正的路由 owner 是技能路由矩阵，真正的提示词 owner 是 `promptGeneration.ts`。
  * 不变量：
  *   1. 规则数组顺序即判定顺序，首个「命中且缺项」的规则决定结果（改顺序等于改行为）；
@@ -13,8 +13,8 @@
  *   3. 路由解析失败或技能失效一律降级为「无该组要求」，绝不阻断会话创建。
  * 单位：规则里的阈值都是正则或名字清单，没有数值阈值；`onMissing` 的后果见每条规则的注释。
  */
-import { type FlowGuardRule, createFlowGuard } from "@markartland/agent";
-import type { MarkArtLandDb } from "@markartland/db";
+import { type FlowGuardRule, createFlowGuard } from "@muvka/agent";
+import type { MuvkaDb } from "@muvka/db";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 
@@ -133,7 +133,7 @@ export type ProjectFlowGuardOptions = {
  * 按项目属性组装一个守卫实例。内部先解析题材/风格技能候选再派生规则；
  * 解析失败只降级为「无该组要求」，不会让会话创建失败。
  */
-export function createProjectFlowGuard(db: MarkArtLandDb, options: ProjectFlowGuardOptions = {}) {
+export function createProjectFlowGuard(db: MuvkaDb, options: ProjectFlowGuardOptions = {}) {
   return createFlowGuard({
     rules: buildFlowGuardRules(resolveFlowGuardSkillCandidates(db, options)),
   });
@@ -152,7 +152,7 @@ export interface FlowGuardSkillCandidates {
  * —— 与原字符串派生「查无候选则规则不变」的语义等价。
  */
 export function resolveFlowGuardSkillCandidates(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options: ProjectFlowGuardOptions = {},
 ): FlowGuardSkillCandidates {
   const genreSkills: string[] = [];
@@ -170,7 +170,7 @@ export function resolveFlowGuardSkillCandidates(
 
 /** 路由一个 slot；未命中或技能失效返回 null（降级为「无该组要求」），只有非路由类错误继续抛。 */
 function safeRoute(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   slot: "genre_pack" | "style_pack",
   context: { genre?: string; artStyle?: string },
 ): string | null {

@@ -27,7 +27,7 @@ import {
   providerConfigs,
   storyboards,
   voiceProfiles,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -67,7 +67,7 @@ vi.mock("./outboundPolicy", () => {
 import { runTtsGeneration, runVoiceBinding } from "./workers";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-voice-tts-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
 const PRESET_MODEL = encodeModelRef(
   "qwen3-tts-customvoice-local",
   "Qwen3-TTS-12Hz-1.7B-CustomVoice",
@@ -75,15 +75,15 @@ const PRESET_MODEL = encodeModelRef(
 const CLONE_MODEL = encodeModelRef("qwen3-tts-base-local", "Qwen3-TTS-12Hz-1.7B-Base");
 
 beforeAll(() => {
-  process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  process.env.MUVKA_DATA_DIR = dataRoot;
   vi.stubGlobal("fetch", () => {
     throw new Error("unexpected_global_network");
   });
 });
 afterAll(() => {
   vi.unstubAllGlobals();
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 beforeEach(() => {
@@ -442,7 +442,7 @@ describe("runTtsGeneration（按句克隆合成）", () => {
   // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 官方配音落盘失败不结算成功（2026-10-16）", async () => {
     const isolatedRoot = mkdtempSync(join(tmpdir(), "tts-write-failure-"));
-    process.env.MARKARTLAND_DATA_DIR = isolatedRoot;
+    process.env.MUVKA_DATA_DIR = isolatedRoot;
     try {
       const db = makeDb();
       seedReadyProfile(db, isolatedRoot, {
@@ -471,7 +471,7 @@ describe("runTtsGeneration（按句克隆合成）", () => {
           .filter((row) => row.state === "succeeded"),
       ).toHaveLength(0);
     } finally {
-      process.env.MARKARTLAND_DATA_DIR = dataRoot;
+      process.env.MUVKA_DATA_DIR = dataRoot;
       rmSync(isolatedRoot, { recursive: true, force: true });
     }
   });

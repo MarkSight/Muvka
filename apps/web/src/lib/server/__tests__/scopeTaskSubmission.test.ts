@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   comfyApiFiles,
   createDb,
   generationAttempts,
@@ -28,15 +28,15 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   COMFYUI_LOCAL_WORKFLOW_IDS,
   MINIMAX_GENERATION_PROFILES,
   SEEDANCE_GENERATION_PROFILES,
-} from "@markartland/providers";
-import { TaskType } from "@markartland/shared";
-import { TaskCenter, type TaskRow } from "@markartland/tasks";
+} from "@muvka/providers";
+import { TaskType } from "@muvka/shared";
+import { TaskCenter, type TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCreationThread, resolveCreationScope } from "../dataObjects/creationThreadCommands";
@@ -62,14 +62,14 @@ const VIDEO_BYTES = new Uint8Array([0x66, 0x6b, 0x70, 0x34, 0x30, 0x32, 0x32]); 
 const VIDEO_SHA256 = createHash("sha256").update(VIDEO_BYTES).digest("hex");
 
 /** 建一个跑完真实迁移的内存库；每个用例独立，互不串数据。 */
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
 /** 两个用户 + 一个项目：`usr_2` 用来验证跨用户读取不到。 */
-function seedUsersAndProject(db: MarkArtLandDb): void {
+function seedUsersAndProject(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -82,7 +82,7 @@ function seedUsersAndProject(db: MarkArtLandDb): void {
 }
 
 /** 写入一行 provider 配置，`baseUrl` 决定假传输层匹配哪个域名。 */
-function seedProviderConfig(db: MarkArtLandDb, providerId: string, baseUrl: string): void {
+function seedProviderConfig(db: MuvkaDb, providerId: string, baseUrl: string): void {
   db.insert(providerConfigs)
     .values({
       id: `pcfg_${providerId}`,
@@ -152,7 +152,7 @@ interface RequestIds {
  * ComfyUI 本地）。两家 provider 都标成 `connected`，让选择策略能派出候选。
  */
 function seedPrivateRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   overrides: { recipe?: unknown; profiles?: typeof MINIMAX_GENERATION_PROFILES } = {},
 ): RequestIds {
   const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
@@ -180,7 +180,7 @@ function seedPrivateRequest(
 }
 
 /** 按任务提交路径建一行 `creation_generation` 任务，scope 重新读一次保证与库内一致。 */
-function createTaskRow(db: MarkArtLandDb, ids: RequestIds): TaskRow {
+function createTaskRow(db: MuvkaDb, ids: RequestIds): TaskRow {
   const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
   if (!scope.ok) throw new Error("scope re-read failed");
   const taskCenter = new TaskCenter(db);
@@ -193,14 +193,14 @@ function createTaskRow(db: MarkArtLandDb, ids: RequestIds): TaskRow {
 }
 
 /** 读请求的事件类型序列，用来断言状态投影顺序。 */
-function eventTypes(db: MarkArtLandDb, userId: string, requestId: string): string[] {
+function eventTypes(db: MuvkaDb, userId: string, requestId: string): string[] {
   const events = listGenerationEvents(db, userId, requestId);
   if (!events.ok) throw new Error("event read failed");
   return events.events.map((event) => event.type);
 }
 
 /** 读 attempt 行；缺失即 fixture 出错，直接抛出而不是让断言含糊失败。 */
-function attemptRow(db: MarkArtLandDb, attemptId: string) {
+function attemptRow(db: MuvkaDb, attemptId: string) {
   const row = db
     .select()
     .from(generationAttempts)
@@ -211,7 +211,7 @@ function attemptRow(db: MarkArtLandDb, attemptId: string) {
 }
 
 /** 读请求行；缺失即 fixture 出错，直接抛出。 */
-function requestRow(db: MarkArtLandDb, requestId: string) {
+function requestRow(db: MuvkaDb, requestId: string) {
   const row = db
     .select()
     .from(generationRequests)
@@ -222,7 +222,7 @@ function requestRow(db: MarkArtLandDb, requestId: string) {
 }
 
 /** 读一个请求的全部输出行（一个 request 可能有多条候选）。 */
-function outputRows(db: MarkArtLandDb, requestId: string) {
+function outputRows(db: MuvkaDb, requestId: string) {
   return db
     .select()
     .from(generationRequestOutputs)
@@ -353,11 +353,11 @@ describe("creation_generation worker over a fake vendor transport", () => {
 
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "scope-t022-"));
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    process.env.MUVKA_DATA_DIR = dataDir;
   });
 
   afterEach(() => {
-    delete process.env.MARKARTLAND_DATA_DIR;
+    delete process.env.MUVKA_DATA_DIR;
     rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -724,7 +724,7 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
 
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "d005-params-"));
-    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    process.env.MUVKA_DATA_DIR = dataDir;
     submittedGraphs = [];
     submissions = { count: 0 };
   });
@@ -732,7 +732,7 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
-    delete process.env.MARKARTLAND_DATA_DIR;
+    delete process.env.MUVKA_DATA_DIR;
     rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -785,7 +785,7 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
   function seedComfyWorld(
     recipe: unknown,
     clientRequestId: string,
-  ): { db: MarkArtLandDb; ids: RequestIds; task: TaskRow } {
+  ): { db: MuvkaDb; ids: RequestIds; task: TaskRow } {
     const db = makeDb();
     seedUsersAndProject(db);
     seedProviderConfig(db, "comfyui", "http://workflow.test");

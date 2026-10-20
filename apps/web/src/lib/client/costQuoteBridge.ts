@@ -1,4 +1,4 @@
-import type { TaskType } from "@markartland/shared";
+import type { TaskType } from "@muvka/shared";
 
 /**
  * 批量操作成本报价的展示层接入点：预算域给出报价服务后，替换这里的实现，保持 `BatchCostQuote` 形状不变。

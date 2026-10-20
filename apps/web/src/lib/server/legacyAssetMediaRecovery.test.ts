@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentSessions, assets, createDb, runMigrations } from "@markartland/db";
+import { agentSessions, assets, createDb, runMigrations } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recoverLegacyAssetMediaFromSessionSnapshots } from "./legacyAssetMediaRecovery";
@@ -18,15 +18,15 @@ describe("legacy asset media recovery", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mal-legacy-media-"));
-    previousRoot = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = root;
+    previousRoot = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = root;
     mkdirSync(join(root, "storage", "images"), { recursive: true });
     writeFileSync(join(root, "storage", "images", "hero.png"), "image");
   });
 
   afterEach(() => {
-    if (previousRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = previousRoot;
+    if (previousRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = previousRoot;
     rmSync(root, { recursive: true, force: true });
   });
 

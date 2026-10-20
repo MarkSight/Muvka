@@ -184,7 +184,7 @@ describe("production derived asset image generation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Generate image" }));
 
     const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
-    expect(dialog).toHaveTextContent("Generate anyway?");
+    expect(dialog).toHaveTextContent("Review these continuity warnings before generating:");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm and generate" }));
 
     await waitFor(() => expect(generatePosts()).toHaveLength(2));

@@ -11,7 +11,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { listVoiceProfileViews } from "@/lib/server/voiceProfileRuntime";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {

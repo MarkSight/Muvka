@@ -64,9 +64,9 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
-import { isActiveGenerationState } from "@markartland/shared/enums";
-import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@markartland/shared/projectOptions";
+import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
+import { isActiveGenerationState } from "@muvka/shared/enums";
+import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@muvka/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport } from "ai";
 import {
@@ -1707,6 +1707,7 @@ export function InfiniteCanvas({
         (confirmed) => submitAssetGenerate(node, confirmed),
         confirm,
         {
+          dictionary: t,
           message: t.continuityConfirmBody,
           confirmLabel: t.continuityConfirmGenerate,
         },

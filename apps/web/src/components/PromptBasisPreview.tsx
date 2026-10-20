@@ -7,7 +7,7 @@
  * 响应式：≥768px（`md`）起卡片排两列，窄屏单列；无动画。
  * 依赖节点与消费回执的契约见 `docs/designs/2026-06-22-unified-prompt-authoring-design.md`。
  */
-import type { PromptDependencyManifest, PromptDependencyRequirement } from "@markartland/shared";
+import type { PromptDependencyManifest, PromptDependencyRequirement } from "@muvka/shared";
 
 /** 面板文案由调用方传入（生产页从 `t.promptBasisPreview*` 取），组件内不查 i18n。 */
 export interface PromptBasisPreviewLabels {

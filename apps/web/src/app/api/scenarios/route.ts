@@ -14,7 +14,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { listScenarioSummaries, saveScenarioConfig } from "@/lib/server/scenarios";
-import { ScenarioConfigUpdateSchema, newId } from "@markartland/shared";
+import { ScenarioConfigUpdateSchema, newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

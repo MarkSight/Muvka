@@ -7,14 +7,8 @@
  * 降级：某一类查询失败时只跳过该类，其他类照常返回，任务列表不会因为一张图查不到就整体失败。
  * 返回的 Map 一定包含每个传入任务 id 的键（值可能为 `null`）。
  */
-import {
-  type MarkArtLandDb,
-  assets,
-  derivedAssets,
-  storyboards,
-  videoTracks,
-} from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+import { type MuvkaDb, assets, derivedAssets, storyboards, videoTracks } from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { inArray } from "drizzle-orm";
 
 /** 有缩略图的 relatedObject 类型；其余类型（`generation_request`、`novel` 等）没有图。 */
@@ -24,10 +18,7 @@ type ThumbnailKind = "asset" | "derived_asset" | "storyboard" | "video_track";
  * 返回 taskId → 图片路径（或 `null`）的 Map。
  * 同一目标对象上的多个任务共享一次查询；每类分别 try/catch，互不影响。
  */
-export function resolveTaskThumbnails(
-  db: MarkArtLandDb,
-  rows: TaskRow[],
-): Map<string, string | null> {
+export function resolveTaskThumbnails(db: MuvkaDb, rows: TaskRow[]): Map<string, string | null> {
   const thumbnails = new Map<string, string | null>(rows.map((row) => [row.id, null]));
   const groups = new Map<ThumbnailKind, Map<string, string[]>>();
 
@@ -66,7 +57,7 @@ export function resolveTaskThumbnails(
  * 每类只取一个图片列，基础资产额外做一次 generated → reference 的回退。
  */
 function queryThumbnailPaths(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   kind: ThumbnailKind,
   ids: string[],
 ): Map<string, string | null> {

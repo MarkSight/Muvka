@@ -222,7 +222,7 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
   it("renders the app name in the top bar", () => {
     const html = renderShell();
     // 断言的是 i18n key `appName` 在默认语言下的文案。
-    expect(html).toContain("MarkArtLand");
+    expect(html).toContain("Muvka");
   });
 
   it("renders the session rail aside with aria label", () => {
@@ -374,6 +374,6 @@ describe("D-003/D-004 — mobile top-bar contract", () => {
     expect(html).not.toContain('aria-label="Settings"');
     expect(html).not.toContain("creation-topbar-link");
     expect(html).toContain('aria-label="Open session history"');
-    expect(topbarMarkup(html)).toContain("MarkArtLand");
+    expect(topbarMarkup(html)).toContain("Muvka");
   });
 });

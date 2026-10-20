@@ -16,7 +16,7 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import { replaceTrackReferences, updateTrack } from "../dataObjects/trackCommands";
 import { completeVideoCandidate, createVideoGenerationCandidate } from "../videoRemoteRecovery";

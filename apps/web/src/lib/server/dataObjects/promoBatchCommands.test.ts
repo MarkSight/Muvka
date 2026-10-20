@@ -8,8 +8,8 @@ import {
   scriptEpisodes,
   tasks,
   users,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { auditOwner } from "../audit/auditOwner";

@@ -4,17 +4,51 @@
  * 默认库文件位置由 `dataRoot()` 决定（见 `dataRoot.ts`，此处不重复默认路径）。
  * 每个连接都是独立的：`foreign_keys`、`busy_timeout` 等是连接级 pragma，不会随库文件保存。
  */
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { dataRoot } from "./dataRoot.js";
 import * as schema from "./schema.js";
 
+/** 改名前的库文件名；只用于启动时把旧库并到新名字。 */
+const LEGACY_DB_FILE = "markartland.sqlite";
+/** 新库文件名；Data Root 下的正式库只认这个名字。 */
+const DB_FILE = "muvka.sqlite";
+
+/**
+ * 把旧名库文件（含 WAL / SHM 边车）改成新名，返回最终使用的路径。
+ *
+ * 只在正式库路径上做，显式传入 `dbPath` 的调用方自己负责文件名。新文件已存在时保留新文件；
+ * 改名失败就把已经改过去的部分回滚，继续用旧文件，绝不新建一个空库冒充用户数据。
+ */
+function migrateLegacyDbFile(path: string): string {
+  if (existsSync(path)) return path;
+  const legacy = join(dirname(path), LEGACY_DB_FILE);
+  if (!existsSync(legacy)) return path;
+  const suffixes = ["-wal", "-shm", ""];
+  const moved: string[] = [];
+  try {
+    for (const suffix of suffixes) {
+      if (!existsSync(`${legacy}${suffix}`)) continue;
+      renameSync(`${legacy}${suffix}`, `${path}${suffix}`);
+      moved.push(suffix);
+    }
+    return path;
+  } catch {
+    for (const suffix of moved) {
+      try {
+        renameSync(`${path}${suffix}`, `${legacy}${suffix}`);
+      } catch {}
+    }
+    return legacy;
+  }
+}
+
 /** 应用里到处使用的 db 类型（drizzle 实例 + better-sqlite3 客户端）。 */
-export type MarkArtLandDb = ReturnType<typeof createDb>;
+export type MuvkaDb = ReturnType<typeof createDb>;
 /** 事务回调收到的 tx 类型；写多表操作用它保证原子性。 */
-export type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
+export type DbTransaction = Parameters<Parameters<MuvkaDb["transaction"]>[0]>[0];
 
 /**
  * 打开一个 SQLite 连接。
@@ -24,7 +58,7 @@ export type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[
  * Windows 不接受 POSIX 权限位，调用被跳过的分支就是为此。
  */
 export function createDb(dbPath?: string) {
-  const path = dbPath ?? join(dataRoot(), "markartland.sqlite");
+  const path = dbPath ?? migrateLegacyDbFile(join(dataRoot(), DB_FILE));
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const sqlite = new Database(path);
   if (path !== ":memory:" && process.platform !== "win32") chmodSync(path, 0o600);

@@ -20,7 +20,7 @@ import {
   type ScenarioProductionModule,
   type SourceCatalog,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 变体类型：钩子、竖版/横版、语言配音、语言字幕。 */
 export type VariantType = "hook" | "portrait" | "landscape" | "language_dub" | "language_subtitle";

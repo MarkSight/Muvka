@@ -20,7 +20,7 @@ import { requireProject } from "@/lib/server/guard";
 import { matchesDeclaredMediaType } from "@/lib/server/mediaSignature";
 import { RequestBodyError, readFormDataBody } from "@/lib/server/requestSecurity";
 import { type StorageCategory, discardStoredFile, storeBytes } from "@/lib/server/storage";
-import { type CreationScopeSelection, MAX_GENERATED_MEDIA_BYTES } from "@markartland/shared";
+import { type CreationScopeSelection, MAX_GENERATED_MEDIA_BYTES } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /** 单次请求的文件数上限；超出即拒绝整批，不做部分处理。 */

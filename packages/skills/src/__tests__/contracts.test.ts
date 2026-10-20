@@ -8,7 +8,7 @@ import {
   buildInvokeSkillTool,
   buildReadSkillResourceTool,
   renderSkillPackageInstructions,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import { describe, expect, it } from "vitest";
 import {
   FileSkillSource,
@@ -194,16 +194,13 @@ describe("skill tool contract validation", () => {
     }
   });
 
-  it("requires model-facing built-in skills to declare MarkArtLand workflow metadata", () => {
+  it("requires model-facing built-in skills to declare Muvka workflow metadata", () => {
     const source = new FileSkillSource([builtinLibraryDir()]);
 
     for (const item of source.index()) {
       const skill = source.find(item.name);
       expect(skill, item.name).toBeDefined();
-      expect(
-        skill?.markartland,
-        `${item.name} must declare markartland workflow metadata`,
-      ).toBeDefined();
+      expect(skill?.muvka, `${item.name} must declare muvka workflow metadata`).toBeDefined();
     }
   });
 

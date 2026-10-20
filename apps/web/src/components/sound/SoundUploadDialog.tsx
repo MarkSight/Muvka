@@ -21,7 +21,7 @@ import {
   SOUND_CATEGORIES,
   SOUND_LICENSE_KINDS,
   type SoundLibraryLayer,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";

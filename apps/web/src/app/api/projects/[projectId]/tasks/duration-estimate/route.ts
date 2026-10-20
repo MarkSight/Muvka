@@ -7,7 +7,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { estimateTaskDuration } from "@/lib/server/taskDurationEstimate";
-import { TaskType } from "@markartland/shared";
+import { TaskType } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

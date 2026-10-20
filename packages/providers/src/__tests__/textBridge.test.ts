@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { generateText } from "ai";
 import { describe, expect, it } from "vitest";
 import {
@@ -166,7 +166,7 @@ describe("openai-compatible vision transport", () => {
   });
 
   it("materializes local image references and rejects deterministic image limits", async () => {
-    const root = mkdtempSync(join(tmpdir(), "markartland-vision-"));
+    const root = mkdtempSync(join(tmpdir(), "muvka-vision-"));
     const imagePath = join(root, "hero.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
     try {

@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
-const { createDb, runMigrations, users } = await import("@markartland/db");
+const { createDb, runMigrations, users } = await import("@muvka/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
@@ -35,11 +35,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.currentUserId.mockResolvedValue("usr_1");
   dataDir = mkdtempSync(join(tmpdir(), "media-versions-"));
-  process.env.MARKARTLAND_DATA_DIR = dataDir;
+  process.env.MUVKA_DATA_DIR = dataDir;
 });
 
 afterEach(() => {
-  delete process.env.MARKARTLAND_DATA_DIR;
+  delete process.env.MUVKA_DATA_DIR;
   rmSync(dataDir, { recursive: true, force: true });
 });
 

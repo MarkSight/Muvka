@@ -3,8 +3,8 @@ import {
   COMFYUI_IMAGE_GENERATION_PROFILE,
   DOUBAO_SEEDREAM_GENERATION_PROFILES,
   resolveGenerationProfile,
-} from "@markartland/providers";
-import type { GenerationRecipe } from "@markartland/shared";
+} from "@muvka/providers";
+import type { GenerationRecipe } from "@muvka/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   candidateDownloadFilename,

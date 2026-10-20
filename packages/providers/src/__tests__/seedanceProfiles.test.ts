@@ -3,7 +3,7 @@ import {
   type GenerationRecipe,
   normalizeGenerationRecipe,
   validateGenerationRecipeCapability,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {

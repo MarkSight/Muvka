@@ -4,15 +4,15 @@
  * 为什么挂 globalThis：Next.js 开发模式会重复加载模块，路由处理器又各自打包；模块级单例会让后台 worker
  * 与路由拿到不同实例。与生成流注册表 `generationStream` 同一口径。
  * 初始化顺序（不可调换）：建库 → 跑迁移 → 启动修复 → 建任务中心 → 注册 worker → 启动投递 → 对账。
- * 隔离：db 连接由 `@markartland/db` 决定 Data Root；本模块只做进程内装配。
+ * 隔离：db 连接由 `@muvka/db` 决定 Data Root；本模块只做进程内装配。
  * 历史：2026-09-12 旧库迁移冲突（`table operation_command_receipts already exists`）让启动失败，且失败的连接
  * 句柄没有关闭；现在初始化抛错时立即关闭句柄，见 docs/fixlog/20260912-旧库迁移冲突与数据恢复.md。
  */
 
-import { type MarkArtLandDb, createDb, runMigrations } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { projectChange } from "@markartland/shared";
-import { TaskCenter } from "@markartland/tasks";
+import { type MuvkaDb, createDb, runMigrations } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import { projectChange } from "@muvka/shared";
+import { TaskCenter } from "@muvka/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
 import { restoreEnabledBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
@@ -37,15 +37,15 @@ import { registerWorkers } from "./workers";
 
 /** 单例持有的两样东西：库连接与任务中心。 */
 interface ServerContext {
-  db: MarkArtLandDb;
+  db: MuvkaDb;
   taskCenter: TaskCenter;
 }
 
-const globalRef = globalThis as unknown as { __markartland?: ServerContext };
+const globalRef = globalThis as unknown as { __muvka?: ServerContext };
 
 /** 取（必要时先初始化）进程级单例。首次调用会跑迁移与启动修复，因此是同步且可能抛错的。 */
 export function serverContext(): ServerContext {
-  if (globalRef.__markartland) return globalRef.__markartland;
+  if (globalRef.__muvka) return globalRef.__muvka;
 
   // 并行测试会改 Data Root 覆盖值来跑存储场景：状态留在内存里，迁移才不会碰到用户数据，
   // 也不会碰到另一个测试已经删掉的临时目录。
@@ -131,8 +131,8 @@ export function serverContext(): ServerContext {
   }
   if (!process.env.VITEST) startBackgroundWarmup(db);
 
-  globalRef.__markartland = { db, taskCenter };
-  return globalRef.__markartland;
+  globalRef.__muvka = { db, taskCenter };
+  return globalRef.__muvka;
 }
 
 /** 跑一个任务观察者并吞掉异常：旁路逻辑失败只记日志，不影响持久状态迁移与其它观察者。 */

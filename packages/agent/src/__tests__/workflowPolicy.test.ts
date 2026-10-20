@@ -10,7 +10,7 @@
  *   2. 回归守卫：小说阶段不得注入或调用画风包（`style-*`）。原始失败见
  *      `docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md`（D5 可见性与实施偏离说明）：
  *      画风包当时没有阶段元数据，全部技能进模型索引，写小说时画风包被一并注入。现在由技能的
- *      `markartland.stages` 元数据在 `assertSkillInvocable`/`visibleSkillsForRoute` 里裁决。
+ *      `muvka.stages` 元数据在 `assertSkillInvocable`/`visibleSkillsForRoute` 里裁决。
  * 已知问题：技能可见性两处用例的意图文本 fixture 是 GBK 误解码产生的乱码，含义已失真
  * （疑为「给这集做生产规划」）；本次只改注释不动 fixture 取值，问题登记在 findings 里。
  */
@@ -145,7 +145,7 @@ describe("workflow policy", () => {
         description: "Plan production",
         execution: "inject",
         instructions: "",
-        markartland: { stage: "production", roles: ["planner"], skillKind: "planner" },
+        muvka: { stage: "production", roles: ["planner"], skillKind: "planner" },
         enabled: true,
         version: 1,
       },
@@ -154,7 +154,7 @@ describe("workflow policy", () => {
         description: "Write script",
         execution: "inject",
         instructions: "",
-        markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+        muvka: { stage: "script", roles: ["executor"], skillKind: "executor" },
         allowedTools: ["write_project_state"],
         enabled: true,
         version: 1,
@@ -189,7 +189,7 @@ describe("workflow policy", () => {
         description: "Write script",
         execution: "inject",
         instructions: "",
-        markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+        muvka: { stage: "script", roles: ["executor"], skillKind: "executor" },
         allowedTools: ["write_project_state"],
         enabled: true,
         version: 1,
@@ -212,7 +212,7 @@ describe("workflow policy", () => {
         description: "Advanced visual prompt techniques",
         execution: "inject" as const,
         instructions: "",
-        markartland: {
+        muvka: {
           stages: ["production", "storyboard"] as const,
           roles: ["planner", "executor"] as const,
           skillKind: "constraint" as const,
@@ -273,7 +273,7 @@ describe("workflow policy", () => {
 describe("regression: 小说阶段不得注入画风/制作技能（20260706-技能路由矩阵与可控调用体系）", () => {
   // 用户原话：「在编写小说时候，画面风格 skill 被注入了，这根本就不需要。」
   // 根因：画风包无阶段元数据，全 43 技能进模型索引且硬分发契约要求匹配即调用。
-  // 修复：style-* 声明 markartland.stages=[production,asset,storyboard]；chat 面
+  // 修复：style-* 声明 muvka.stages=[production,asset,storyboard]；chat 面
   // assertSkillInvocable 在 novel 阶段对其返回 wrong_stage（负分支）。
   // 回归契约与背景见 docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md（D5 及实施偏离说明）。
   /** 画风包 fixture：声明三个阶段，novel 阶段不可见、不可调用。 */
@@ -282,7 +282,7 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
     description: "Director art style pack for 2D flat design.",
     execution: "inject" as const,
     instructions: "",
-    markartland: {
+    muvka: {
       stages: ["production", "asset", "storyboard"] as const,
       skillKind: "constraint" as const,
     },
@@ -296,7 +296,7 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
     description: "Write the next novel chapter.",
     execution: "inject" as const,
     instructions: "",
-    markartland: {
+    muvka: {
       stage: "novel" as const,
       roles: ["planner" as const, "executor" as const],
       skillKind: "executor" as const,

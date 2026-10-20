@@ -53,15 +53,15 @@ describe("task notifications and document badges", () => {
   });
 
   it("keeps the original title when there are no unread tasks", () => {
-    expect(
-      formatDocumentBadgeTitle("MarkArtLand", 0, { queueTitleBadge: "({count}) MarkArtLand" }),
-    ).toBe("MarkArtLand");
+    expect(formatDocumentBadgeTitle("Muvka", 0, { queueTitleBadge: "({count}) Muvka" })).toBe(
+      "Muvka",
+    );
   });
 
   it("prefixes the original title once for unread tasks", () => {
-    expect(
-      formatDocumentBadgeTitle("MarkArtLand", 3, { queueTitleBadge: "({count}) MarkArtLand" }),
-    ).toBe("(3) MarkArtLand");
+    expect(formatDocumentBadgeTitle("Muvka", 3, { queueTitleBadge: "({count}) Muvka" })).toBe(
+      "(3) Muvka",
+    );
   });
 
   it("preserves localized badge templates", () => {

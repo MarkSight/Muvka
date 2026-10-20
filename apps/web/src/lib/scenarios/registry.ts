@@ -22,8 +22,8 @@ import type {
   ScenarioObjectGraph,
   ScenarioReviewGate,
   ScenarioStageGraph,
-} from "@markartland/shared";
-import { ScenarioConfigSchema } from "@markartland/shared";
+} from "@muvka/shared";
+import { ScenarioConfigSchema } from "@muvka/shared";
 import { type OverviewCountKey, STAGE_CAPABILITIES, findStageCapability } from "./catalog";
 
 export type { OverviewCountKey };

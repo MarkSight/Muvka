@@ -9,7 +9,7 @@
  * 表结构由 `packages/db/src/migrate.ts` 的 `ensureSecuritySchema` 补建，不在 drizzle schema 里。
  */
 
-import { newId, now } from "@markartland/shared";
+import { newId, now } from "@muvka/shared";
 import { serverContext } from "./context";
 
 /** 认证生命周期事件；`login_rate_limited` 由登录与注册路由在限流命中时写入。 */

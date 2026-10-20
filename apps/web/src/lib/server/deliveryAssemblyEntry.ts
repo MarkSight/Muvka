@@ -8,13 +8,13 @@
  */
 import { existsSync } from "node:fs";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryTimelines,
   materializeForProvider,
   mediaCandidates,
   normalizeStoredRef,
-} from "@markartland/db";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -52,7 +52,7 @@ export function episodeTimelineKey(input: {
 }
 
 /** 按键读当前时间线快照（含读时过期判定）；还没有这份时间线返回 null。 */
-export function currentTimelineByKey(db: MarkArtLandDb, projectId: string, timelineKey: string) {
+export function currentTimelineByKey(db: MuvkaDb, projectId: string, timelineKey: string) {
   const row = db
     .select({ id: deliveryTimelines.id })
     .from(deliveryTimelines)
@@ -152,7 +152,7 @@ export function compilationFailureResponse(failure: DomainFailure) {
  * payload 带合集 id 与源指纹，worker 凭它读合集；关联对象是项目（合集是项目级对象）。
  */
 export function submitSeriesAssembly(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: Pick<TaskCenter, "createOrReuseActive" | "cancel">,
   context: OperationContext,
   snapshot: DeliveryCompilationSnapshot,
@@ -190,7 +190,7 @@ export function submitSeriesAssembly(
  * 只回 Data Root 相对 data ref，不回宿主绝对路径；外挂文件实际存在才给，否则 null。
  */
 export function deliveryArtifactPaths(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   outputCandidateId: string | null,
 ): { outputPath: string | null; srtPath: string | null; creditsPath: string | null } {

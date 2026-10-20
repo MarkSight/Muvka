@@ -1,14 +1,7 @@
 import { join } from "node:path";
-import {
-  createDb,
-  projects,
-  providerConfigs,
-  runMigrations,
-  settings,
-  users,
-} from "@markartland/db";
-import type { ComfyGraph } from "@markartland/providers";
-import { GenerationIntentSchema } from "@markartland/shared";
+import { createDb, projects, providerConfigs, runMigrations, settings, users } from "@muvka/db";
+import type { ComfyGraph } from "@muvka/providers";
+import { GenerationIntentSchema } from "@muvka/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runComfyJob } from "./comfyClient";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount } from "./commerce";

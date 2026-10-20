@@ -1,31 +1,6 @@
-/**
- * Agent 会话的宿主侧：把 `AgentSession`（provider 面向的消息历史）挂到项目上，
- * 并给 Agent 工具一个统一的项目状态读写网关 `stateAccess`。
- *
- * 数据通道：SSE 路由与后台任务 worker → `getAgentSession` / `runBackgroundAgentSkill`
- * → `AgentSession`（`@markartland/agent`）→ 事件经 `subscribe` 交给实时层。
- * 边界：系统提示词与工具循环在 `packages/agent`，模型与凭证解析在 `llm.ts`，
- * 事件编码在 agent 流式路由；本模块只做宿主绑定、状态网关和会话持久化适配。
- * 不变量：
- *   1. provider 面向的消息历史（`agentSessions.messages`）与用户可见 transcript
- *      （`agentSessions.transcript`，见 `saveAgentTranscript`）是两个独立持久域：
- *      transcript 绝不由 model-history 重建，也不回灌给 provider，两者的压缩与裁剪互不影响。
- *   2. 会话按 sessionId 缓存在 globalThis 上，只服务本进程；跨进程与重启后的恢复以数据库行为准。
- *   3. `stateAccess` 的读写默认按 projectId 过滤（并按剧集收窄）；少数按外键 id 直查的
- *      读（分镜资产、轨分镜、轨引用）依赖调用方传本项目内的 id。用别的项目的 sessionId
- *      取会话一律抛 `AgentSessionNotFoundError`。
- *   4. 会话事件（`turn_started` → 增量/工具步骤 → `assistant_text`）只是实时反馈；
- *      恢复与长期记录都不看事件流，以落库的消息历史与 transcript 为准。
- * 性能/时序：会话缓存挂在 globalThis 而不是模块作用域——生产构建给每个 route handler 单独打包，
- * 模块级 Map 会让 POST/GET/DELETE 各看到一份注册表；`agentSessionRegistryIdentity` 为此提供测试入口。
- * 被源码文本扫描（见 `_tripwire-map.md`）：`apps/web/src/lib/server/agentHistoryPersistence.test.ts`、
- * 同目录的 `mediaMutationArchitecture.test.ts`、`promptEntryPolicy.test.ts`、`taskCreationPolicy.test.ts`，
- * `scripts/security-policy.test.mjs`，以及目录扫描的 `dataObjects/ownershipPolicy.test.ts`。
- * 构成约束：注释里不得出现调用形态的表写入或退役的 task 类型名。
- */
 import { resolveProjectScenario } from "@/lib/server/scenarios";
 import { skeletonProgress } from "@/lib/skeletonProgress";
-import type { LlmStreamHandlers } from "@markartland/agent";
+import type { LlmStreamHandlers } from "@muvka/agent";
 import {
   AgentSession,
   DEFAULT_BASE_PROMPT,
@@ -35,10 +10,10 @@ import {
   type ProjectStateAccess,
   ToolRegistry,
   buildAgentToolRegistry,
-} from "@markartland/agent";
+} from "@muvka/agent";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   agentSessions,
   assets,
   chapterEvents,
@@ -65,7 +40,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
   worldbuilding,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type AssetMentionCatalogItem,
   DecisionAnswerSchema,
@@ -87,7 +62,7 @@ import {
   readAssetVisualSpec,
   resolveStoryboardAssetRefs,
   storyboardRowInputToWriteRow,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { z } from "zod";
 import { readAgentArchiveChunk, searchAgentArchive, writeAgentArchiveChunk } from "./agentArchive";
@@ -206,6 +181,32 @@ import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./prompt
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
 import { skeletonSourceLockError } from "./skeletonSourceLock";
 import { scopedSkillSource, skillSource } from "./skills";
+/**
+ * Agent 会话的宿主侧：把 `AgentSession`（provider 面向的消息历史）挂到项目上，
+ * 并给 Agent 工具一个统一的项目状态读写网关 `stateAccess`。
+ *
+ * 数据通道：SSE 路由与后台任务 worker → `getAgentSession` / `runBackgroundAgentSkill`
+ * → `AgentSession`（`@muvka/agent`）→ 事件经 `subscribe` 交给实时层。
+ * 边界：系统提示词与工具循环在 `packages/agent`，模型与凭证解析在 `llm.ts`，
+ * 事件编码在 agent 流式路由；本模块只做宿主绑定、状态网关和会话持久化适配。
+ * 不变量：
+ *   1. provider 面向的消息历史（`agentSessions.messages`）与用户可见 transcript
+ *      （`agentSessions.transcript`，见 `saveAgentTranscript`）是两个独立持久域：
+ *      transcript 绝不由 model-history 重建，也不回灌给 provider，两者的压缩与裁剪互不影响。
+ *   2. 会话按 sessionId 缓存在 globalThis 上，只服务本进程；跨进程与重启后的恢复以数据库行为准。
+ *   3. `stateAccess` 的读写默认按 projectId 过滤（并按剧集收窄）；少数按外键 id 直查的
+ *      读（分镜资产、轨分镜、轨引用）依赖调用方传本项目内的 id。用别的项目的 sessionId
+ *      取会话一律抛 `AgentSessionNotFoundError`。
+ *   4. 会话事件（`turn_started` → 增量/工具步骤 → `assistant_text`）只是实时反馈；
+ *      恢复与长期记录都不看事件流，以落库的消息历史与 transcript 为准。
+ * 性能/时序：会话缓存挂在 globalThis 而不是模块作用域——生产构建给每个 route handler 单独打包，
+ * 模块级 Map 会让 POST/GET/DELETE 各看到一份注册表；`agentSessionRegistryIdentity` 为此提供测试入口。
+ * 被源码文本扫描（见 `_tripwire-map.md`）：`apps/web/src/lib/server/agentHistoryPersistence.test.ts`、
+ * 同目录的 `mediaMutationArchitecture.test.ts`、`promptEntryPolicy.test.ts`、`taskCreationPolicy.test.ts`，
+ * `scripts/security-policy.test.mjs`，以及目录扫描的 `dataObjects/ownershipPolicy.test.ts`。
+ * 构成约束：注释里不得出现调用形态的表写入或退役的 task 类型名。
+ */
+import { createStoryboardRepairState } from "./storyboardRepairState";
 import {
   assetMentionCatalog,
   replaceStoryboardAssets,
@@ -253,9 +254,9 @@ export function agentSessionRegistryIdentity(): object {
 
 // ── Agent 入参解析与写入委托 ─────────────────────────────────────────
 
-type Db = MarkArtLandDb;
+type Db = MuvkaDb;
 /** 事务内外通用的库句柄：同一段写入逻辑要在事务里复用同一批 helper 时才用。 */
-type TransactionDb = MarkArtLandDb | DbTransaction;
+type TransactionDb = MuvkaDb | DbTransaction;
 type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;
 type AgentSessionRow = typeof agentSessions.$inferSelect;
 
@@ -1612,7 +1613,13 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             return {
               error: written.code,
               message: written.message,
-              repairHints: storyboardRelationRepairHints(written.message),
+              ...(written.details && typeof written.details === "object" ? written.details : {}),
+              repairHints:
+                written.details &&
+                typeof written.details === "object" &&
+                "repairHints" in written.details
+                  ? written.details.repairHints
+                  : storyboardRelationRepairHints(written.message),
             };
           }
           const result = written.value;
@@ -3407,7 +3414,7 @@ export async function executeApprovedAgentTool(input: {
   sessionId: string;
   turnId: string;
   toolCallId: string;
-  credential: import("@markartland/agent").ToolApprovalCredential;
+  credential: import("@muvka/agent").ToolApprovalCredential;
   authenticatedActorId?: string;
 }): Promise<unknown> {
   const { session } = getAgentSession(input.projectId, input.sessionId);
@@ -3426,7 +3433,7 @@ export async function executeApprovedAgentTool(input: {
  */
 export function recordAgentApprovalDecision(
   projectId: string,
-  credential: import("@markartland/agent").ToolApprovalCredential,
+  credential: import("@muvka/agent").ToolApprovalCredential,
   options: {
     finish?: boolean;
     finishState?: Exclude<AgentTranscriptTurnState, "running" | "waiting_input">;
@@ -3482,6 +3489,11 @@ export async function runBackgroundAgentSkill(input: {
   writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
   stateOverride?: Pick<ProjectStateAccess, "read" | "write">;
   generationStage?: { key: string };
+  storyboardRepair?: {
+    episodeId: string;
+    sourceFingerprint: string;
+    onCommitted: (kind: "storyboards" | "workspace") => void;
+  };
   skillStreamHandlers?: LlmStreamHandlers;
 }): Promise<string> {
   const { db } = serverContext();
@@ -3493,12 +3505,22 @@ export async function runBackgroundAgentSkill(input: {
     undefined,
     input.writeGuard,
     maxToolRoundsFloor,
-    input.stateOverride,
+    input.storyboardRepair
+      ? createStoryboardRepairState(
+          db,
+          input.projectId,
+          input.storyboardRepair.episodeId,
+          input.storyboardRepair.sourceFingerprint,
+          stateAccess(input.projectId),
+          input.storyboardRepair.onCommitted,
+        )
+      : input.stateOverride,
     input.skillStreamHandlers,
   );
   return session.send(`/${input.skill} ${input.task}`, {
     signal: input.signal,
     hostRoutedSkill: true,
+    ...(input.storyboardRepair ? { hostWorkflowText: "生成并保存分镜表。" } : {}),
     ...(input.generationStage
       ? { hostWorkflowText: "生成并保存故事骨架。", surface: "script" as const }
       : {}),

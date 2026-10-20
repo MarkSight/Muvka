@@ -6,9 +6,9 @@
  * 降级：项目内样本不足 `ETA_MIN_SAMPLES` 条时退到全库同类型样本；仍不足返回
  * `insufficient_data`，由调用方决定隐藏 ETA 而不是显示 0。
  */
-import type { MarkArtLandDb } from "@markartland/db";
-import { tasks } from "@markartland/db";
-import type { TaskType } from "@markartland/shared";
+import type { MuvkaDb } from "@muvka/db";
+import { tasks } from "@muvka/db";
+import type { TaskType } from "@muvka/shared";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 
 /** 最少样本数（条）；取值是实现约定，低于它不给分位数，避免把一两单的噪声当 ETA。 */
@@ -24,7 +24,7 @@ export type TaskDurationEstimate =
 
 /** 估算某项目某类型任务的耗时：项目内样本优先，不足退回全库同类型样本。只读。 */
 export function estimateTaskDuration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   type: TaskType,
 ): TaskDurationEstimate {
@@ -44,7 +44,7 @@ export function estimateTaskDuration(
  * 取同类型成功任务的耗时样本（毫秒），按结束时间倒序截取窗口。
  * 缺起止时间的历史行跳过；传 `projectId` 时只统计该项目。
  */
-function queryDurations(db: MarkArtLandDb, type: TaskType, projectId?: string): number[] {
+function queryDurations(db: MuvkaDb, type: TaskType, projectId?: string): number[] {
   const conditions = [
     eq(tasks.type, type),
     eq(tasks.state, "succeeded"),

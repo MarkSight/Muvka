@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { DEFAULT_BASE_PROMPT, DEFAULT_ROLE_PROMPT, buildSystemPrompt } from "@markartland/agent";
-import { createDb, runMigrations, videoTracks } from "@markartland/db";
-import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
+import { DEFAULT_BASE_PROMPT, DEFAULT_ROLE_PROMPT, buildSystemPrompt } from "@muvka/agent";
+import { createDb, runMigrations, videoTracks } from "@muvka/db";
+import { FileSkillSource, builtinLibraryDir } from "@muvka/skills";
 import { describe, expect, it } from "vitest";
 import { getScenario } from "../../scenarios/registry";
 import { resolveProjectScenario } from "../scenarios";

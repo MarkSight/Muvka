@@ -71,8 +71,11 @@ export function shouldRenderCandidateStrip(input: {
    * 唯一候选已采用时条若被隐藏，用户就找不到批准入口（F-105），所以单张也要开条。
    */
   hasApprovable?: boolean;
+  /** 删除入口也只在候选条中，唯一已采用图片仍须可删除。 */
+  hasDeletable?: boolean;
 }): boolean {
-  if (input.hasBackfillEntry || input.hasUnadopted || input.hasApprovable) return true;
+  if (input.hasBackfillEntry || input.hasUnadopted || input.hasApprovable || input.hasDeletable)
+    return true;
   return input.isAudio ? input.visibleCount > 0 : input.visibleCount > 1;
 }
 

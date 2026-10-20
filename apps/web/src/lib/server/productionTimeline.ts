@@ -18,7 +18,7 @@ import {
   type RationalFps,
   productionError,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import type { DeliveryTimelineItemInput } from "./deliveryTimeline";
 
 /** 某个生成组最终选用的媒体：谁批准的哪一条，以及它的时长与音轨情况。 */

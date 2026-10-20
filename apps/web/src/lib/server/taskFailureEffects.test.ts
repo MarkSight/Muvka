@@ -8,9 +8,9 @@ import {
   storyboards,
   users,
   videoTracks,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { now } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import { applyTaskFailureEffects } from "./taskFailureEffects";
 

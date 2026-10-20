@@ -16,7 +16,7 @@ import type {
   IntentMaterial,
   OutputContract,
   SlotRole,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /**
  * 一次投影的结果：`payload` 是要发出去的请求体，其余字段是诊断。

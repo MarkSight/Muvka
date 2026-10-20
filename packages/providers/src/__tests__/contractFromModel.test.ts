@@ -3,7 +3,7 @@ import {
   TextModelDefSchema,
   TtsModelDefSchema,
   VideoModelDefSchema,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { inputContractFromModel } from "../contractFromModel";
 

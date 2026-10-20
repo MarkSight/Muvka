@@ -22,8 +22,8 @@ import {
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { imageModelReferenceLimit } from "@/lib/server/workers";
-import { storyboards } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { storyboards } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";

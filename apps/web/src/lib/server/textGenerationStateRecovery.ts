@@ -8,9 +8,9 @@
  * 幂等：只会把同一批行再标一次失败；已有 `writeError` / `eventError` 保留原文，缺的填兜底文案。
  * 范围：只处理章节这两列；不入队新任务，也不改任务行。状态写入统一经 `narrativeCommands`。
  */
-import { type MarkArtLandDb, chapters, tasks } from "@markartland/db";
-import { newId } from "@markartland/shared";
-import { ACTIVE_GENERATION_STATES } from "@markartland/shared/enums";
+import { type MuvkaDb, chapters, tasks } from "@muvka/db";
+import { newId } from "@muvka/shared";
+import { ACTIVE_GENERATION_STATES } from "@muvka/shared/enums";
 import { and, inArray } from "drizzle-orm";
 import { updateChapter } from "./dataObjects/narrativeCommands";
 
@@ -25,7 +25,7 @@ const INTERRUPTED_EVENT_ERROR = "Chapter event extraction was interrupted before
  * 修复两类 stale 状态，返回各自修了几行。
  * 先一次性读出全部活动任务，再按章节逐个比对；不是每行查一次库。
  */
-export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
+export function repairStaleTextGenerationStates(db: MuvkaDb): {
   writeStates: number;
   eventStates: number;
 } {

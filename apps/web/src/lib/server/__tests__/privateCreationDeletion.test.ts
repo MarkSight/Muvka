@@ -8,7 +8,7 @@
  */
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   generationRequestOutputs,
   mediaAssetMemberships,
@@ -16,8 +16,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES } from "@markartland/providers";
+} from "@muvka/db";
+import { MINIMAX_GENERATION_PROFILES } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { createCreationThread, resolveCreationScope } from "../dataObjects/creationThreadCommands";
@@ -44,13 +44,13 @@ const DRIZZLE_DIR = fileURLToPath(
 // 固定时间戳（2023-11-14 UTC），seed 行不依赖真实时钟。
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seed(db: MarkArtLandDb): void {
+function seed(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -76,7 +76,7 @@ interface ThreadWithOutput {
  * 默认路径补一行产物并置为 `succeeded`，把版本挂进线程 scope，这样预览计数才非零。
  * 请求 id 里的随机后缀只为避免同库内重复，不作为断言输入。
  */
-function seedThreadWithOutput(db: MarkArtLandDb, options?: { active?: boolean }): ThreadWithOutput {
+function seedThreadWithOutput(db: MuvkaDb, options?: { active?: boolean }): ThreadWithOutput {
   seed(db);
   const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
   if (!thread.ok) throw new Error("thread setup failed");

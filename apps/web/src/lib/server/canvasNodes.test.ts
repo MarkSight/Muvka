@@ -12,7 +12,7 @@ import {
   users,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { CanvasNodeCreationError, createConnectedCanvasNode } from "./canvasNodes";

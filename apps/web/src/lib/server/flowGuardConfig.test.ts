@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   projects,
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   FlowGuardPromptPrerequisiteError,
@@ -18,7 +18,7 @@ import {
 } from "./flowGuardConfig";
 import { resolveObjectPrompt } from "./promptGeneration";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(process.cwd(), "..", "..", "packages", "db", "drizzle"));
   db.insert(users)

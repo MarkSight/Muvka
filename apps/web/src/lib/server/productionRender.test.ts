@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CreativePlan, RationalFps } from "@markartland/shared";
+import type { CreativePlan, RationalFps } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preflightRender, renderDelivery } from "./productionRender";
 import type { PlannedTimeline, PlannedTimelineItem } from "./productionTimeline";

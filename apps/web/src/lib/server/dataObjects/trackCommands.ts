@@ -22,7 +22,7 @@
 
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   scriptEpisodes,
@@ -31,9 +31,9 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   checkEpisodeRevisionVersion,
@@ -48,7 +48,7 @@ import {
 } from "./contracts";
 import { transitionTrackGeneration } from "./generationStateTransitions";
 
-type RelationDb = MarkArtLandDb | DbTransaction;
+type RelationDb = MuvkaDb | DbTransaction;
 type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };
@@ -1083,7 +1083,7 @@ function withRelationTransaction<T>(db: RelationDb, callback: (tx: RelationDb) =
  * 并清理候选与媒体。这里只做项目范围收窄和结果包装，返回删除条数。
  */
 export function deleteTracks(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   ids: string[],
   taskCenter?: TaskCenter,

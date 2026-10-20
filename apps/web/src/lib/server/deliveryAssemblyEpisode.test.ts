@@ -3,8 +3,8 @@
  * 预检读模型用替身（真实读模型有自己的测试），库与迁移是真实的；这些路径都发生在任何 ffmpeg 之前。
  */
 import { join } from "node:path";
-import { createDb, deliveryTimelines, projects, runMigrations, users } from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+import { createDb, deliveryTimelines, projects, runMigrations, users } from "@muvka/db";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { runDeliveryAssembly } from "./deliveryAssembly";
 

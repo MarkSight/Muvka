@@ -110,7 +110,7 @@ describe("read_skill_resource stage guard", () => {
     description: "Director art style pack for 2D flat design.",
     execution: "inject",
     instructions: "",
-    markartland: {
+    muvka: {
       stages: ["production", "asset", "storyboard"],
       skillKind: "constraint",
     },
@@ -124,7 +124,7 @@ describe("read_skill_resource stage guard", () => {
     description: "Write the next novel chapter.",
     execution: "inject",
     instructions: "",
-    markartland: {
+    muvka: {
       stage: "novel",
       roles: ["planner", "executor"],
       skillKind: "executor",

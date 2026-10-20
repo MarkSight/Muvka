@@ -1,4 +1,4 @@
-import type { PersonalEndpointOverrides, TransportKind } from "@markartland/shared";
+import type { PersonalEndpointOverrides, TransportKind } from "@muvka/shared";
 
 /**
  * 文本连接的「API 格式」预设（设置 → API 连接 → 连接信息里的那一个下拉）。

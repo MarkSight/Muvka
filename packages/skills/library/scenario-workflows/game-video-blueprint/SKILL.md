@@ -1,7 +1,7 @@
 ---
 name: game-video-blueprint
 description: Build the world and content blueprint workspace for a game-video project from the project brief: world, core loop, cast, levels, and the per-beat overview table.
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

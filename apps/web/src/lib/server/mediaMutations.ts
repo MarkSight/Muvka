@@ -18,7 +18,7 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   mediaCandidates,
@@ -29,15 +29,15 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq, inArray, or } from "drizzle-orm";
 
 /** 可被删除的业务对象类别；与任务中心的 `relatedObject.kind` 对齐。 */
 type MediaObjectKind = "asset" | "derived_asset" | "storyboard" | "video_track";
 
 /** 只用三种写操作，便于事务客户端与主库共用同一批 helper。 */
-type MediaMutationDb = Pick<MarkArtLandDb, "delete" | "select" | "update">;
+type MediaMutationDb = Pick<MuvkaDb, "delete" | "select" | "update">;
 
 /** 去空、去重；保留首次出现的顺序，删除计数与传入顺序无关。 */
 function uniqueIds(ids: string[]): string[] {
@@ -131,7 +131,7 @@ function syncTrackReferenceIds(db: MediaMutationDb, projectId: string, trackIds:
  * 调用方负责权限与具体入口（画布、资产路由、agent 工具）。
  */
 export function deleteDerivedAssetRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -228,7 +228,7 @@ function deleteDerivedAssetRowsInTransaction(
  * 传入 id 中不属于本项目的会被忽略。
  */
 export function deleteAssetRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -323,7 +323,7 @@ export function deleteAssetRows(
  * 分镜里顺序最靠前的那条；一条都不剩时同时清掉 `storyboardImagePath`，避免轨仍指向已删图片。
  */
 export function deleteStoryboardRows(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -419,7 +419,7 @@ export function deleteStoryboardRows(
  * 候选行整批删除，不做「保留选中候选」的特殊处理——轨没了，候选也没有归属目标。
  */
 export function deleteVideoTrackRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -491,7 +491,7 @@ export function hasPatchChanges(
  * 这类候选只有一条输出，音频内嵌在视频流里，没有独立的音频候选行；只需删候选行本身。
  */
 export function deleteNativeAVCandidateRows(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   candidateIds: string[],
 ): number {
@@ -531,7 +531,7 @@ export function deleteNativeAVCandidateRows(
  * 接受主库或事务客户端，所以既能被 `deleteVideoTrackRows` 在事务里调用，也能单独维护。
  */
 export function cleanupTrackAudioReferences(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   trackId: string,
 ): number {

@@ -1,10 +1,4 @@
-import {
-  assets,
-  mediaAssetVersions,
-  storyboardAssets,
-  storyboards,
-  videoTracks,
-} from "@markartland/db";
+import { assets, mediaAssetVersions, storyboardAssets, storyboards, videoTracks } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {

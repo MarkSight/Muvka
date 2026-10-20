@@ -5,7 +5,7 @@
  * `videoDescription` 与视频描述类子字段合并进既有的 `videoDesc` JSON，不碰兄弟键，也不清空未提到的键。
  * 兼容：`associateAssetsIds` 是旧拼写，路由层把它规范化成 `associatedAssetsIds` 后再交给写入 owner。
  */
-import { CameraMovement, ShotSize, SoundEffectSchema } from "@markartland/shared";
+import { CameraMovement, ShotSize, SoundEffectSchema } from "@muvka/shared";
 import { z } from "zod";
 
 /**

@@ -75,7 +75,7 @@ import {
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
-import { isActiveGenerationState } from "@markartland/shared/enums";
+import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Plus, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -544,6 +544,7 @@ export default function AssetsPage() {
       },
       confirm,
       {
+        dictionary: t,
         message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },

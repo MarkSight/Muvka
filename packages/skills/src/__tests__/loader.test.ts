@@ -23,7 +23,7 @@ allowed-tools: Bash(python *) Read
 metadata:
   author: example-org
   version: "1.0"
-  markartland.execution: subagent
+  muvka.execution: subagent
 ---
 
 # Instructions
@@ -51,7 +51,7 @@ compatibility: |
   Requires gh for pull request metadata.
 metadata:
   author: example-org
-  markartland:
+  muvka:
     execution: subagent
 disable-model-invocation: true
 ---
@@ -80,7 +80,7 @@ describe("parseSkillFile", () => {
     expect(skill.metadata).toEqual({
       author: "example-org",
       version: "1.0",
-      "markartland.execution": "subagent",
+      "muvka.execution": "subagent",
     });
     expect(skill.execution).toBe("subagent");
   });
@@ -103,26 +103,26 @@ describe("parseSkillFile", () => {
     expect(skill.compatibility).toBe("Requires git.\nRequires gh for pull request metadata.\n");
     expect(skill.metadata).toEqual({
       author: "example-org",
-      markartland: { execution: "subagent" },
+      muvka: { execution: "subagent" },
     });
     expect(skill.execution).toBe("subagent");
     expect(skill.disableModelInvocation).toBe(true);
   });
 
-  it("parses MarkArtLand workflow metadata without changing legacy metadata", () => {
+  it("parses Muvka workflow metadata without changing legacy metadata", () => {
     const skill = parseSkillFile(
       `---
 name: workflow-skill
 description: Stage-aware production planning.
 allowed-tools: [read_project_state]
-markartland:
+muvka:
   stage: production
   roles: [planner, supervisor]
   skillKind: planner
   completion: answer
 metadata:
   author: local
-  markartland:
+  muvka:
     legacy: true
 ---
 
@@ -132,13 +132,13 @@ Plan the production stage.`,
       "/x/workflow-skill/SKILL.md",
     );
 
-    expect(skill.markartland).toEqual({
+    expect(skill.muvka).toEqual({
       stage: "production",
       roles: ["planner", "supervisor"],
       skillKind: "planner",
       completion: "answer",
     });
-    expect(skill.metadata).toEqual({ author: "local", markartland: { legacy: true } });
+    expect(skill.metadata).toEqual({ author: "local", muvka: { legacy: true } });
   });
 
   it("maps Claude Code fork context to isolated subagent execution", () => {
@@ -335,7 +335,7 @@ describe("FileSkillSource", () => {
     ]) {
       expect(names).toContain(name);
       expect(source.find(name)?.disableModelInvocation).toBe(true);
-      expect(source.find(name)?.markartland?.stages).toEqual(["script"]);
+      expect(source.find(name)?.muvka?.stages).toEqual(["script"]);
     }
     expect(source.find("story-skeleton")?.packagePath).toBe("execution");
     expect(source.find("story-skeleton")?.relativePath).toBe("execution/story-skeleton");

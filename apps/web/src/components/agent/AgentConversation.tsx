@@ -41,7 +41,7 @@ import { beginActivity } from "@/lib/client/activity";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
-import type { ProjectChange } from "@markartland/shared";
+import type { ProjectChange } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { AtSign, Loader2, Paperclip, RotateCcw, Square, Wrench, X } from "lucide-react";
@@ -61,7 +61,7 @@ import {
   matchSlashCommand,
 } from "./agentComposerAssist";
 import { draftSync } from "./draftSync";
-import { coerceChatError } from "./error";
+import { chatErrorMessage, coerceChatError } from "./error";
 import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
@@ -298,15 +298,12 @@ export function AgentConversation({
   }
 
   // 历史加载失败不允许静默渲染成空会话（错误被当成「还没有消息」就是欢迎屏假象）：
-  // 就地给出错误与重试；文案经 `taskSubmissionErrorMessage` 翻译（network_unreachable 等
-  // 稳定 code 换本地化文案，未知码回落服务端原文）。
+  // 就地给出错误与重试；与实时失败共用摘要，历史接口的原始异常也不直接展示。
   if (history.isError) {
     return (
       <div role="alert" className="flex-1 p-4">
         <div className="space-y-2 rounded-lg border border-status-danger-border bg-status-danger-soft p-3">
-          <p className="text-14 text-status-danger-fg">
-            {taskSubmissionErrorMessage(history.error, t)}
-          </p>
+          <p className="text-14 text-status-danger-fg">{chatErrorMessage(history.error, t)}</p>
           <button type="button" className="btn-ghost btn-xs" onClick={() => void history.refetch()}>
             {t.retry}
           </button>
@@ -841,15 +838,7 @@ function ChatSession({
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
-  // 服务端召回致命失败写成 `agent_recall_failed:<code>` 的 error part，这里换成本地化说明。
-  const visibleErrorText = visibleError
-    ? visibleError.message.startsWith(RECALL_FAILED_ERROR_PREFIX)
-      ? t.agentRecallFailedError.replace(
-          "{code}",
-          visibleError.message.slice(RECALL_FAILED_ERROR_PREFIX.length),
-        )
-      : visibleError.message
-    : "";
+  const visibleErrorText = visibleError ? chatErrorMessage(visibleError, t) : "";
   // 钉按会话查；sessionId 为 null（项目还没有会话）时不发请求，也就没有可钉的消息。
   const pinsKey = ["agent-memory-pins", projectId, sessionId] as const;
   const pins = useQuery({
@@ -1138,7 +1127,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
           {errorCodeLabel}
         </span>
       )}
-      {turn.error ? `: ${turn.error}` : ""}
+      {turn.error ? `: ${chatErrorMessage(turn.error, t)}` : ""}
     </div>
   );
 }
@@ -1535,11 +1524,7 @@ function StepsBlock({
                   data-tool-error-code={errorCode ?? "unknown"}
                 >
                   <span className={errorMarkerClass}>{t.toolError}: </span>
-                  {/* 优先展示工具自己的错误文本；拿不到就退到通用「无效工具调用」文案。 */}
-                  {inv.state === "output-error" &&
-                  (inv as { errorText?: unknown }).errorText != null
-                    ? truncateForUi((inv as { errorText: unknown }).errorText)
-                    : t.invalidToolCall}
+                  {chatErrorMessage((inv as { errorText?: unknown }).errorText, t)}
                 </div>
               )}
               {proposal && onProposal && (
@@ -1621,7 +1606,6 @@ export function resolveAgentTextModel(input: {
 }
 
 /** 服务端召回致命失败时 error part 文本的前缀，后面跟域错误码。 */
-const RECALL_FAILED_ERROR_PREFIX = "agent_recall_failed:";
 
 /** 一次召回失败的可展示信息；`degraded` 表示服务端已降级继续本轮（助手仍会回复）。 */
 interface RecallNotice {

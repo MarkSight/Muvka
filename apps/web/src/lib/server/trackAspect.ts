@@ -9,13 +9,13 @@
  * 新项目默认竖屏 `9:16`；解析顺序固定为请求 → 轨 → 项目 → 默认，`source` 说明当前值来自哪一层。
  * 分辨率经 `normalizeResolution` 归一到 `"1080p" | "720p" | "480p"`，默认 `720p`。
  */
-import type { DbTransaction, MarkArtLandDb } from "@markartland/db";
-import { projects, videoTracks } from "@markartland/db";
+import type { DbTransaction, MuvkaDb } from "@muvka/db";
+import { projects, videoTracks } from "@muvka/db";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
   normalizeResolution,
-} from "@markartland/shared/projectOptions";
+} from "@muvka/shared/projectOptions";
 import { and, eq } from "drizzle-orm";
 
 /** 画幅/分辨率实际来自哪一层；与解析顺序一一对应，界面用它显示「当前值的来源」。 */
@@ -48,7 +48,7 @@ const nonEmpty = (value: string | null | undefined): string | null => {
  * 但分辨率仍优先用请求里的值，没有才用 `DEFAULT_RESOLUTION`。轨或项目行不存在不报错，继续往下回退。
  */
 export function resolveTrackAspect(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   trackId: string,
   requested?: TrackAspectRequest | null,

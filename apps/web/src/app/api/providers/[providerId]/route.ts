@@ -22,8 +22,8 @@ import {
 } from "@/lib/server/dataObjects/systemConfigCommands";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { maskedProviderInputValues } from "@/lib/server/secrets";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { providerClearKeysSchema, providerInputValuesSchema } from "@markartland/shared";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import { providerClearKeysSchema, providerInputValuesSchema } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

@@ -15,14 +15,8 @@
  */
 
 import { createHash } from "node:crypto";
-import {
-  type MarkArtLandDb,
-  agentContextPins,
-  agentSessions,
-  projects,
-  scriptEpisodes,
-} from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import { type MuvkaDb, agentContextPins, agentSessions, projects, scriptEpisodes } from "@muvka/db";
+import { newId, now, projectChange } from "@muvka/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { type AgentTranscriptMessage, normalizeAgentTranscript } from "../agentTranscript";
 import {
@@ -106,7 +100,7 @@ function validOrder(value: number | undefined): value is number {
  * 已软删（`deletedAt !== 0`）的会话与不存在同等处理。
  */
 function resolveScope(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scope: ContextPinScope,
 ): ScopeResolution | DomainFailure {
@@ -193,7 +187,7 @@ function pinChange(projectId: string, pinId?: string) {
  * 读正文一律以转写为准。副作用：写一行 `agent_context_pins`。
  */
 export function pinContextMessage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: PinContextMessageInput,
 ): DomainResult<ContextPinView> {
@@ -260,7 +254,7 @@ export function pinContextMessage(
  * 只读；停用的钉留在结果里由调用方决定是否排除。
  */
 export function listContextPins(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scopeInput: ContextPinScope,
 ): DomainResult<ContextPinView[]> {
@@ -289,7 +283,7 @@ export function listContextPins(
  * 值没变时 `reused: true` 且不写库、不刷 `updatedAt`。
  */
 export function updateContextPin(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   pinId: string,
   patch: UpdateContextPinInput,
@@ -337,7 +331,7 @@ export function updateContextPin(
 
 /** 停用是可逆、幂等的取消钉住；硬删除另有 {@link deleteContextPin}。钉不存在也算成功。 */
 export function unpinContextMessage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scopeInput: ContextPinScope & { messageId: string },
 ): DomainResult<{ disabled: boolean; id?: string }> {
@@ -372,7 +366,7 @@ export function unpinContextMessage(
  * 行不存在时返回 `deleted: false` 且 `reused: true`，当作幂等成功。
  */
 export function deleteContextPin(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   pinId: string,
 ): DomainResult<{ deleted: boolean; id: string }> {

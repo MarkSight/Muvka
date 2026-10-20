@@ -9,14 +9,14 @@
  * 来源：docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-008、D-009、D-011、D-013）。
  */
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryGateRuns,
   mediaCandidates,
   providerConfigs,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type CompiledRequest,
   type ContinuityCarrierPlan,
@@ -26,13 +26,13 @@ import {
   compileProductionRequest,
   planContinuityCarriers,
   resolveCapabilityProfile,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   type CapabilityProfile,
   type GenerationIntent,
   GenerationIntentSchema,
   type MaterialManifest,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -42,9 +42,8 @@ import {
 
 const vendorCapture = vi.hoisted(() => ({ params: null as VideoJobParams | null }));
 
-vi.mock("@markartland/providers", async () => {
-  const actual =
-    await vi.importActual<typeof import("@markartland/providers")>("@markartland/providers");
+vi.mock("@muvka/providers", async () => {
+  const actual = await vi.importActual<typeof import("@muvka/providers")>("@muvka/providers");
   return {
     ...actual,
     runVendorVideoJob: vi.fn(async (...args: unknown[]) => {
@@ -87,7 +86,7 @@ const REFERENCE_ONLY_TRACK_ID = "track_ep1_reference_only";
  * `inputValues`，厂商传输层就从这里读（`packages/providers/src/vendorVideo.ts` 的 `resolve`），
  * `providerBaseUrl` 也在这里查。连接不是手搭的，由下面的生产 resolver 解析。
  */
-function addHailuoConnection(db: MarkArtLandDb): void {
+function addHailuoConnection(db: MuvkaDb): void {
   db.insert(providerConfigs)
     .values({
       id: "pcf_visual_h3",
@@ -100,7 +99,7 @@ function addHailuoConnection(db: MarkArtLandDb): void {
     .run();
 }
 
-function resolvedHailuoVideo(db: MarkArtLandDb): ResolvedJobProvider {
+function resolvedHailuoVideo(db: MuvkaDb): ResolvedJobProvider {
   return resolveJobProvider(db, VISUAL_CONTINUITY_FIXTURE.projectId, "video", "MiniMax-H3");
 }
 
@@ -132,7 +131,7 @@ function h3Profile(): CapabilityProfile {
  * 用同样三个镜头、但没有 `video_track_references` 帧链接的轨道：它的 manifest 只带通用必需引用
  * （场景 + 人物 + 道具，没有首/尾帧素材），因此载体规划必须走 reference 载体。
  */
-function addReferenceOnlyTrack(db: MarkArtLandDb): void {
+function addReferenceOnlyTrack(db: MuvkaDb): void {
   db.insert(videoTracks)
     .values({
       id: REFERENCE_ONLY_TRACK_ID,
@@ -160,7 +159,7 @@ function addReferenceOnlyTrack(db: MarkArtLandDb): void {
 }
 
 /** 帧载体所需的、已选中且通过视觉门的分镜候选。 */
-function addPassedKeyframeGate(db: MarkArtLandDb, storyboardId: string): void {
+function addPassedKeyframeGate(db: MuvkaDb, storyboardId: string): void {
   db.insert(mediaCandidates)
     .values({
       id: `cnd_${storyboardId}`,
@@ -191,7 +190,7 @@ function addPassedKeyframeGate(db: MarkArtLandDb, storyboardId: string): void {
     .run();
 }
 
-function compileTrackContinuity(db: MarkArtLandDb, trackId: string): CompiledContinuityMaterials {
+function compileTrackContinuity(db: MuvkaDb, trackId: string): CompiledContinuityMaterials {
   const continuity = compileContinuityMaterials(db, {
     projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
     target: { kind: "video_track", id: trackId },
@@ -206,7 +205,7 @@ function compileTrackContinuity(db: MarkArtLandDb, trackId: string): CompiledCon
  * 结论从 gate run 读，因此没有真实门证据的 fixture 根本到不了帧载体。
  */
 function qualifiedKeyframe(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   trackId: string,
   continuity: CompiledContinuityMaterials,
 ): ContinuityKeyframeCandidate | undefined {
@@ -281,7 +280,7 @@ interface CompiledTrackRequest {
  * H3 profile 的 16:9，与 `runVideoGeneration` 的推导一致。
  */
 function compileTrackRequest(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   trackId: string,
   input: {
     profile: CapabilityProfile;
@@ -351,7 +350,7 @@ function projectedIntent(request: CompiledTrackRequest): GenerationIntent {
 }
 
 function dispatchCompiledTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   resolved: ResolvedJobProvider,
   profile: CapabilityProfile,
   request: CompiledTrackRequest,

@@ -10,15 +10,9 @@
  * 本文件是 `projects` 的 command owner 之一（另一个是 `projectDeletion.ts`），注释里不得出现
  * 调用形态的表写入。
  */
-import {
-  type MarkArtLandDb,
-  assets,
-  projects,
-  scriptWorkspaces,
-  voiceProfiles,
-} from "@markartland/db";
-import { newId, now, pickEditableProjectPatch } from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+import { type MuvkaDb, assets, projects, scriptWorkspaces, voiceProfiles } from "@muvka/db";
+import { newId, now, pickEditableProjectPatch } from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import {
   moveProjectToTrash,
@@ -46,7 +40,7 @@ type CreateInput = Partial<typeof projects.$inferInsert> & {
  * `deletedAt === 0` 是正常项目，`> 0` 是回收站项目（值即删除时间，单位 ms）。不做分页；
  * 只查该 `userId` 的行，调用方负责先确认登录。
  */
-export function listUserProjects(db: MarkArtLandDb, userId: string) {
+export function listUserProjects(db: MuvkaDb, userId: string) {
   const rows = db.select().from(projects).where(eq(projects.userId, userId)).all();
   return {
     projects: rows.filter((row) => row.deletedAt === 0),
@@ -63,7 +57,7 @@ export function listUserProjects(db: MarkArtLandDb, userId: string) {
  * `context` 当前没有参与判定，保留它是为了让命令签名一致；用户归属由入参 `userId` 决定，
  * 路由已在鉴权时确定它。
  */
-export function createProject(db: MarkArtLandDb, context: OperationContext, input: CreateInput) {
+export function createProject(db: MuvkaDb, context: OperationContext, input: CreateInput) {
   if (!resolveCreatableScenario(db, input.projectType))
     return domainFailure("invalid_relation", "Project type is not creatable");
   const timestamp = now();
@@ -106,7 +100,7 @@ export function createProject(db: MarkArtLandDb, context: OperationContext, inpu
  * 副作用：写 `projects` 行并更新 `updatedAt`，成功后回读返回落定的行。
  */
 export function updateProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   userId: string,
   id: string,
@@ -145,7 +139,7 @@ export function updateProject(
  * （`voice_profile_in_use`，跨表约束只能在命令层校验）。与现值相同时 `reused: true` 不写库。
  */
 export function setProjectNarratorVoice(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   userId: string,
   id: string,
   voiceProfileId: string | null,
@@ -197,7 +191,7 @@ export function setProjectNarratorVoice(
  * 刻意不过滤 `deletedAt`——恢复与清除必须能操作回收站里的项目；调用方各自再判断状态。
  * 只取 id 列，存在即返回行。
  */
-function owned(db: MarkArtLandDb, userId: string, id: string) {
+function owned(db: MuvkaDb, userId: string, id: string) {
   return db
     .select({ id: projects.id })
     .from(projects)
@@ -210,7 +204,7 @@ function owned(db: MarkArtLandDb, userId: string, id: string) {
  *
  * 只读；项目不存在或不属于该用户 → `not_found`。统计口径见 `projectDeletion.ts`。
  */
-export function previewProjectRemoval(db: MarkArtLandDb, userId: string, id: string) {
+export function previewProjectRemoval(db: MuvkaDb, userId: string, id: string) {
   return owned(db, userId, id)
     ? domainSuccess(previewProjectDeletion(db, id), [])
     : domainFailure("not_found", "Project not found");
@@ -224,7 +218,7 @@ export function previewProjectRemoval(db: MarkArtLandDb, userId: string, id: str
  * 返回删除后的预览。
  */
 export function trashProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   userId: string,
   id: string,
@@ -240,7 +234,7 @@ export function trashProject(
  *
  * 已删除的媒体文件不恢复。项目不存在或不属于该用户 → `not_found`；重复恢复是空操作。
  */
-export function restoreTrashedProject(db: MarkArtLandDb, userId: string, id: string) {
+export function restoreTrashedProject(db: MuvkaDb, userId: string, id: string) {
   return owned(db, userId, id)
     ? domainSuccess(restoreProject(db, id), [])
     : domainFailure("not_found", "Project not found");
@@ -254,7 +248,7 @@ export function restoreTrashedProject(db: MarkArtLandDb, userId: string, id: str
  * 项目不存在或不属于该用户 → `not_found`。
  */
 export function purgeOwnedProject(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   userId: string,
   id: string,

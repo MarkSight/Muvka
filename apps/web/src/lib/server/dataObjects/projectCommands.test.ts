@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { createDb, eq, projects, runMigrations, scriptWorkspaces, users } from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+import { createDb, eq, projects, runMigrations, scriptWorkspaces, users } from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import {
   createProject,

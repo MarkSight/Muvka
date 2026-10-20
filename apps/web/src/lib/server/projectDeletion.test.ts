@@ -15,16 +15,21 @@ import {
   runMigrations,
   scriptEpisodes,
   scriptWorkspaces,
+  settings,
   storyboards,
   tasks,
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+} from "@muvka/db";
+import { TaskCenter } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { importAsset } from "./dataObjects/assetCommands";
+import {
+  continuityGenerationAckKey,
+  writeContinuityGenerationAck,
+} from "./dataObjects/continuityGenerationAckCommands";
 import {
   moveProjectToTrash,
   previewProjectDeletion,
@@ -33,16 +38,16 @@ import {
 } from "./projectDeletion";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
 
 afterEach(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
 });
 
 function makeDb() {
   const root = mkdtempSync(join(tmpdir(), "project-deletion-"));
-  process.env.MARKARTLAND_DATA_DIR = root;
+  process.env.MUVKA_DATA_DIR = root;
   for (const dir of ["images", "videos", "audio"]) {
     mkdirSync(join(root, "storage", dir), { recursive: true });
   }
@@ -262,4 +267,20 @@ describe("project deletion owner", () => {
     expect(db.select().from(storyboards).all()).toHaveLength(0);
     expect(db.select().from(tasks).all()).toHaveLength(0);
   });
+});
+
+it("regression: 清除项目同时删除确认记忆且保留其他项目（2026-10-20）", () => {
+  const { db, root } = makeDb();
+  seedProject(db, root);
+  const ack = { fingerprint: "a".repeat(64), actor: "usr_1", reason: "reviewed" };
+  writeContinuityGenerationAck(db, continuityGenerationAckKey("prj_1", "asset", "asset"), ack);
+  writeContinuityGenerationAck(db, continuityGenerationAckKey("prj_10", "asset", "asset"), ack);
+  purgeProject(db, new TaskCenter(db), "prj_1", []);
+  expect(
+    db
+      .select()
+      .from(settings)
+      .all()
+      .map((row) => row.key),
+  ).toEqual([continuityGenerationAckKey("prj_10", "asset", "asset")]);
 });

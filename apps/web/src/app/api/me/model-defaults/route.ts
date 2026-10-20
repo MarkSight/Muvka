@@ -17,7 +17,7 @@ import {
   setPersonalModelDefault,
 } from "@/lib/server/personalModels";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import { ModelKind } from "@markartland/shared";
+import { ModelKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 

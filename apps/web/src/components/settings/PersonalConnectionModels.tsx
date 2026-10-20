@@ -32,11 +32,7 @@ import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import {
-  CONNECTION_MODEL_TOKEN_MAX,
-  type ConnectionKind,
-  transportsForKinds,
-} from "@markartland/shared";
+import { CONNECTION_MODEL_TOKEN_MAX, type ConnectionKind, transportsForKinds } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, PlugZap, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";

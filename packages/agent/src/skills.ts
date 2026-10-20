@@ -2,7 +2,7 @@
  * 技能模型与 `invoke_skill` 元工具：把技能包渲染成注入指令，并决定激活期间给会话施加
  * 什么限制（工具可见性、模型、完成条件）。
  *
- * 边界：本模块只依赖 `Skill` 接口，不解析 SKILL.md 的文件格式（那是 `@markartland/skills`
+ * 边界：本模块只依赖 `Skill` 接口，不解析 SKILL.md 的文件格式（那是 `@muvka/skills`
  * 的事），运行时因此与技能文件格式解耦。执行环节在这里判：工具契约、调用栈环、深度上限；
  * 「当前 workflow 阶段能不能激活」交给 `workflowPolicy.assertSkillInvocable`。
  *
@@ -34,10 +34,10 @@ export interface Skill {
   /** 许可证标识，原样来自技能包。 */
   license?: string;
   compatibility?: string;
-  /** 技能包自带的扩展元数据；`markartland` 键这里另有结构化字段。 */
+  /** 技能包自带的扩展元数据；`muvka` 键这里另有结构化字段。 */
   metadata?: Record<string, unknown>;
   /** workflow 归属：阶段、角色、技能种类、完成契约；缺省由描述推断（见 `workflowPolicy`）。 */
-  markartland?: SkillWorkflowMetadata;
+  muvka?: SkillWorkflowMetadata;
   /** 工具白名单。为空时不给技能加白名单限制（黑名单与资源清单仍可生效）。 */
   allowedTools?: string[];
   /** 必须成功执行过，技能才算完成的工具名。 */

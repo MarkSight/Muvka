@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { createDb, projects, runMigrations, users } from "@markartland/db";
-import type { CreativePlan } from "@markartland/shared";
+import { createDb, projects, runMigrations, users } from "@muvka/db";
+import type { CreativePlan } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { comicDramaPlan } from "../../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import { createOperationContext } from "./contracts";

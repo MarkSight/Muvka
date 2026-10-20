@@ -18,14 +18,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // 规范化为真实路径再当数据根：媒体路径策略比对的是真实路径，软链会带来两套写法。
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-archive-")));
 const dataDir = join(scratch, "data");
-const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-process.env.MARKARTLAND_DATA_DIR = dataDir;
+const previousDataDir = process.env.MUVKA_DATA_DIR;
+process.env.MUVKA_DATA_DIR = dataDir;
 
 const mocks = vi.hoisted(() => ({ requireProject: vi.fn() }));
 vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
 
 const { createDb, runMigrations, scriptEpisodes, videoCandidates, videoTracks } = await import(
-  "@markartland/db"
+  "@muvka/db"
 );
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
@@ -97,8 +97,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
   rmSync(scratch, { recursive: true, force: true });
 });
 

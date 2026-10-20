@@ -9,14 +9,14 @@
  */
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   and,
   eq,
   isNull,
   or,
   projects,
   providerConfigs,
-} from "@markartland/db";
+} from "@muvka/db";
 
 /** 配置行所属层：`user` 是个人连接，`system` 是共享的系统连接。 */
 export type ProviderConfigTier = "user" | "system";
@@ -32,7 +32,7 @@ export interface TieredProviderConfig {
  * 这比在一个被许多调用方期望「查不到就返回 null」的共享解析器里深处抛错更安全。
  */
 export function resolveOwnerIdForProject(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
 ): string | null {
   const row = db
@@ -50,7 +50,7 @@ export function resolveOwnerIdForProject(
  * 需要稳定优先级时应显式排序（例如 `defaultModels` 用定义顺序）。
  */
 export function enabledProviderConfigsForOwner(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   ownerId: string | null,
 ): TieredProviderConfig[] {
   const rows = db
@@ -78,7 +78,7 @@ export function enabledProviderConfigsForOwner(
 
 /** 取单个 providerId 对 ownerId 生效的已启用配置行；没有可用行返回 null。 */
 export function resolveProviderConfigForOwner(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   providerId: string,
   ownerId: string | null,
 ): TieredProviderConfig | null {
@@ -97,7 +97,7 @@ export function resolveProviderConfigForOwner(
  * `scope` 为 null 表示系统层。
  */
 export function configRowForScope(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   providerId: string,
   scope: string | null,
 ): typeof providerConfigs.$inferSelect | undefined {

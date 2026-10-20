@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   materializeForProvider,
@@ -24,7 +24,7 @@ import {
   mediaAssetVersions,
   normalizeStoredRef,
   storyboards,
-} from "@markartland/db";
+} from "@muvka/db";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   ensureScopeMembership,
@@ -63,7 +63,7 @@ interface ProductionImage {
  *
  * 每行取 `generatedImagePath`，没有才退回 `referenceImagePath`；两列都为空的行跳过。
  */
-function productionImages(db: MarkArtLandDb, projectId: string): ProductionImage[] {
+function productionImages(db: MuvkaDb, projectId: string): ProductionImage[] {
   const images: ProductionImage[] = [];
   for (const row of db
     .select({
@@ -104,7 +104,7 @@ function productionImages(db: MarkArtLandDb, projectId: string): ProductionImage
  * 性能：每张新图片读一次文件算 sha256；没变的图片只付一次查询。
  */
 export function syncProjectProductionMedia(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; scopeId: string; ownerUserId: string },
 ): { imported: number } {
   const images = productionImages(db, input.projectId);
@@ -200,7 +200,7 @@ export function syncProjectProductionMedia(
  * 文件不存在只跳过这一张。返回本次新登记（含复用命中）的分镜图数。
  */
 export function registerStoryboardImageVersions(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { projectId: string; ownerUserId: string },
 ): { registered: number } {
   let registered = 0;

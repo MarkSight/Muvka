@@ -24,12 +24,12 @@
 import { createHash } from "node:crypto";
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   productionBudgetEvents,
   productionEvents,
   productionOperations,
   productionRuns,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   ArtifactRefSchema,
   type BudgetEvent,
@@ -45,8 +45,8 @@ import {
   operationKeyString,
   resolveOperationIdempotency,
   validateRunCommand,
-} from "@markartland/shared";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/shared";
+import { newId, now } from "@muvka/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   type DomainResult,
@@ -118,7 +118,7 @@ function rowToEvent(row: typeof productionEvents.$inferSelect): RunEvent {
 }
 
 // 这里再导入一次共享 schema：解析入口统一走它，避免本模块自己重写一份事件字段校验。
-import { RunEventSchema as RunEventSchemaImport } from "@markartland/shared";
+import { RunEventSchema as RunEventSchemaImport } from "@muvka/shared";
 /**
  * 用共享 schema 校验事件行；成功返回 `RunEvent`，失败返回 null（由调用方决定抛还是跳过）。
  *
@@ -151,7 +151,7 @@ function RunEventSchema_parse(row: typeof productionEvents.$inferSelect): RunEve
  * 前置条件：`runId` 必须已存在，项目归属由调用方保证。
  */
 export function appendRunEvent(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: {
     runId: string;
     projectId: string;
@@ -233,7 +233,7 @@ export function appendRunEvent(
  * 副作用：追加一行运行（`status: "running"`、`revision: 0`）与一条 `run_started` 事件。
  */
 export function startProductionRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: unknown,
 ): DomainResult<{ run: RunRow; reused?: boolean }> {
@@ -361,7 +361,7 @@ export function startProductionRun(
  * `run_cancelled` 事件。非终态动作每次都会推进修订号，重复暂停不是幂等操作。
  */
 export function controlRun(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<{ run: RunRow }> {
@@ -456,10 +456,7 @@ export function controlRun(
  * 只允许在项目进回收站/清除的事务内调用。必须先停调度再让 TaskCenter 的取消观察者跑起来，
  * 否则观察者会把运行又唤醒回恢复流程。取消失败直接抛错，让外层事务整体回滚。
  */
-export function cancelProjectProductionRuns(
-  db: MarkArtLandDb | DbTransaction,
-  projectId: string,
-): void {
+export function cancelProjectProductionRuns(db: MuvkaDb | DbTransaction, projectId: string): void {
   for (const run of db
     .select()
     .from(productionRuns)
@@ -486,10 +483,7 @@ export function cancelProjectProductionRuns(
  * 只允许项目彻底清除事务调用。删除顺序固定为子表 → 父表（凭证/事件/操作 → 运行），
  * 否则外键约束会挡住；调用前必须已用 {@link cancelProjectProductionRuns} 停掉在跑的运行。
  */
-export function purgeProjectProductionRuns(
-  db: MarkArtLandDb | DbTransaction,
-  projectId: string,
-): void {
+export function purgeProjectProductionRuns(db: MuvkaDb | DbTransaction, projectId: string): void {
   db.delete(productionBudgetEvents).where(eq(productionBudgetEvents.projectId, projectId)).run();
   db.delete(productionEvents).where(eq(productionEvents.projectId, projectId)).run();
   db.delete(productionOperations).where(eq(productionOperations.projectId, projectId)).run();
@@ -526,7 +520,7 @@ export interface RegisterOperationInput {
  * `operation_registered` 事件；复用时不写库。
  */
 export function registerOperation(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   run: RunRow,
   input: RegisterOperationInput,
 ): DomainResult<{ record: typeof productionOperations.$inferSelect; reused?: boolean }> {
@@ -631,7 +625,7 @@ export function registerOperation(
  * `exhausted` 不发事件）；事件 payload 带 outputRefs 与可选 outputs。
  */
 export function transitionOperation(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   runId: string,
   projectId: string,
   operationKey: string,
@@ -738,7 +732,7 @@ export function transitionOperation(
  * 载荷缺 outputs 或不是普通对象时返回 null——null 只表示「没有可读输出」，不表示出错。
  */
 export function getProductionOperationOutputs(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   runId: string,
   operationKey: string,
 ): Record<string, unknown> | null {
@@ -771,7 +765,7 @@ export function getProductionOperationOutputs(
  * `invalid_input`。
  */
 export function saveProductionOperationSnapshot(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: { operationKey: string; attempt: number; snapshot: Record<string, unknown> },
 ): DomainResult<{ snapshotRef: string }> {
@@ -814,7 +808,7 @@ export function saveProductionOperationSnapshot(
  * 取消语义：运行已取消时不再记 `deliverable_completed`，晚到的结果只留在候选项，绝不把取消变回完成。
  */
 export function completeProductionOperation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: {
     operationKey: string;
@@ -826,7 +820,7 @@ export function completeProductionOperation(
   const projectId = context.projectId;
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   return db.transaction((tx) => {
-    const txDb = tx as unknown as MarkArtLandDb;
+    const txDb = tx as unknown as MuvkaDb;
     const op = tx
       .select()
       .from(productionOperations)
@@ -928,7 +922,7 @@ export function completeProductionOperation(
  * 幂等：按 `eventKey` 唯一，命中已有凭证时不做任何修改，`false` 表示这次没有新增。
  */
 export function appendProductionBudgetEvent(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   input: {
     projectId: string;
     event: BudgetEvent;
@@ -969,11 +963,11 @@ export function appendProductionBudgetEvent(
  * 事件打 `dispatchedAt` 标记。返回值表示操作行是否真的被这次更新命中。
  */
 export function markProductionOutboxDelivered(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { eventId: string; operationId: string; taskId: string },
 ): boolean {
   const changed = db.transaction((tx) => {
-    const txDb = tx as unknown as MarkArtLandDb;
+    const txDb = tx as unknown as MuvkaDb;
     const operation = txDb
       .update(productionOperations)
       .set({ taskId: input.taskId, updatedAt: now() })
@@ -1001,7 +995,7 @@ export function markProductionOutboxDelivered(
  * 要么给类型化失败等人工处理。返回是否命中一行。
  */
 export function recordProductionOperationReceipt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     runId: string;
     projectId: string;
@@ -1056,5 +1050,5 @@ export function groupOperationKey(input: {
   };
 }
 
-// 转出运行三表的句柄，调用方（如 `productionOperations.ts`）不必再从 `@markartland/db` 取。
+// 转出运行三表的句柄，调用方（如 `productionOperations.ts`）不必再从 `@muvka/db` 取。
 export { productionEvents, productionOperations, productionRuns };

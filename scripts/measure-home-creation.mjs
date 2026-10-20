@@ -26,7 +26,7 @@ const REQUEST_COUNT = 500;
 /** 媒体版本数：对应资产 40/页跑满 25 页的规模。 */
 const VERSION_COUNT = 1000;
 
-const dir = mkdtempSync(join(tmpdir(), "markartland-perf-"));
+const dir = mkdtempSync(join(tmpdir(), "muvka-perf-"));
 const db = createDb(join(dir, "perf.sqlite"));
 runMigrations(db, join(REPO_ROOT, "packages/db/drizzle"));
 

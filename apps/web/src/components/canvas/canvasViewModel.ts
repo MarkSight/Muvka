@@ -10,7 +10,7 @@
  * 影响面：这里的密度/几何常量被瀑布分组与布局、`CanvasCard.tsx`、`CanvasToolbar.tsx`、
  *   `CanvasInspectorPanel.tsx` 共用，改数值会同时改动这几处的几何。
  */
-import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
+import { assetSheetAspectForType } from "@muvka/shared/projectOptions";
 
 /** 画布两种视图：瀑布（默认）与关系图。 */
 export type CanvasViewMode = "waterfall" | "graph";

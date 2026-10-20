@@ -12,14 +12,14 @@
  *
  * 边界：不鉴权，`projectId` 必须已由上层授权；排序只认 `chapters.index`，不读小说表。
  */
-import { type MarkArtLandDb, chapterEvents, chapters } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { type MuvkaDb, chapterEvents, chapters } from "@muvka/db";
+import { newId } from "@muvka/shared";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
-/** 事务对象类型，从 `MarkArtLandDb.transaction` 的回调参数反推。 */
-type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
+/** 事务对象类型，从 `MuvkaDb.transaction` 的回调参数反推。 */
+type DbTransaction = Parameters<Parameters<MuvkaDb["transaction"]>[0]>[0];
 /** 两个写路径共用：内部函数既接受根连接，也接受事务。 */
-type NovelDb = MarkArtLandDb | DbTransaction;
+type NovelDb = MuvkaDb | DbTransaction;
 
 /** 事件写入输入：`coreEvent` 必填，其余按表列可选；带 `id` 是更新/移动，不带是新建。 */
 export type ChapterEventWriteInput = Partial<typeof chapterEvents.$inferInsert> & {
@@ -38,7 +38,7 @@ export type OrderedChapterEvent = typeof chapterEvents.$inferSelect & {
  * 第三个排序键 id 是并列 order 的兜底，保证同一份数据每次读出的顺序一致。
  */
 export function selectChapterEventsInStoryOrder(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
 ): OrderedChapterEvent[] {
   return db
@@ -109,7 +109,7 @@ export interface AgentChapterEvent {
  * 每次读出顺序一致——分页必须建立在稳定顺序上，否则 `nextOffset` 会漏行或重复行。
  */
 export function selectChapterEventsForAgent(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   page: { limit?: number; offset?: number } = {},
 ): AgentChapterEvent[] {
@@ -147,7 +147,7 @@ export function selectChapterEventsForAgent(
  * 与 {@link selectChapterEventsForAgent} 同一过滤口径（只按 `projectId`），否则 `total` 与页内容
  * 会互相矛盾。
  */
-export function countProjectChapterEvents(db: MarkArtLandDb, projectId: string): number {
+export function countProjectChapterEvents(db: MuvkaDb, projectId: string): number {
   return (
     db
       .select({ count: sql<number>`count(*)` })
@@ -163,7 +163,7 @@ export function countProjectChapterEvents(db: MarkArtLandDb, projectId: string):
  * 且不删任何行。返回新事件 id，顺序与入参一致。
  */
 export function replaceChapterEventsForChapter(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   chapterId: string,
   events: ChapterEventWriteInput[],
@@ -185,7 +185,7 @@ export function replaceChapterEventsForChapter(
 
 /** 逐条 upsert 事件（同一事务）：带 id 更新、可换章，不带 id 新建；顺序由每条自己的 `order` 决定。 */
 export function upsertChapterEventsInStoryOrder(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   events: ChapterEventWriteInput[],
 ): string[] {
@@ -197,7 +197,7 @@ export function upsertChapterEventsInStoryOrder(
  * （测试用「一条合法 + 一条非法」验证），不会留下被清空的项目。
  */
 export function replaceProjectChapterEvents(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   events: ChapterEventWriteInput[],
 ): string[] {
@@ -214,7 +214,7 @@ export function replaceProjectChapterEvents(
  * 返回删除行数；重排只发生在真的删过行的章上。
  */
 export function deleteChapterEventsAndResequence(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   target: { ids?: string[]; chapterId?: string },
 ): number {
@@ -405,7 +405,7 @@ function setFinalOrders(db: NovelDb, ids: string[]): void {
  * 请求但没准备好的章，调用方可以直接告诉用户，而不是默默起一个白跑的任务。
  */
 export function selectChaptersForExtractionInStoryOrder(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   chapterIds: string[],
 ): {
@@ -439,7 +439,7 @@ export function selectChaptersForExtractionInStoryOrder(
 
 /** 项目全部章的最小字段列表，按 (index, id) 排序；供下游导入与展示使用。 */
 export function selectProjectChaptersInStoryOrder(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
 ): { id: string; index: number; title: string }[] {
   return db
@@ -459,7 +459,7 @@ export function selectProjectChaptersInStoryOrder(
  * `no_writable_chapter`、`chapter_sequence_blocked`。
  */
 export function assertChapterWritingAllowed(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   chapterIds: string[],
   instruction?: string,

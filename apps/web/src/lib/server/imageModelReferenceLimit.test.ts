@@ -13,20 +13,20 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   personalProviderDefinitions,
   projects,
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   ImageModelDefSchema,
   type PersonalProviderDefinitionInput,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { declaredImageReferenceLimit, imageModelReferenceLimit } from "./workers";
 
@@ -47,7 +47,7 @@ function imageModel(modes: readonly ("text" | "single_image" | "multi_reference"
 
 /** 个人连接的图片模型定义行；`modes` 缺省就是设置表单产出的 `["text"]`。 */
 function definePersonalImageModel(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id: string,
   modelName: string,
   modes?: readonly ("text" | "single_image" | "multi_reference")[],
@@ -78,7 +78,7 @@ function definePersonalImageModel(
     .run();
 }
 
-function connect(db: MarkArtLandDb, providerId: string, enabled = true) {
+function connect(db: MuvkaDb, providerId: string, enabled = true) {
   db.insert(providerConfigs)
     .values({
       id: `pcf_${providerId}`,

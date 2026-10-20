@@ -1,5 +1,5 @@
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
-import { BLOCKING_MAX_ACTORS } from "@markartland/shared";
+import { BLOCKING_MAX_ACTORS } from "@muvka/shared";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";

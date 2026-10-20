@@ -14,7 +14,7 @@
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
-import { type MarkArtLandDb, approvalEvents } from "@markartland/db";
+import { type MuvkaDb, approvalEvents } from "@muvka/db";
 import { and, desc, eq, gte } from "drizzle-orm";
 import type { DomainResult } from "./contracts";
 import { domainFailure, domainSuccess } from "./contracts";
@@ -89,7 +89,7 @@ export interface NativeApprovalStatus {
  * 返回 `null` 表示窗口内没有该请求的事件（不是出错）。
  */
 export function getNativeOperationApproval(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   requestId: string,
 ): DomainResult<NativeApprovalStatus | null> {
   const events = db
@@ -126,7 +126,7 @@ export function getNativeOperationApproval(
  * 所以结果里的行可能早已过期，调用方不能把「出现在列表里」当作仍可推进的许可。
  */
 export function listPendingNativeApprovals(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   sinceMs?: number,
 ): NativeApprovalStatus[] {

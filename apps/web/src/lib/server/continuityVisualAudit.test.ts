@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   deliveryGateRuns,
@@ -19,13 +19,13 @@ import {
   videoCandidates,
   videoTrackReferences,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type ContinuityAdmissionResult,
   type ContinuityAuditItem,
   type MaterialSemanticRole,
   computeSnapshotCanonicalHash,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { admitEpisodeContinuity } from "./continuityAdmission";
@@ -81,16 +81,16 @@ const SCENE_HASH = "hash-scene-v1";
 const CHARACTER_HASH = "hash-character-v1";
 const PROP_HASH = "hash-prop-v1";
 const fixtureDataRoot = mkdtempSync(join(tmpdir(), "continuity-audit-data-"));
-const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
-process.env.MARKARTLAND_DATA_DIR = fixtureDataRoot;
+const previousDataRoot = process.env.MUVKA_DATA_DIR;
+process.env.MUVKA_DATA_DIR = fixtureDataRoot;
 
 afterAll(() => {
-  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  if (previousDataRoot === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataRoot;
   rmSync(fixtureDataRoot, { recursive: true, force: true });
 });
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
   db.insert(users)
@@ -103,7 +103,7 @@ function makeDb(): MarkArtLandDb {
 }
 
 function seedEpisode(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   id = "ep_1",
   enforcement: "off" | "warn" | "block_deterministic" = "warn",
 ): void {
@@ -122,7 +122,7 @@ function seedEpisode(
 }
 
 function seedAsset(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { id: string; type: string; name: string; imagePath: string | null; hash?: string },
 ): void {
   db.insert(assets)
@@ -140,7 +140,7 @@ function seedAsset(
   if (input.imagePath && input.hash) seedMediaVersion(db, input.imagePath, input.hash);
 }
 
-function seedMediaVersion(db: MarkArtLandDb, dataRef: string, sha256: string): void {
+function seedMediaVersion(db: MuvkaDb, dataRef: string, sha256: string): void {
   db.insert(mediaAssetVersions)
     .values({
       id: `mav_${sha256}`,
@@ -157,7 +157,7 @@ function seedMediaVersion(db: MarkArtLandDb, dataRef: string, sha256: string): v
 
 /** 每个场景复用的三个视觉主体；图片是否存在由入参决定。 */
 function seedSubjects(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   options: { propImage?: string | null; sceneImage?: string | null } = {},
 ): void {
   seedAsset(db, {
@@ -184,7 +184,7 @@ function seedSubjects(
 }
 
 function seedTrack(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: { id: string; model?: string | null; refs?: Array<{ assetId: string; role?: string }> },
 ): void {
   db.insert(videoTracks)
@@ -214,7 +214,7 @@ function seedTrack(
 }
 
 function seedStoryboard(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     sceneNo?: number;
@@ -332,7 +332,7 @@ function materialIdFor(input: {
 }
 
 function seedSelectedStoryboardCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     storyboardId: string;
@@ -360,7 +360,7 @@ function seedSelectedStoryboardCandidate(
 }
 
 function seedSelectedVideoCandidate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     trackId: string;
@@ -407,7 +407,7 @@ function gateFingerprintFor(input: {
 }
 
 function seedGateRun(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     candidateKind: "media_candidate" | "video_candidate";
@@ -432,7 +432,7 @@ function seedGateRun(
 }
 
 function decide(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   episodeId: string,
   enforcement: "off" | "warn" | "block_deterministic",
   confirmed = false,
@@ -448,7 +448,7 @@ function decide(
 
 /** 单个剧集的完整强制矩阵：五次准入调用，各看一次决策。 */
 function decisionMatrix(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   episodeId: string,
 ): Record<"off" | "warn" | "warnConfirmed" | "block" | "blockConfirmed", string> {
   return {
@@ -460,7 +460,7 @@ function decisionMatrix(
   };
 }
 
-function auditFor(db: MarkArtLandDb, episodeId = "ep_1") {
+function auditFor(db: MuvkaDb, episodeId = "ep_1") {
   return auditEpisodeContinuity(db, { projectId: "prj_1", episodeId });
 }
 
@@ -891,11 +891,7 @@ describe("视觉闭包 audit / admission enforcement 矩阵", () => {
 
 // ── T-E05-F03-029：读模型里「待验证」与 legacy 的区分、最新结果为准 ──
 
-function seedViewCharacter(
-  db: MarkArtLandDb,
-  id: string,
-  structured: Record<string, unknown>,
-): void {
+function seedViewCharacter(db: MuvkaDb, id: string, structured: Record<string, unknown>): void {
   db.insert(assets)
     .values({
       id,
@@ -923,7 +919,7 @@ const viewCurrentVisualSpec = {
 };
 
 function seedViewTask(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   input: {
     id: string;
     state: "failed" | "succeeded";
@@ -945,7 +941,7 @@ function seedViewTask(
     .run();
 }
 
-function loadViewItem(db: MarkArtLandDb, assetId: string) {
+function loadViewItem(db: MuvkaDb, assetId: string) {
   const items = loadVisualContinuityItems(db, {
     projectId: "prj_1",
     targets: [{ kind: "asset", id: assetId }],

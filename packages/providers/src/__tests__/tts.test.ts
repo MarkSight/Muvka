@@ -1,4 +1,4 @@
-import { type ProviderConfig, ProviderDefSchema } from "@markartland/shared";
+import { type ProviderConfig, ProviderDefSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { type TtsRequestError, createTtsTransport } from "../tts.js";

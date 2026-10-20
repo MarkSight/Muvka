@@ -12,8 +12,8 @@
  * 边界：只填 auto 槽；不建会话、不改用户标题、不扣积分（该系统调用按不收费处理）。
  */
 
-import type { LlmClient } from "@markartland/agent";
-import { type MarkArtLandDb, creationScopes, creationThreads, projects } from "@markartland/db";
+import type { LlmClient } from "@muvka/agent";
+import { type MuvkaDb, creationScopes, creationThreads, projects } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import {
   type ResolvedText,
@@ -84,7 +84,7 @@ function sanitizeLlmTitle(raw: string): string {
  * 副作用：只有守住上述条件的标题写入，写入条件里重新带上 auto/空标题/未删除，并发改名不会被打回。
  */
 export async function generateThreadTitle(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   threadId: string,
   deps: ThreadTitleGenerationDeps,
 ): Promise<void> {
@@ -162,7 +162,7 @@ export async function generateThreadTitle(
  * （会话保持未命名占位，等下次提交再试）。
  */
 export function scheduleThreadTitleGeneration(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   threadId: string,
   deps: ThreadTitleGenerationDeps,
 ): void {

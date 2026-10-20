@@ -8,7 +8,7 @@
  */
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   episodeCharacterBindings,
@@ -16,8 +16,8 @@ import {
   runMigrations,
   scriptEpisodes,
   users,
-} from "@markartland/db";
-import type { ContinuityAuditItem, ContinuityAuditResult } from "@markartland/shared";
+} from "@muvka/db";
+import type { ContinuityAuditItem, ContinuityAuditResult } from "@muvka/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ audit: null as ContinuityAuditResult | null }));
@@ -49,7 +49,7 @@ function auditItem(
   };
 }
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(
     db,
@@ -89,7 +89,7 @@ function makeDb(): MarkArtLandDb {
 }
 
 describe("连贯性自动修复计划", () => {
-  let db: MarkArtLandDb;
+  let db: MuvkaDb;
   beforeEach(() => {
     db = makeDb();
     fixture.audit = { episodeId: "episode", status: "blocked", items: [] };

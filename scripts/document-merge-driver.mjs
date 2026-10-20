@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * Git 三方合并驱动：`.gitattributes` 把 `CHANGELOG.md` 与 `docs/` 下的 Markdown
- * 绑到 `markartland-document` 合并驱动，两侧都改到同一处时由本脚本写出合并结果。
+ * 绑到 `muvka-document` 合并驱动，两侧都改到同一处时由本脚本写出合并结果。
  *
  * 进程角色：独立 CLI，参数由 Git 传入：`%O` 基线、`%A` 当前（main）侧、`%B` 待提交侧、
  * `%P` 仓库内逻辑路径。调用方是 `package.json` 的 `postinstall`（写入 `merge.*.driver` 配置）
- * 与 `scripts/markartland.mjs` rebase 流程里的 `documentMergeGitConfig()`。
+ * 与 `scripts/muvka.mjs` rebase 流程里的 `documentMergeGitConfig()`。
  * 边界：只处理托管路径，其他路径直接抛错、交给 Git 按普通冲突停下。
  * 结果写回 `%A`（Git 指定的结果文件）；前三个参数是临时文件的宿主文件系统路径，第四个是逻辑路径。
  */

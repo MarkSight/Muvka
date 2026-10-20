@@ -29,13 +29,13 @@ import {
   probeProviderModel,
   resolveModelMetadata,
   specializeDefForModel,
-} from "@markartland/providers";
+} from "@muvka/providers";
 import {
   ConnectionModelNameSchema,
   ModelKind,
   TransportKind,
   transportAllowsKind,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /**

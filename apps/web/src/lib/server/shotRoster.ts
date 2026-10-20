@@ -8,7 +8,7 @@
  * 纯函数、不碰数据库；名册的数据来源（资产 + `character_bios.gender`）由 `workers.ts` 装配。
  */
 
-import { type MarkArtLandDb, assets, characterBios } from "@markartland/db";
+import { type MuvkaDb, assets, characterBios } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { characterSheetAnchors } from "./assetPrompt";
 
@@ -284,7 +284,7 @@ export function groundedRosterSentence(cast: readonly RosterMember[]): string {
  * 对白说话人不在挂接资产里时自然不计入。
  */
 export function buildShotCast(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   subjects: readonly { name: string; type: string; description?: string }[],
 ): RosterMember[] {

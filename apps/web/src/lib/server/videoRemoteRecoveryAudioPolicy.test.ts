@@ -22,8 +22,8 @@ import {
   users,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { now } from "@markartland/shared";
+} from "@muvka/db";
+import { now } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ffmpegState = vi.hoisted(() => ({
@@ -144,14 +144,14 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
     ffmpegState.snapshots = [];
     ffmpegState.fail = false;
     storageRoot = mkdtempSync(join(tmpdir(), "mal-recovery-audio-"));
-    originalDataDir = process.env.MARKARTLAND_DATA_DIR;
-    process.env.MARKARTLAND_DATA_DIR = storageRoot;
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = storageRoot;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
-    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
     rmSync(storageRoot, { recursive: true, force: true });
   });
 

@@ -20,9 +20,9 @@ import {
   providerConfigs,
   runMigrations,
   users,
-} from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { probeLocalDependencies } from "./connectionStatus";
 import {

@@ -1162,7 +1162,7 @@ describe("ComfyUI 卡片的导入工作流入口（F-046）", () => {
   });
 
   it("本地发行不显示「仅管理员」限制：提示与失败文案用不含管理员的版本，服务器发行保持原文案", async () => {
-    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
     try {
       openComfy();
       expect(screen.getByText("t:connectionsImportWorkflowHintLocal")).toBeInTheDocument();

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   createDb,
   creationScopes,
   creationThreads,
@@ -16,8 +16,8 @@ import {
   runMigrations,
   settings,
   users,
-} from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES, MINIMAX_H3_GENERATION_PROFILE } from "@markartland/providers";
+} from "@muvka/db";
+import { MINIMAX_GENERATION_PROFILES, MINIMAX_H3_GENERATION_PROFILE } from "@muvka/providers";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { assertCreationScopeAccess } from "../../creationScopeGuard";
@@ -47,13 +47,13 @@ const DRIZZLE_DIR = fileURLToPath(
 /** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟，排序断言才稳定。 */
 const T0 = 1_700_000_000_000;
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
-function seedUserAndProject(db: MarkArtLandDb): void {
+function seedUserAndProject(db: MuvkaDb): void {
   db.insert(users)
     .values([
       { id: "usr_1", name: "Alice", passwordHash: "hash-a", createdAt: T0 },
@@ -68,7 +68,7 @@ function seedUserAndProject(db: MarkArtLandDb): void {
     .run();
 }
 
-function seedMediaVersion(db: MarkArtLandDb, id: string): void {
+function seedMediaVersion(db: MuvkaDb, id: string): void {
   db.insert(mediaAssetVersions)
     .values({
       id,
@@ -133,7 +133,7 @@ describe("creation scope/thread commands (T019)", () => {
     const scratch = mkdtempSync(join(tmpdir(), "mal-thread-idempotency-"));
     const file = join(scratch, "fixture.sqlite");
     let a = createDb(file);
-    let b: MarkArtLandDb | undefined;
+    let b: MuvkaDb | undefined;
     try {
       runMigrations(a, DRIZZLE_DIR);
       seedUserAndProject(a);

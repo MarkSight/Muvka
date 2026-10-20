@@ -16,15 +16,15 @@
 
 import {
   type DbTransaction,
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   projects,
   scriptEpisodeAssets,
   scriptEpisodes,
   voiceProfiles,
-} from "@markartland/db";
-import { assignProjectVoices } from "@markartland/providers";
+} from "@muvka/db";
+import { assignProjectVoices } from "@muvka/providers";
 import {
   type AssetVisualSourceRef,
   AssetVisualSourceRefSchema,
@@ -41,8 +41,8 @@ import {
   readAssetVisualSpec,
   withAssetProvenance,
   writeAssetVisualSpec,
-} from "@markartland/shared";
-import type { TaskCenter } from "@markartland/tasks";
+} from "@muvka/shared";
+import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import {
   type AssetIdentityCandidate,
@@ -74,7 +74,7 @@ type DerivedInput = Partial<typeof derivedAssets.$inferInsert> & {
   name: string;
 };
 /** 命令用到的 db 能力子集，事务句柄（`tx`）也能满足，因此同一套函数在事务内外都能用。 */
-type AssetWriteDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type AssetWriteDb = Pick<MuvkaDb, "select" | "insert" | "update" | "delete">;
 
 /** 取上下文里的项目 id；缺失或空白返回 null，由各命令转成 `invalid_input`。 */
 function projectIdFrom(context: OperationContext) {
@@ -110,7 +110,7 @@ function cleanTags(input: unknown): string[] {
  * `imported`。副作用：写一行 `assets`。
  */
 export function createAsset(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: AssetInput,
 ) {
@@ -189,7 +189,7 @@ export function createAsset(
  * （并发删除），而不是返回过期快照。
  */
 export function updateAsset(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   id: string,
   patch: Partial<typeof assets.$inferInsert>,
@@ -236,7 +236,7 @@ function sheetStatus(row: typeof assets.$inferSelect): CharacterSheetStatus {
   };
 }
 
-function characterInProject(db: MarkArtLandDb, projectId: string, id: string) {
+function characterInProject(db: MuvkaDb, projectId: string, id: string) {
   return db
     .select()
     .from(assets)
@@ -249,7 +249,7 @@ function characterInProject(db: MarkArtLandDb, projectId: string, id: string) {
  *
  * 资产不属于当前项目 → `not_found`；非角色资产 → `invalid_input`。只读。
  */
-export function readCharacterSheetStatus(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function readCharacterSheetStatus(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = characterInProject(db, projectId, id);
@@ -265,7 +265,7 @@ export function readCharacterSheetStatus(db: MarkArtLandDb, context: OperationCo
  * 当前没有设定图（生成图与参考图都为空）→ `invalid_input`；已是确认状态时 `reused: true` 不写库。
  * 重新生成设定板会改变当前图，确认随之自动失效，用户需重新确认。
  */
-export function confirmCharacterSheet(db: MarkArtLandDb, context: OperationContext, id: string) {
+export function confirmCharacterSheet(db: MuvkaDb, context: OperationContext, id: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = characterInProject(db, projectId, id);
@@ -292,7 +292,7 @@ export function confirmCharacterSheet(db: MarkArtLandDb, context: OperationConte
  * 本来就未记录确认时 `reused: true` 不写库。
  */
 export function resetCharacterSheetConfirmation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   id: string,
 ) {
@@ -320,7 +320,7 @@ export function resetCharacterSheetConfirmation(
  * 里无意义），来源标记改写为 `imported`。不做去重：每次调用都新建一行。
  */
 export function importAsset(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   source: typeof assets.$inferSelect,
 ) {
@@ -619,7 +619,7 @@ export function deriveCostumePropSheet(
  * `updatedAt`，因为这张表没有该列。
  */
 export function updateDerivedAsset(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   id: string,
   patch: Partial<typeof derivedAssets.$inferInsert>,
@@ -665,11 +665,7 @@ export function updateDerivedAsset(
  * 衍生行没有生成图时 `invalid_transition`。复用 {@link updateAsset} 落基础资产，
  * 因此同图重复提升是幂等的；基础资产不存在或更新后读不到时会原样返回它的失败。
  */
-export function promoteDerivedAsset(
-  db: MarkArtLandDb,
-  context: OperationContext,
-  derivedId: string,
-) {
+export function promoteDerivedAsset(db: MuvkaDb, context: OperationContext, derivedId: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const variation = db
@@ -700,7 +696,7 @@ export function promoteDerivedAsset(
  * 幂等键 `剧集 + 资产 + 种类`：已存在直接复用。副作用：写一行 `scriptEpisodeAssets`。
  */
 export function linkEpisodeAsset(
-  db: MarkArtLandDb | DbTransaction,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: { scriptEpisodeId: string; assetId: string; assetKind: "asset" | "derived_asset" },
 ) {
@@ -747,7 +743,7 @@ export function linkEpisodeAsset(
  * 返回实际删除的行数；没有任何行被删也算成功。剧集必须属于当前项目（`invalid_relation`）。
  */
 export function unlinkEpisodeAssets(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scriptEpisodeId: string,
   refs?: { assetId: string; assetKind: "asset" | "derived_asset" }[],
@@ -795,7 +791,7 @@ export function unlinkEpisodeAssets(
  * 中途失败会回滚，不会留下「旧的没了、新的没写全」的中间态。
  */
 export function replaceEpisodeAssets(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   scriptEpisodeId: string,
   refs: { assetId: string; assetKind: "asset" | "derived_asset" }[],
@@ -850,7 +846,7 @@ export function replaceEpisodeAssets(
  * 活动任务都由它负责，这里只补项目边界并回报删除行数。
  */
 export function deleteAssets(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -863,7 +859,7 @@ export function deleteAssets(
 
 /** 批量删除衍生资产；规则同 {@link deleteAssets}，由 `deleteDerivedAssetRows` 落地。 */
 export function deleteDerivedAssets(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   ids: string[],
   taskCenter?: TaskCenter,
@@ -1255,7 +1251,7 @@ function locateEnrichmentTarget(
  * 来源引用（幂等靠它定位）。
  */
 export function enrichAssetVisualSpec(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: AssetVisualSpecEnrichmentInput,
 ): AssetEnrichmentResult {
@@ -1412,7 +1408,7 @@ const VOICE_LOCKED = "voice_locked: unlock the voice before changing it";
  * 先占者保留，后到者冲突）。profile 不属于本项目按 `not_found` 处理。
  */
 export function bindAssetVoiceProfile(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   assetId: string,
   profileId: string,
@@ -1471,7 +1467,7 @@ export function bindAssetVoiceProfile(
 }
 
 /** 解绑角色音色；已锁定 `voice_locked`。本来就没绑时 `reused: true`。 */
-export function unbindAssetVoice(db: MarkArtLandDb, context: OperationContext, assetId: string) {
+export function unbindAssetVoice(db: MuvkaDb, context: OperationContext, assetId: string) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const character = characterForVoice(db, projectId, assetId);
@@ -1486,7 +1482,7 @@ export function unbindAssetVoice(db: MarkArtLandDb, context: OperationContext, a
  * 换绑与解绑都先要解锁。已处于目标状态时 `reused: true`。
  */
 export function setAssetVoiceLock(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   assetId: string,
   locked: boolean,

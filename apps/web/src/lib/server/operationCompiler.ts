@@ -19,16 +19,16 @@
 import { deepFreeze } from "./operationBinding";
 
 import { createHash, randomUUID } from "node:crypto";
-import type { ProductionResult } from "@markartland/shared/creativePlan";
-import { productionError, productionOk } from "@markartland/shared/creativePlan";
+import type { ProductionResult } from "@muvka/shared/creativePlan";
+import { productionError, productionOk } from "@muvka/shared/creativePlan";
 import type {
   DeploymentBinding,
   OperationNode,
   PreparedInvocation,
-} from "@markartland/shared/operationNode";
-import { PreparedInvocationSchema } from "@markartland/shared/operationNode";
-import type { MaterialRef } from "@markartland/shared/productionMedia";
-import { canonicalSnapshotJson, defaultStableHash } from "@markartland/shared/productionMedia";
+} from "@muvka/shared/operationNode";
+import { PreparedInvocationSchema } from "@muvka/shared/operationNode";
+import type { MaterialRef } from "@muvka/shared/productionMedia";
+import { canonicalSnapshotJson, defaultStableHash } from "@muvka/shared/productionMedia";
 
 // ── 编译输入 ───────────────────────────────────────────────────────────────────
 

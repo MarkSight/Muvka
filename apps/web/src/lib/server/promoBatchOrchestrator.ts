@@ -18,7 +18,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   materializeForProvider,
   mediaCandidates,
   projects,
@@ -28,9 +28,9 @@ import {
   tasks,
   videoCandidates,
   videoTracks,
-} from "@markartland/db";
-import { newId } from "@markartland/shared";
-import type { TaskCenter, TaskChangeEvent, TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { newId } from "@muvka/shared";
+import type { TaskCenter, TaskChangeEvent, TaskRow } from "@muvka/tasks";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { admitGenerationConsumer } from "./continuityGenerationConsumers";
 import { enqueueCreativeDocumentGeneration } from "./creativeDocumentTasks";
@@ -148,7 +148,7 @@ function text(value: unknown): string | null {
  * 由下游的准入判定决定是放行还是报 `continuity_unavailable`。
  */
 function batchContinuityConfirmation(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   batchId: string,
 ): { confirmed: boolean; actor?: string; reason?: string } {
   const batch = db
@@ -179,7 +179,7 @@ function batchContinuityConfirmation(
  * 未确认的连续性在准入层被拒，不在这里悄悄放行。
  */
 function requirePromoTargetAdmission(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   batchId: string,
   target:
@@ -201,7 +201,7 @@ function requirePromoTargetAdmission(
  * 与任务 payload 里的 `count` 一致（任务没带 count 时不过滤）。同项目多个候选取最新创建的那个。
  * 找不到返回 null，调用方据此放弃推进。
  */
-function findLegacyBatch(db: MarkArtLandDb, task: TaskRow): string | null {
+function findLegacyBatch(db: MuvkaDb, task: TaskRow): string | null {
   const requestedCount = payloadOf(task).count;
   return (
     db
@@ -229,7 +229,7 @@ function findLegacyBatch(db: MarkArtLandDb, task: TaskRow): string | null {
  * 用任务 payload 里的 `existingRowIds` 过滤已处理过的行，再截取 `count` 条（至少 1 条）。
  * 这是「同一批配方被重复提交时不重复建剧集」的那道闸门。
  */
-function newRecipeRows(db: MarkArtLandDb, task: TaskRow) {
+function newRecipeRows(db: MuvkaDb, task: TaskRow) {
   const workspace = db
     .select()
     .from(scriptWorkspaces)
@@ -256,7 +256,7 @@ function newRecipeRows(db: MarkArtLandDb, task: TaskRow) {
  *
  * 配方任务本身不属于任何片段阶段，这里是让它留下批次与首个片段的线索，供后续事件与重放找回上下文。
  */
-function attachBatchLineage(db: MarkArtLandDb, task: TaskRow, metadata: PipelineMetadata): void {
+function attachBatchLineage(db: MuvkaDb, task: TaskRow, metadata: PipelineMetadata): void {
   db.update(tasks)
     .set({ payload: { ...payloadOf(task), ...metadata } })
     .where(eq(tasks.id, task.id))
@@ -270,7 +270,7 @@ function attachBatchLineage(db: MarkArtLandDb, task: TaskRow, metadata: Pipeline
  * `commitClipPlanRow` 落到剧集（同一行重复提交由它保证幂等），任何一行提交失败都抛错。
  * 只有第一行会把血统写回配方任务；每个片段各排一个 `episode_script` 任务，都带 phase1/script 血统。
  */
-function startFromRecipe(db: MarkArtLandDb, taskCenter: TaskCenter, task: TaskRow): void {
+function startFromRecipe(db: MuvkaDb, taskCenter: TaskCenter, task: TaskRow): void {
   const batchId = text(payloadOf(task).batchId) ?? findLegacyBatch(db, task);
   if (!batchId) return;
   const rows = newRecipeRows(db, task);
@@ -339,7 +339,7 @@ function activePipelineTask(
 
 /** 排一个创作文档任务（shooting_plan 或 storyboard_table），剧集与血统随 metadata 带上。 */
 function enqueueCreativeStage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -359,7 +359,7 @@ function enqueueCreativeStage(
  * 用户手写的提示词当成空白覆盖。已有同阶段活动任务时直接返回，不重复建。
  */
 function enqueueTrackPrompt(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -407,7 +407,7 @@ function enqueueTrackPrompt(
  * 只有真正新建了任务才把分镜状态推到排队中。
  */
 function queueStoryboardStage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -496,7 +496,7 @@ function queueStoryboardStage(
  * 只有新建时才把轨道状态推到排队中。
  */
 function queueVideoStage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -565,7 +565,7 @@ function queueVideoStage(
  * 无叠加层；任务描述里的 `desc` 是给 UI 的 i18n key 加参数，不是文案原文。
  */
 function queueCompositeStage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -644,7 +644,7 @@ function queueCompositeStage(
 
 /** 按项目隔离读批次行；项目或批次对不上返回 undefined。 */
 function batchRowFromId(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   projectId: string,
   batchId: string,
 ): typeof promoBatchRuns.$inferSelect | undefined {
@@ -664,7 +664,7 @@ function batchRowFromId(
  * `promoPurpose` 只允许三档，未知值一律按 `ua_creative`。
  */
 function queueDeliveryGateStage(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   metadata: PipelineMetadata,
@@ -737,7 +737,7 @@ function queueDeliveryGateStage(
  * 前者是文本生成、重放会改内容，后者收口终态由批次状态决定。
  */
 export function replayPromoBatchHandoffs(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   projectId: string,
   batchId: string,
@@ -774,7 +774,7 @@ export function replayPromoBatchHandoffs(
  * 兜底：交接抛错时先记录日志，再把批次收成失败终态；不然批次会永远停在「运行中」而没人推进。
  */
 export function observePromoBatchTaskChange(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   taskCenter: TaskCenter,
   event: TaskChangeEvent,
 ): void {

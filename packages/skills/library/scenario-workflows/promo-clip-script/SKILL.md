@@ -5,7 +5,7 @@ name: promo-clip-script
 description: Write one shootable game promotion clip script with independent hook variants, a three-second promise, gameplay proof, deterministic overlays, and independent aspect notes.
 metadata:
   budget: one structured clip script per invocation
-markartland:
+muvka:
   stage: script
   roles: [executor]
   skillKind: executor

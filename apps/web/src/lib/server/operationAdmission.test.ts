@@ -1,5 +1,5 @@
-import type { OperationEdge, OperationPort } from "@markartland/shared";
-import { BudgetViewSchema } from "@markartland/shared";
+import type { OperationEdge, OperationPort } from "@muvka/shared";
+import { BudgetViewSchema } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type AdmissionCheckInput,

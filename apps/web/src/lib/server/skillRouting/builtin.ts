@@ -11,7 +11,7 @@
  * （`skillRouting.test.ts` 逐行校验）。
  * 达标检验：新增画风/题材/工作流的支持 = 只加一行配置，核心代码零改动。
  */
-import type { SkillRouteRow, SkillRouteSlot } from "@markartland/shared";
+import type { SkillRouteRow, SkillRouteSlot } from "@muvka/shared";
 
 /** 造一行内置路由的公共骨架：id 固定为 `builtin:<slot>:<key>`，条件缺省全空、优先级 0、启用。 */
 function row(

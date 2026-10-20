@@ -12,8 +12,8 @@ import {
   projects,
   runMigrations,
   users,
-} from "@markartland/db";
-import type { RunStatus } from "@markartland/shared";
+} from "@muvka/db";
+import type { RunStatus } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {

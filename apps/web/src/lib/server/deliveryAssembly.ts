@@ -19,16 +19,16 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   deliveryGateRuns,
   materializeForProvider,
   mediaCandidates,
   resolveDataPath,
   scriptEpisodes,
   toDataRef,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
-import type { TaskRow } from "@markartland/tasks";
+} from "@muvka/db";
+import { newId, now } from "@muvka/shared";
+import type { TaskRow } from "@muvka/tasks";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { OperationContext } from "./dataObjects/contracts";
@@ -147,7 +147,7 @@ function asAborted(error: unknown, signal: AbortSignal): boolean {
 }
 
 export async function runDeliveryAssembly(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   deps: DeliveryAssemblyDeps = {},
@@ -165,7 +165,7 @@ export async function runDeliveryAssembly(
 // ── 集成片（episode） ───────────────────────────────────────────────────────────
 
 async function assembleEpisode(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   payload: Extract<DeliveryAssemblyPayload, { scope: "episode" }>,
@@ -291,7 +291,7 @@ async function assembleEpisode(
  * 取消 / 失败：时间线落 cancelled / failed 再抛；删除临时输出与本次写下的外挂文件。
  */
 export async function composeDeliveryTimeline(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   input: { timelineId: string; outputPath: string; locale: string; draft?: boolean },
@@ -428,7 +428,7 @@ export async function composeDeliveryTimeline(
         return { ...placed, audio: item.audio };
       }),
       cursorMs,
-      () => mkdtempSync(join(tmpdir(), "markartland-mix-")),
+      () => mkdtempSync(join(tmpdir(), "muvka-mix-")),
       {
         runFfmpeg: (args) => run(args, { signal }),
         ...(deps.probeAudioDurationMs ? { probeDurationMs: deps.probeAudioDurationMs } : {}),
@@ -543,7 +543,7 @@ function readCuesBesideOutput(outputRef: string): SubtitleCue[] {
  * 结论只写进门禁 run，不影响任务成败；合集与导出读这个 run。
  */
 async function recordOutputGate(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   input: {
@@ -603,7 +603,7 @@ async function recordOutputGate(
 // ── 全片合集（series） ──────────────────────────────────────────────────────────
 
 async function assembleSeries(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   task: TaskRow,
   signal: AbortSignal,
   payload: Extract<DeliveryAssemblyPayload, { scope: "series" }>,

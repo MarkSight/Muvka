@@ -26,7 +26,7 @@ import {
   type ScenarioProductionModule,
   type SourceCatalog,
   productionOk,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 // ── 助手 ─────────────────────────────────────────────────────────────────────
 

@@ -19,7 +19,7 @@ import {
   videoCandidates,
   videoTrackStoryboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import { describe, expect, it } from "vitest";
 import {
   STRIP_MODEL_AUDIO_BY_MODE,

@@ -26,7 +26,7 @@ function journalEntries(): JournalEntry[] {
 /** 只含 idx 18 之前迁移的目录，即 0017 发布后的真实旧表形状。 */
 function previousReleaseMigrations(): string {
   const entries = journalEntries().filter((entry) => entry.idx < 18);
-  const folder = mkdtempSync(join(tmpdir(), "markartland-compilation-legacy-"));
+  const folder = mkdtempSync(join(tmpdir(), "muvka-compilation-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
   for (const entry of entries) {

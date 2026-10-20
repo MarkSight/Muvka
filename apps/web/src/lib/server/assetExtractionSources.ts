@@ -15,7 +15,7 @@ import {
   type AssetVisualSourceRef,
   type AssetVisualSourceType,
   canonicalJsonStringify,
-} from "@markartland/shared";
+} from "@muvka/shared";
 
 /** 一个剧集及其工作区；抽取用到的是 id、剧集号、名称、正文与结构化块。 */
 export interface AssetExtractionEpisodeSource {

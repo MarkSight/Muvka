@@ -12,7 +12,7 @@
  * 并发：写之前用 `context.expectedVersion` 校验剧集修订号，不一致返回 `version_conflict`，
  * 事务整体回滚。
  * 边界：不生成候选、不删候选；计划移除的行只断成员与引用关系。计划 schema 的 owner 是
- * `@markartland/shared`。
+ * `@muvka/shared`。
  * 隔离：业务行查询都带 `projectId`（有一处只按主键读版本号，见 findings）；稳定 ID 撞上别的项目
  * 的同 ID 行时按 `invalid_relation` 失败。
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得
@@ -20,21 +20,21 @@
  */
 import { createHash } from "node:crypto";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   derivedAssets,
   episodeProductionWorkspaces,
   scriptEpisodes,
   storyboards,
   videoTracks,
-} from "@markartland/db";
+} from "@muvka/db";
 import {
   type CreativePlan,
   type PlanPatch,
   validateCreativePlan,
   validatePlanPatch,
-} from "@markartland/shared";
-import { newId, now } from "@markartland/shared";
+} from "@muvka/shared";
+import { newId, now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type DomainResult,
@@ -392,7 +392,7 @@ function metadataOf(row: { videoDesc: unknown }): Record<string, unknown> {
 }
 
 /** 读本项目的 `video_tracks` 工作区行（带 projectId 隔离）；投影索引存在它的 structured 里。 */
-function episodeWorkspace(db: Pick<MarkArtLandDb, "select">, projectId: string) {
+function episodeWorkspace(db: Pick<MuvkaDb, "select">, projectId: string) {
   return db
     .select()
     .from(episodeProductionWorkspaces)
@@ -549,7 +549,7 @@ function durationsForGroup(plan: CreativePlan, group: ProjectionGroup): Map<stri
  * 顺序只影响查询次数。
  */
 function assetKind(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   assetId: string,
 ): "asset" | "derived_asset" | null {
@@ -577,7 +577,7 @@ function assetKind(
  * 入口处已经校验过一遍锚点，这里是事务内的第二次检查，跳过等于让引用少挂一个。
  */
 function referencesForAnchors(
-  db: Pick<MarkArtLandDb, "select">,
+  db: Pick<MuvkaDb, "select">,
   projectId: string,
   plan: CreativePlan,
   anchorIds: string[],
@@ -620,7 +620,7 @@ function projectionOperation(
  * 移除语义：上次投影有、这次计划里没有的镜头与组只断关系和引用，不删候选、不删媒体。
  */
 export function projectPlan(
-  db: MarkArtLandDb,
+  db: MuvkaDb,
   context: OperationContext,
   input: ProjectPlanInput,
 ): DomainResult<PlanProjectionResult> {

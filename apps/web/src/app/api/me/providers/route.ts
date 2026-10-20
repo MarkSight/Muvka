@@ -23,8 +23,8 @@ import {
   visibleProviderDefinitionEntries,
 } from "@/lib/server/providerDefinitions";
 import { maskedProviderInputValues, providerSetKeys } from "@/lib/server/secrets";
-import { and, eq, personalProviderDefinitions, providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { and, eq, personalProviderDefinitions, providerConfigs } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
   CONNECTION_KINDS,
   type ConnectionKind,
@@ -37,7 +37,7 @@ import {
   transportAllowsKind,
   validatePersonalProviderDefinition,
   validatePersonalProviderInputValues,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 interface ConnectionDefinitionDto {

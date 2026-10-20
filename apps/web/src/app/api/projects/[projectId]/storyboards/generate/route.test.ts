@@ -1,4 +1,4 @@
-import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const T2I = `comfyui::comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;

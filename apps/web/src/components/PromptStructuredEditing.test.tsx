@@ -1,4 +1,4 @@
-import { REFERENCE_STRENGTH_DEFAULT, referenceStrengthPhrase } from "@markartland/shared";
+import { REFERENCE_STRENGTH_DEFAULT, referenceStrengthPhrase } from "@muvka/shared";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";

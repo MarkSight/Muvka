@@ -6,7 +6,7 @@ description: Shape a game promotion clip as a character spotlight with a tight i
 metadata:
   slot: genre_pack
   budget: one style-guided clip plan per invocation
-markartland:
+muvka:
   stage: script
   stages: [script]
   roles: [executor]

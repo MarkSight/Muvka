@@ -22,7 +22,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type MarkArtLandDb,
+  type MuvkaDb,
   assets,
   createDb,
   derivedAssets,
@@ -33,8 +33,8 @@ import {
   storyboardAssets,
   storyboards,
   users,
-} from "@markartland/db";
-import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
+} from "@muvka/db";
+import { FileSkillSource, builtinLibraryDir } from "@muvka/skills";
 import { describe, expect, it } from "vitest";
 import {
   buildGenerationEnvelope,
@@ -43,7 +43,7 @@ import {
   compileImageGenerationRequest,
 } from "./promptInjectionPolicy";
 
-function makeDb(): MarkArtLandDb {
+function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   db.insert(users)

@@ -37,7 +37,7 @@ import type {
   GenerationInputRole,
   GenerationRecipe,
   GenerationRecipeInput,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import {
   ArrowUp,
   AtSign,

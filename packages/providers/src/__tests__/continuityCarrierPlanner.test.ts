@@ -16,7 +16,7 @@ import {
   CapabilityProfileSchema,
   type MaterialManifest,
   type MaterialRef,
-} from "@markartland/shared";
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   type ContinuityCarrierPlan,

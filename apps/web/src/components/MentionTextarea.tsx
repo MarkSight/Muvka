@@ -14,7 +14,7 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { resolveMentionFeedback } from "@/lib/mentionResolutionFeedback";
-import { parseAssetMentions } from "@markartland/shared";
+import { parseAssetMentions } from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent, ReactNode, SyntheticEvent, UIEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";

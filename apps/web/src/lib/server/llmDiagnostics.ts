@@ -2,19 +2,18 @@
  * LLM 诊断日志：只落两类事件——超长输出与超时——写成 NDJSON，供事后回看模型到底产出了什么。
  *
  * 数据通道：`llm.ts` 的调用记录（`recordLongLlmOutput` / `recordLlmTimeoutDiagnostic`）→ 本模块 →
- * `MARKARTLAND_LLM_DIAGNOSTIC_LOG` 指定文件，未配置时落到 `.tmp/llm-long-output.ndjson`。
+ * `MUVKA_LLM_DIAGNOSTIC_LOG` 指定文件，未配置时落到 `.tmp/llm-long-output.ndjson`。
  * 日志是全量的：system、messages、工具定义、已产出的文本都写进去，所以只适合本地排查，不要指向共享盘。
  * 边界：任何写盘失败都吞掉——诊断绝不能打断模型执行。
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { LlmCallInput, LlmPurpose, LlmResponse } from "@markartland/agent";
+import type { LlmCallInput, LlmPurpose, LlmResponse } from "@muvka/agent";
 
 /** 超过这个 token 数就留一条诊断；只是排查阈值，不是业务上限。 */
 const LONG_OUTPUT_TOKEN_THRESHOLD = 10_000;
 const DIAGNOSTIC_LOG =
-  process.env.MARKARTLAND_LLM_DIAGNOSTIC_LOG ||
-  resolve(process.cwd(), ".tmp", "llm-long-output.ndjson");
+  process.env.MUVKA_LLM_DIAGNOSTIC_LOG || resolve(process.cwd(), ".tmp", "llm-long-output.ndjson");
 
 interface DiagnosticEvent {
   projectId: string;

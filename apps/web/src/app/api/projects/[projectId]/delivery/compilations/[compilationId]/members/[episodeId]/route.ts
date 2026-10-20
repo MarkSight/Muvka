@@ -8,7 +8,7 @@ import { serverContext } from "@/lib/server/context";
 import { removeCompilationMember } from "@/lib/server/deliveryCompilation";
 import { domainFailureResponse } from "@/lib/server/domainFailureResponse";
 import { requireProject } from "@/lib/server/guard";
-import { newId } from "@markartland/shared";
+import { newId } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 export async function DELETE(
