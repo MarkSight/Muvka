@@ -19,6 +19,7 @@
       "tmp",
       ".tmp",
       ".markgate/logs",
+      ".markgate/traces",
       ".markgate/backlogs/**/epic-*.md",
       ".markgate/backlogs/**/_*.md",
       ".markgate/backlogs/**/_*.tsv",

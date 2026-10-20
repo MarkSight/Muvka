@@ -1108,6 +1108,8 @@ const en = {
   diagnosticCode_timeout: "The model took too long to respond. Try again.",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "Asset extraction referenced a source passage that no longer exists. Re-run the extraction.",
+  diagnosticCode_video_first_frame_unsupported:
+    "The selected model does not support a first-frame image. Switch to an image-to-video model, then generate again.",
   diagnosticCode_reference_capacity_missing_keyframe:
     "Missing an approved keyframe. Adopt a storyboard image and approve it in the storyboard table first, then generate again.",
   diagnosticCode_asset_visual_spec_invalid:
@@ -1910,6 +1912,12 @@ const en = {
   assetReused: "An asset with the same name already exists — reused it",
   advanced: "Advanced",
   trackAdvancedConfig: "Advanced shot config",
+  productionVideoAuto: "Auto · based on media",
+  productionVideoAutoHint:
+    "With a first frame: image-to-video. With first and last frames: first/last-frame video when supported. Otherwise: text-to-video.",
+  productionVideoAdvanced: "Advanced options",
+  productionVideoManual: "Choose a workflow manually",
+  productionVideoWorkflow: "Video workflow",
   deriveAsset: "Generate derived asset",
   deriveThreeView: "Three-view poses",
   deriveExpressionGrid: "Expression grid",
@@ -4949,6 +4957,8 @@ const zh: Dict = {
   diagnosticCode_timeout: "模型响应超时，请重试。",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "资产提取引用了已不存在的原文片段，请重新提取。",
+  diagnosticCode_video_first_frame_unsupported:
+    "所选模型不支持首帧图片，请切换到图生视频模型后重新生成。",
   diagnosticCode_reference_capacity_missing_keyframe:
     "缺已批准的关键帧：请先在分镜表采用并批准分镜图，再重新生成。",
   diagnosticCode_asset_visual_spec_invalid: "资产提取返回的外观描述未通过校验，请重新提取。",
@@ -5690,6 +5700,12 @@ const zh: Dict = {
   assetReused: "同名资产已存在，已复用",
   advanced: "进阶设置",
   trackAdvancedConfig: "镜头高级配置",
+  productionVideoAuto: "自动选择 · 根据当前素材",
+  productionVideoAutoHint:
+    "有首帧自动使用图生视频；有首尾帧且模型支持时使用首尾帧模式；没有首帧时使用文生视频。",
+  productionVideoAdvanced: "高级选项",
+  productionVideoManual: "手动指定工作流",
+  productionVideoWorkflow: "视频工作流",
   deriveAsset: "生成衍生资产",
   deriveThreeView: "转身三视图",
   deriveExpressionGrid: "表情网格",
@@ -8286,6 +8302,8 @@ const ja: Dict = {
   diagnosticCode_timeout: "モデルの応答がタイムアウトしました。もう一度お試しください。",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "アセット抽出が存在しない原文の断片を参照しました。もう一度抽出してください。",
+  diagnosticCode_video_first_frame_unsupported:
+    "選択したモデルは開始フレーム画像に対応していません。画像から動画を生成するモデルに切り替えて、もう一度生成してください。",
   diagnosticCode_reference_capacity_missing_keyframe:
     "承認済みのキーフレームがありません。先に絵コンテ表で絵コンテ画像を採用して承認してから、もう一度生成してください。",
   diagnosticCode_asset_visual_spec_invalid:
@@ -9079,6 +9097,12 @@ const ja: Dict = {
   assetReused: "同名のアセットが既にあるため再利用しました",
   advanced: "詳細設定",
   trackAdvancedConfig: "ショット詳細設定",
+  productionVideoAuto: "自動選択 · 現在のメディアに合わせる",
+  productionVideoAutoHint:
+    "開始フレームがあれば画像から動画を生成。開始・終了フレームがありモデルが対応していれば両方を使用。開始フレームがなければテキストから生成します。",
+  productionVideoAdvanced: "詳細オプション",
+  productionVideoManual: "ワークフローを手動で指定",
+  productionVideoWorkflow: "動画ワークフロー",
   deriveAsset: "派生アセットを生成",
   deriveThreeView: "三面図ポーズ",
   deriveExpressionGrid: "表情グリッド",

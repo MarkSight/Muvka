@@ -16,9 +16,17 @@
 import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 import { withoutTrailingPath } from "./baseUrl.js";
 
+/** 只把协议明确声明的等待状态计为排队，未知状态仍按执行中的预算处理。 */
+export function isAsyncJobQueuedState(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    ["queued", "pending", "waiting", "queueing", "submitted"].includes(value.toLowerCase())
+  );
+}
+
 /** 一次轮询的结果；`running` 时 `resultUrl` 与 `error` 都不该被读取。 */
 export interface AsyncJobResult {
-  state: "running" | "succeeded" | "failed";
+  state: "queued" | "running" | "succeeded" | "failed";
   resultUrl?: string;
   error?: string;
   /** 完成的任务媒体自带原生音轨时为 true；该类媒体无需另存音频或回退到 TTS。 */
@@ -213,7 +221,7 @@ export interface RunAsyncJobOptions {
   onSubmitted?: (jobId: string) => void;
   /** 轮询间隔，单位 ms；测试注入小值以免真的等待。 */
   pollIntervalMs?: number;
-  /** 轮询总预算，单位 ms，提交返回后才开始计时；默认 5 分钟。 */
+  /** 执行轮询预算，单位 ms，提交返回后才开始计时；明确排队不计入，默认 5 分钟。 */
   pollTimeoutMs?: number;
   /** 睡眠实现，默认 `setTimeout`；测试注入以便立即返回。 */
   sleep?: (ms: number) => Promise<void>;
@@ -279,7 +287,8 @@ export async function resumeAsyncJobTransport(
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const intervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const timeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
+  let deadline = Date.now() + timeoutMs;
+  let wasQueued = false;
   while (Date.now() < deadline) {
     if (options.signal?.aborted) throw new AsyncJobPendingError(jobId, "cancelled");
     await sleep(intervalMs);
@@ -294,6 +303,15 @@ export async function resumeAsyncJobTransport(
         "Remote status query failed; recover the saved receipt",
         error,
       );
+    }
+    if (result.state === "queued") {
+      deadline = Date.now() + timeoutMs;
+      wasQueued = true;
+      continue;
+    }
+    if (wasQueued) {
+      deadline = Date.now() + timeoutMs;
+      wasQueued = false;
     }
     if (result.state === "succeeded") {
       if (!result.resultUrl)
@@ -382,6 +400,7 @@ export function createAsyncJobTransport(
           error: String(data.error ?? data.message ?? "generation failed"),
         };
       }
+      if (isAsyncJobQueuedState(status)) return { state: "queued" };
       return { state: "running" };
     },
   };

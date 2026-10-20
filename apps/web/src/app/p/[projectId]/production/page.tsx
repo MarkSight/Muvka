@@ -69,11 +69,13 @@ import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardProcessingAction";
+import { formatDurationSeconds } from "@/components/home/mediaVersionFormat";
 import { splitMissingKeyframeFailures } from "@/components/mediaCandidateStripModel";
 import { AudioStagePanel } from "@/components/production/AudioStagePanel";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { PlanFindingsList } from "@/components/production/PlanFindingsList";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
+import { ProductionVideoModelControl } from "@/components/production/ProductionVideoModelControl";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
 import { ModelPicker } from "@/components/settings/ModelPicker";
@@ -296,6 +298,7 @@ function ProductionPageBody() {
   const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list");
   const [imageModel, setImageModel] = useState<string | null>(null);
   const [videoModel, setVideoModel] = useState<string | null>(null);
+  const [manualVideoModel, setManualVideoModel] = useState(false);
 
   // 页签写回 URL：刷新和分享能回到同一个页签；用 replaceState 是为了不往历史里塞页签切换记录。
   useEffect(() => {
@@ -311,6 +314,7 @@ function ProductionPageBody() {
   useEffect(() => {
     setImageModel(readProductionImageModel(window.localStorage, projectId));
     setVideoModel(readProductionVideoModel(window.localStorage, projectId));
+    setManualVideoModel(false);
   }, [projectId]);
   const changeImageModel = (next: string | null) => {
     setImageModel(next);
@@ -550,12 +554,11 @@ function ProductionPageBody() {
                   data-testid="production-model-selector"
                 >
                   {modelKind === "video" ? (
-                    <ModelPicker
-                      kind="video"
-                      scope="owner"
-                      ariaLabel={t.slot_video}
-                      value={storedTextModelToPickerValue(videoModel)}
-                      onChange={(next) => changeVideoModel(pickerValueToStoredTextModel(next))}
+                    <ProductionVideoModelControl
+                      value={videoModel}
+                      manual={manualVideoModel}
+                      onManualChange={setManualVideoModel}
+                      onChange={changeVideoModel}
                     />
                   ) : (
                     <ModelPicker
@@ -657,7 +660,7 @@ function ProductionPageBody() {
             <EpisodeTracksPanel
               projectId={projectId}
               episodeId={episodeId}
-              videoModel={videoModel}
+              videoModel={manualVideoModel ? videoModel : null}
               onGoToStoryboardTable={() => setActive("storyboard_table")}
             />
           )}
@@ -1941,7 +1944,13 @@ function EpisodeStoryboardTable({
                           {row.sceneNo}-{row.order + 1}
                         </button>
                       </td>
-                      <td className="px-2 py-2 text-fg-muted tabular-nums">{row.durationSec}s</td>
+                      <td className="px-2 py-2 text-fg-muted tabular-nums">
+                        {/* 时长列固定 56px：浮点秒数（如 5.166666666666667）先取整到 0.1s 再截断，
+                            否则会画到「景别」列上；完整原值留在 title（D-029）。 */}
+                        <span className="block truncate" title={`${row.durationSec}s`}>
+                          {formatDurationSeconds(row.durationSec) ?? `${row.durationSec}s`}
+                        </span>
+                      </td>
                       <td className="px-2 py-2 text-fg-muted">
                         {shotSizeLabel(row.videoDesc?.shotSize, t)}
                       </td>
@@ -3272,7 +3281,7 @@ function TrackSourceChips({
     <>
       <span className="chip bg-chip text-fg-muted">{sourceLabel}</span>
       <span className="chip bg-chip text-fg-muted tabular-nums">
-        {t.duration}: {durationSec}s
+        {t.duration}: {formatDurationSeconds(durationSec) ?? `${durationSec}s`}
       </span>
       {model && <span className="chip bg-chip text-fg-muted">{model}</span>}
     </>

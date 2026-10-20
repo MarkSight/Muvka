@@ -26,6 +26,7 @@ import {
   normalizeStoryboardInput,
   now,
   resolveStoryboardAssetRefs,
+  roundStoryboardDurationSec,
 } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
@@ -543,7 +544,9 @@ export function applyStoryboardEdit(
         ...(patch.visualPrompt !== undefined
           ? { visualPrompt: patch.visualPrompt, promptStatus: "unauthored" }
           : {}),
-        ...(patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
+        ...(patch.durationSec !== undefined
+          ? { durationSec: roundStoryboardDurationSec(patch.durationSec) }
+          : {}),
         ...(patch.sceneNo !== undefined ? { sceneNo: patch.sceneNo } : {}),
         ...(patch.order !== undefined ? { order: patch.order } : {}),
         ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     legacyScriptEpisodeId: string | null;
   }>,
   admitGenerationConsumer: vi.fn(),
+  approveTrackKeyframesForGeneration: vi.fn(),
   createOrReuseActive: vi.fn(),
 }));
 
@@ -29,6 +30,10 @@ vi.mock("@/lib/server/context", () => ({
 vi.mock("@/lib/server/guard", () => ({ requireProject: async () => ({ userId: "usr_1" }) }));
 vi.mock("@/lib/server/continuityGenerationConsumers", () => ({
   admitGenerationConsumer: mocks.admitGenerationConsumer,
+}));
+vi.mock("@/lib/server/mediaCandidates", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/mediaCandidates")>()),
+  approveTrackKeyframesForGeneration: mocks.approveTrackKeyframesForGeneration,
 }));
 vi.mock("@/lib/server/defaultModels", () => ({ defaultModelRefForKind: () => "model_1" }));
 vi.mock("@/lib/server/taskCreationPolicy", () => ({
@@ -54,6 +59,7 @@ const context = { params: Promise.resolve({ projectId: "prj_1" }) };
 describe("continuity admission entrypoint runtime guards", () => {
   beforeEach(() => {
     mocks.rows = [];
+    mocks.approveTrackKeyframesForGeneration.mockReset().mockReturnValue({ ok: true });
     mocks.admitGenerationConsumer.mockReset().mockImplementation((_db, input) => ({
       ok: true,
       value: {
@@ -90,6 +96,12 @@ describe("continuity admission entrypoint runtime guards", () => {
     const response = await POST(request(["track_1", "track_2"]), context);
 
     expect(response.status).toBe(200);
+    expect(mocks.approveTrackKeyframesForGeneration).toHaveBeenCalledTimes(2);
+    expect(mocks.approveTrackKeyframesForGeneration).toHaveBeenCalledWith(expect.anything(), {
+      projectId: "prj_1",
+      trackId: "track_1",
+      reviewerId: "usr_1",
+    });
     expect(mocks.admitGenerationConsumer).toHaveBeenCalledTimes(2);
     expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(expect.anything(), {
       projectId: "prj_1",

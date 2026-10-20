@@ -62,7 +62,8 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("videoModel ?? track.model ??");
     expect(source).toContain('data-testid="production-model-selector"');
     expect(source).toContain('kind="video"');
-    expect(source).toContain("videoModel={videoModel}");
+    expect(source).toContain("videoModel={manualVideoModel ? videoModel : null}");
+    expect(source).toContain("<ProductionVideoModelControl");
   });
 
   it("surfaces track prompt batch failures and invalidates tasks", () => {

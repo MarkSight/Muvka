@@ -18,6 +18,7 @@ import type {
   ProviderDef,
   SnapshotReference,
 } from "@muvka/shared";
+import { isAsyncJobQueuedState } from "./asyncJob.js";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 
@@ -116,7 +117,7 @@ export interface VendorJobDeps {
   onSubmitted?: (jobId: string) => void;
   /** 轮询起始间隔，单位 ms；默认 5000。 */
   pollIntervalMs?: number;
-  /** 轮询总超时，单位 ms；默认 8 分钟。超时不等于失败。 */
+  /** 执行轮询预算，单位 ms；默认 8 分钟，明确排队不计入。超时不等于失败。 */
   pollTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -124,6 +125,8 @@ export interface VendorJobDeps {
 /** 一次远端任务查询的结果；`state` 是归一化后的五态，不是各家的原始状态串。 */
 export interface VendorPollResult {
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
+  /** 厂商明确尚在排队；未提供或 false 不代表排队，不暂停执行预算。 */
+  queued?: boolean;
   /**
    * 产物 URL；`succeeded` 时也可能缺失（provider 回成功但没带 URL，如 Vidu 的 creations 为空）。
    * 调用方必须判空后按失败处理，不能假定成功必有 URL。
@@ -232,15 +235,18 @@ function resolve(def: ProviderDef, config: ProviderConfig, deps: VendorJobDeps):
  */
 async function pollUntil(
   r: Resolved,
-  step: () => Promise<{ done: boolean; url?: string; error?: string }>,
+  step: () => Promise<{ done: boolean; queued?: boolean; url?: string; error?: string }>,
 ): Promise<string> {
-  const deadline = Date.now() + r.timeoutMs;
+  let deadline = Date.now() + r.timeoutMs;
+  let wasQueued = false;
   let interval = r.intervalMs;
   while (Date.now() < deadline) {
     if (r.signal?.aborted) throw new Error("cancelled");
     await r.sleep(interval);
     interval = Math.min(interval * DEFAULT_POLL_BACKOFF, DEFAULT_POLL_MAX_INTERVAL);
     const res = await step();
+    if (res.queued || wasQueued) deadline = Date.now() + r.timeoutMs;
+    wasQueued = res.queued === true;
     if (res.error) throw new Error(res.error);
     if (res.done) {
       if (!res.url) throw new Error("generation succeeded but no video URL was returned");
@@ -819,7 +825,7 @@ async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
     if (status === "succeeded") return { done: true, url: str(obj(t.content).video_url) };
     if (status === "failed" || status === "expired" || status === "cancelled")
       return { done: true, error: str(obj(t.error).message) ?? `Seedance task ${status}` };
-    return { done: false };
+    return { done: false, queued: isAsyncJobQueuedState(status) };
   });
 }
 
@@ -985,7 +991,7 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
       const parsed = parseHailuoV2Query(
         await getJson(r, `/v2/query/video_generation/${encodeURIComponent(taskId)}`, headers),
       );
-      if (parsed.state === "running") return { done: false };
+      if (parsed.state === "running") return { done: false, queued: parsed.queued };
       if (parsed.state === "succeeded") return { done: true, url: parsed.resultUrl };
       return { done: true, error: parsed.error };
     });
@@ -1003,7 +1009,7 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
         done: true,
         error: str(obj(t.base_resp).status_msg) ?? "Hailuo: video generation failed",
       };
-    return { done: false };
+    return { done: false, queued: isAsyncJobQueuedState(status) };
   });
   // V1 还要再跳一步：file_id 换成下载 URL
   const file = await getJson(
@@ -1107,7 +1113,7 @@ async function runVidu(r: Resolved, p: VideoJobParams): Promise<string> {
       return { done: true, url: str(obj(creations[0]).url) };
     }
     if (state === "failed") return { done: true, error: "Vidu: video generation failed" };
-    return { done: false };
+    return { done: false, queued: isAsyncJobQueuedState(state) };
   });
 }
 
@@ -1173,7 +1179,7 @@ async function runWan(r: Resolved, p: VideoJobParams): Promise<string> {
     if (status === "SUCCEEDED") return { done: true, url: str(obj(t.output).video_url) };
     if (status === "FAILED" || status === "CANCELED" || status === "UNKNOWN")
       return { done: true, error: str(obj(t.output).message) ?? `Wan task ${status}` };
-    return { done: false };
+    return { done: false, queued: isAsyncJobQueuedState(status) };
   });
 }
 
@@ -1277,12 +1283,13 @@ async function runKling(r: Resolved, p: VideoJobParams): Promise<string> {
     const t = await pollKlingTask(r, id, headers);
     if (t.status === "succeeded") return { done: true, url: t.videoUrl };
     if (t.status === "failed") return { done: true, error: t.message };
-    return { done: false };
+    return { done: false, queued: t.queued };
   });
 }
 
 /** 单次查询的内部形状：归一化的任务状态 + 失败文案 + 产物 URL。 */
 interface KlingTaskView {
+  queued?: boolean;
   status: "running" | "succeeded" | "failed";
   message?: string;
   videoUrl?: string;
@@ -1315,7 +1322,7 @@ async function pollKlingTask(
   if (status === "failed") {
     return { status: "failed", message: str(task.message) ?? "Kling: video generation failed" };
   }
-  return { status: "running" };
+  return { status: "running", ...(isAsyncJobQueuedState(status) ? { queued: true } : {}) };
 }
 
 /** transport → 提交加轮询的实现；`isVendorVideoTransport` 用它的键做类型判定。 */
@@ -1369,7 +1376,7 @@ async function pollSeedance(r: Resolved, id: string): Promise<VendorPollResult> 
   }
   if (status === "expired") return { state: "expired", error: "Seedance task expired" };
   if (status === "cancelled") return { state: "cancelled", error: "Seedance task cancelled" };
-  return { state: "running" };
+  return { state: "running", ...(isAsyncJobQueuedState(status) ? { queued: true } : {}) };
 }
 
 /** 产物是否自带原生音轨：看查询响应里回显的 `content.generate_audio` 是否为 true。 */
@@ -1400,7 +1407,7 @@ function parseHailuoV2Query(t: Record<string, unknown>): VendorPollResult {
   if (status === "cancelled" || status === "canceled") {
     return { state: "cancelled", error: "Hailuo task cancelled" };
   }
-  return { state: "running" };
+  return { state: "running", ...(isAsyncJobQueuedState(status) ? { queued: true } : {}) };
 }
 
 /**
@@ -1444,7 +1451,7 @@ async function pollHailuo(
       error: str(obj(t.base_resp).status_msg) ?? "Hailuo: video generation failed",
     };
   }
-  return { state: "running" };
+  return { state: "running", ...(isAsyncJobQueuedState(status) ? { queued: true } : {}) };
 }
 
 /**
@@ -1461,7 +1468,7 @@ async function pollVidu(r: Resolved, id: string): Promise<VendorPollResult> {
     return { state: "succeeded", resultUrl: str(obj(creations[0]).url) };
   }
   if (state === "failed") return { state: "failed", error: "Vidu: video generation failed" };
-  return { state: "running" };
+  return { state: "running", ...(isAsyncJobQueuedState(state) ? { queued: true } : {}) };
 }
 
 /** 单次查询 Wan 任务；`CANCELED` 映射为 `cancelled`，`UNKNOWN` 映射为 `expired`。 */
@@ -1477,7 +1484,7 @@ async function pollWan(r: Resolved, id: string): Promise<VendorPollResult> {
   }
   if (status === "CANCELED") return { state: "cancelled", error: "Wan task cancelled" };
   if (status === "UNKNOWN") return { state: "expired", error: "Wan task status unknown" };
-  return { state: "running" };
+  return { state: "running", ...(isAsyncJobQueuedState(status) ? { queued: true } : {}) };
 }
 
 /**
@@ -1488,7 +1495,7 @@ async function pollKling(r: Resolved, id: string): Promise<VendorPollResult> {
   const task = await pollKlingTask(r, id, { Authorization: `Bearer ${r.apiKey}` });
   if (task.status === "succeeded") return { state: "succeeded", resultUrl: task.videoUrl };
   if (task.status === "failed") return { state: "failed", error: task.message };
-  return { state: "running" };
+  return { state: "running", ...(task.queued ? { queued: true } : {}) };
 }
 
 /** transport → 单次查询实现；`pollVendorVideoJob` 用它按 transport 分发。 */
@@ -1842,7 +1849,8 @@ export async function pollSeedanceWithRetry(
 ): Promise<VendorPollResult> {
   const resolved = resolve(def, config, deps);
   const timeoutMs = pollConfig.timeoutMs ?? DEFAULT_POLL_TIMEOUT;
-  const deadline = Date.now() + timeoutMs;
+  let deadline = Date.now() + timeoutMs;
+  let wasQueued = false;
   const maxRetries = pollConfig.maxPollRetries ?? DEFAULT_SEEDANCE_POLL_RETRIES;
   const headers = { Authorization: `Bearer ${resolved.apiKey}` };
 
@@ -1877,6 +1885,8 @@ export async function pollSeedanceWithRetry(
       return { state: "cancelled", error: "cancelled" };
     }
     const result = await step();
+    if (result.queued || wasQueued) deadline = Date.now() + timeoutMs;
+    wasQueued = result.queued === true;
     if (result.state !== "running") return result;
     await resolved.sleep(resolved.intervalMs);
   }

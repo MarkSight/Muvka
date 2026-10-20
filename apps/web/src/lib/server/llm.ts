@@ -574,21 +574,24 @@ export function buildRecordingLlmClient(
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
-      const response = await runWithLocalEndpointLease(resolved.providerId, () =>
-        runBilled(
-          resolved,
-          audited,
-          () =>
-            executeTextCall(
-              audited,
-              resolved,
-              (prepared) => inner.call(prepared),
-              (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-              (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
-              { projectId, source, partialText: () => "" },
-            ),
-          actualTextUnits,
-        ),
+      const response = await runWithLocalEndpointLease(
+        resolved.providerId,
+        () =>
+          runBilled(
+            resolved,
+            audited,
+            () =>
+              executeTextCall(
+                audited,
+                resolved,
+                (prepared) => inner.call(prepared),
+                (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+                (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+                { projectId, source, partialText: () => "" },
+              ),
+            actualTextUnits,
+          ),
+        { signal: input.abortSignal },
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;
@@ -629,24 +632,27 @@ export function buildRecordingLlmClient(
           handlers.onActivity?.();
         },
       };
-      const response = await runWithLocalEndpointLease(resolved.providerId, () =>
-        runBilled(
-          resolved,
-          audited,
-          () =>
-            executeTextCall(
-              audited,
-              resolved,
-              (prepared) => {
-                if (!inner.stream) throw new Error("stream_unsupported");
-                return inner.stream(prepared, observedHandlers);
-              },
-              (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-              (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
-              { projectId, source, partialText: () => partialText },
-            ),
-          actualTextUnits,
-        ),
+      const response = await runWithLocalEndpointLease(
+        resolved.providerId,
+        () =>
+          runBilled(
+            resolved,
+            audited,
+            () =>
+              executeTextCall(
+                audited,
+                resolved,
+                (prepared) => {
+                  if (!inner.stream) throw new Error("stream_unsupported");
+                  return inner.stream(prepared, observedHandlers);
+                },
+                (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+                (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+                { projectId, source, partialText: () => partialText },
+              ),
+            actualTextUnits,
+          ),
+        { signal: input.abortSignal },
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;

@@ -8,6 +8,7 @@
  */
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import type { ProviderConfig, ProviderDef } from "@muvka/shared";
 
 const execFile = promisify(execFileCallback);
@@ -33,7 +34,9 @@ export type LocalDependencyProbeOptions = {
 
 // LM Studio 与 ComfyUI 的出厂监听地址（ComfyUI 指向 studio 生产网关）。
 const DEFAULT_LMSTUDIO_BASE_URL = "http://127.0.0.1:1234/v1";
-const DEFAULT_COMFYUI_BASE_URL = "http://192.0.2.10:8191";
+// 探针跟随供应商目录，避免设置页和实际生成连接到不同的旧端口。
+const DEFAULT_COMFYUI_BASE_URL =
+  BUILTIN_PROVIDERS.find((provider) => provider.id === "comfyui")?.endpoints.baseUrl ?? "";
 
 /** 按 baseUrl 拼出某个相对路径的绝对 URL；baseUrl 末尾有没有斜杠都能拼对。 */
 function endpointUrl(baseUrl: string, path: string): string {

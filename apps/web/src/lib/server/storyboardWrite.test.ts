@@ -95,6 +95,31 @@ describe("writeEpisodeStoryboardRows (full refresh)", () => {
     expect(prompts).toEqual(["v2-1", "v2-2"]);
   });
 
+  it("regression: fractional durations are rounded before persisting (2026-10-20)", () => {
+    // 生成端按「总时长 ÷ 镜数」写出的 5.166666666666667 必须归一到 0.1 秒，否则会原样落库并撑破时长列。
+    const db = makeDb();
+    writeEpisodeStoryboardRows(
+      db,
+      "prj_1",
+      EP,
+      [{ sceneNo: 1, order: 0, durationSec: 5.166666666666667, visualPrompt: "float" }],
+      { replace: true },
+    );
+    const row = db.select().from(storyboards).get();
+    expect(row?.durationSec).toBe(5.2);
+
+    expect(
+      applyStoryboardEdit(db, "prj_1", row?.id as string, { durationSec: 5.66 }),
+    ).toMatchObject({ ok: true });
+    expect(
+      db
+        .select()
+        .from(storyboards)
+        .where(eq(storyboards.id, row?.id as string))
+        .get()?.durationSec,
+    ).toBe(5.7);
+  });
+
   it("regression: invalid full-refresh references preserve the existing episode — 20260716", () => {
     const db = makeDb();
     db.insert(assets)

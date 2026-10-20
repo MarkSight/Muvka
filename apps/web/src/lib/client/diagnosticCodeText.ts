@@ -64,10 +64,12 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   continuity_unavailable: { key: "errContinuityUnavailable" },
   model_not_configured: { key: "errModelNotConfigured" },
   reference_unavailable: { key: "visualContinuityCode_reference_unavailable" },
+  video_first_frame_unsupported: { key: "diagnosticCode_video_first_frame_unsupported" },
+  video_keyframe_approval_required: { key: "diagnosticCode_reference_capacity_missing_keyframe" },
   ambiguous_identity: { key: "visualContinuityCode_ambiguous_identity" },
   // 成因有三种：缺已批准的关键帧载体、引用数超出模型容量、模型定义里根本没有参考位。
   // 服务端细节里带载体判定详情（`[referenceRejection=… frameRejection=…]`）时先认最具体的那条，
-  // 否则「模型没有参考位」会被「缺关键帧」那句正则吃掉（2026-10-12 图片参考容量准入 D-005）。
+  // 缺批准只认明确的门禁拒绝原因，通用英文也会出现在模型不支持首帧时，不能据此推断审批状态。
   reference_capacity_insufficient: {
     key: "visualContinuityCode_reference_capacity_insufficient",
     detailVariants: [
@@ -76,7 +78,7 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
         key: "diagnosticCode_reference_mode_not_declared",
       },
       {
-        pattern: /no qualified keyframe carrier/i,
+        pattern: /frameRejection=no_gate_passed_keyframe/,
         key: "diagnosticCode_reference_capacity_missing_keyframe",
       },
     ],

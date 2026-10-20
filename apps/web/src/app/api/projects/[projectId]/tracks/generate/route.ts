@@ -4,6 +4,7 @@ import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationSt
 import { clampTracksDurationToModel } from "@/lib/server/dataObjects/trackCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { approveTrackKeyframesForGeneration } from "@/lib/server/mediaCandidates";
 /**
  * 视频轨生成入口（单条或批量），每条轨建一个 `video_generation` 任务。
  *
@@ -19,7 +20,8 @@ import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { syncTrackReferences } from "@/lib/server/trackReferenceSync";
-import { resolveJobProvider } from "@/lib/server/workers";
+import { routeTrackVideoModel } from "@/lib/server/trackVideoModelRouting";
+import { resolveComfyWorkflow, resolveJobProvider } from "@/lib/server/workers";
 import { storyboards, videoTracks } from "@muvka/db";
 import { newId } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -76,6 +78,7 @@ function videoDurationLimits(
  * `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
  * 让界面按轨展示。
  * 副作用：准入前按分镜当前选中图与挂接资产重算轨道参考（`syncTrackReferences`，内容不变不写库）；
+ * 点击生成通过既有候选 owner 批准当前首尾帧，已有有效批准复用；
  * 新建 `video_generation` 任务并把对应轨迁到 `queue`；`createOrReuseActive` 按轨 id 判重，
  * 命中活动任务时复用、不再迁移状态。
  */
@@ -141,6 +144,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     providerKind: "video",
   });
   const admitted = new Set<string>();
+  const modelsByTrack = new Map<string, string | null>();
   for (const row of rows) {
     // 采用 / 批准分镜图或改挂接都发生在提示词生成之后，轨道参考会过期；准入前按分镜当前状态重算（幂等）。
     // 重算失败不拦请求，由随后的连续性准入给出权威结论。
@@ -149,6 +153,25 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     } catch {
       // best-effort
     }
+    const approval = approveTrackKeyframesForGeneration(db, {
+      projectId,
+      trackId: row.id,
+      reviewerId: project.userId,
+    });
+    if (!approval.ok) {
+      failures.push({ trackId: row.id, code: approval.code, message: approval.code });
+      continue;
+    }
+    modelsByTrack.set(
+      row.id,
+      routeTrackVideoModel(db, {
+        projectId,
+        trackId: row.id,
+        requestedModel: parsed.data.model,
+        defaultModel: row.model ?? defaultModel,
+        resolveDefaultWorkflowId: () => resolveComfyWorkflow(db, "video").id,
+      }),
+    );
     const admission = admitGenerationConsumer(db, {
       projectId,
       target: { kind: "video_track", videoTrackId: row.id },
@@ -184,11 +207,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     db,
     { projectId, actor: "user", source: "api", operationId: newId("op") },
     rows.flatMap((row) => {
-      const limits = videoDurationLimits(
-        db,
-        projectId,
-        parsed.data.model ?? row.model ?? defaultModel,
-      );
+      const limits = videoDurationLimits(db, projectId, modelsByTrack.get(row.id) ?? null);
       return limits ? [{ trackId: row.id, ...limits }] : [];
     }),
   );
@@ -200,7 +219,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       projectId,
       type: "video_generation",
       relatedObject: { kind: "video_track", id: row.id },
-      model: parsed.data.model ?? row.model ?? defaultModel,
+      model: modelsByTrack.get(row.id) ?? null,
       description: `Generate video for track #${row.order + 1}`,
       payload: {
         desc: { key: "track_video", params: { order: row.order + 1 } },

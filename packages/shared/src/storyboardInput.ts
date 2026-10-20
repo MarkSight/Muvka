@@ -17,6 +17,16 @@ export interface NormalizedStoryboardInput {
 }
 
 /**
+ * 分镜时长归一为 0.1 秒：生成端按「总时长 ÷ 镜数」会写出 5.166666666666667 这类浮点秒数，
+ * 落库前统一四舍五入到一位小数，既去掉无意义的尾数，也保留分镜规划需要的亚秒精度。
+ * 非正数保持原值（下游轨道按 5 秒兜底），缺省值仍由调用方给。
+ */
+export function roundStoryboardDurationSec(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return value;
+  return Math.max(0.1, Math.round(value * 10) / 10);
+}
+
+/**
  * 合并显式字段、旧别名和既有 `videoDesc`；已有结构化值优先保留。
  *
  * `fallbackOrder` 是工具输入没有顺序信息时用的序号（通常是调用方分配的追加位置）。
@@ -46,8 +56,8 @@ export function normalizeStoryboardInput(
   return {
     sceneNo: numberValue(row.sceneNo) ?? parsedShot.sceneNo ?? parseSceneNo(sceneText) ?? 0,
     order: numberValue(row.order) ?? parsedShot.order ?? fallbackOrder,
-    // 缺省 3 秒，与 `StoryboardSchema.durationSec` 的默认值一致
-    durationSec: numberValue(row.durationSec ?? row.duration) ?? 3,
+    // 缺省 3 秒，与 `StoryboardSchema.durationSec` 的默认值一致；浮点秒数（模型均分/换算）先取到 0.1 秒。
+    durationSec: roundStoryboardDurationSec(numberValue(row.durationSec ?? row.duration) ?? 3),
     trackId: row.trackId !== undefined && row.trackId !== null ? String(row.trackId) : null,
     visualPrompt: visual,
     videoDesc: {

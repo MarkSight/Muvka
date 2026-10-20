@@ -23,6 +23,39 @@ import {
 } from "./TaskMetadata";
 
 describe("TaskMetadata", () => {
+  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
+  it.each([
+    [
+      "en",
+      "The selected model does not support a first-frame image. Switch to an image-to-video model, then generate again.",
+    ],
+    ["zh", "所选模型不支持首帧图片，请切换到图生视频模型后重新生成。"],
+    [
+      "ja",
+      "選択したモデルは開始フレーム画像に対応していません。画像から動画を生成するモデルに切り替えて、もう一度生成してください。",
+    ],
+  ] as const)(
+    "regression: %s 不支持首帧的摘要和详情提示切换图生模型（2026-10-20）",
+    (locale, expected) => {
+      window.localStorage.setItem("mal_locale", locale);
+      const view = render(
+        <I18nProvider>
+          <TaskFailureDetails reason="video_first_frame_unsupported" />
+        </I18nProvider>,
+      );
+      try {
+        expect(view.container.querySelector("summary")?.textContent).toBe(expected);
+        expect(view.container.querySelector("p")?.textContent).toContain(expected);
+        expect(view.container.textContent).not.toMatch(
+          /approve|批准|承認|video_first_frame_unsupported/i,
+        );
+      } finally {
+        view.unmount();
+        window.localStorage.removeItem("mal_locale");
+      }
+    },
+  );
+
   const html = renderToStaticMarkup(
     <TaskMetadata task={{ createdAt: 1_000, startTime: null, endTime: null }} />,
   );
@@ -121,7 +154,7 @@ describe("TaskFailureDetails", () => {
 
   it("容量不足缺关键帧时摘要与详情显示缺关键帧文案，其余显示超容量文案", () => {
     const missing = renderToStaticMarkup(
-      <TaskFailureDetails reason="reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists" />,
+      <TaskFailureDetails reason="video_keyframe_approval_required" />,
     );
     const over = renderToStaticMarkup(
       <TaskFailureDetails reason="reference_capacity_insufficient" />,

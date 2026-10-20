@@ -103,6 +103,7 @@ afterEach(() => {
 
 describe("local endpoint lease default wait budget", () => {
   it("regression: LM Studio text call outlives the 60s kind-switch cooldown behind a ComfyUI transport", async () => {
+    const initialTime = Date.now();
     vi.useFakeTimers();
     const events: string[] = [];
     vi.stubGlobal(
@@ -131,8 +132,8 @@ describe("local endpoint lease default wait budget", () => {
         await comfyHeld;
         events.push("comfy:released");
       },
-      // 持锁方的等待预算收到毫秒级：它必须立刻拿到锁，测试只考察文本调用的等待。
-      { switchWaitMs: 0, timeoutMs: 1_000 },
+      // 持锁方立即取得租约，测试只考察文本调用的等待。
+      { switchWaitMs: 0 },
     );
     await Promise.resolve();
     const textCall = client.call({
@@ -153,9 +154,9 @@ describe("local endpoint lease default wait budget", () => {
     );
 
     try {
-      // 等待预算若还是旧的 60 秒缺省值，假时钟走过 60s 后文本调用必然已抛
-      // `local_endpoint_lease_timeout`；修后的缺省预算（15 分钟）必须让它仍在排队。
-      await vi.advanceTimersByTimeAsync(60_001);
+      // 等待预算若还是旧的 15 分钟缺省值，假时钟走过 16 分钟 后文本调用必然已抛
+      // `local_endpoint_lease_timeout`；修后的无期限排队必须让它仍在排队。
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
       await flushMicrotasks();
       expect(settled).toBeNull();
     } finally {
@@ -167,5 +168,42 @@ describe("local endpoint lease default wait budget", () => {
     await expect(textCall).resolves.toMatchObject({ text: '{"ok":true}' });
     expect(settled).toBe("resolved");
     expect(events).toEqual(["comfy:entered", "comfy:released", "lmstudio:request"]);
+    const reset = await localEndpointLease.acquire("lmstudio", { switchWaitMs: 0 });
+    vi.setSystemTime(initialTime);
+    reset();
   });
+  // docs/fixlog/2026-10-20-queue-without-timeout.md
+  it.each(["call", "stream"] as const)(
+    "regression: 文本 %s 排队取消不发请求（2026-10-20）",
+    async (method) => {
+      const db = makeDb();
+      seedLmStudio(db);
+      seedBillableLeaseProject(db);
+      const client = buildRecordingLlmClient(db, "project-switch", "switch-test");
+      const release = await localEndpointLease.acquire("comfyui", { switchWaitMs: 0 });
+      const fetchImpl = vi.fn();
+      vi.stubGlobal("fetch", fetchImpl);
+      const controller = new AbortController();
+      const input = {
+        system: "system",
+        messages: [{ role: "user" as const, content: "text" }],
+        tools: [],
+        model: "lmstudio::local-model",
+        purpose: "worker_text" as const,
+        abortSignal: controller.signal,
+      };
+      const result =
+        method === "call" ? client.call(input) : client.stream!(input, { onTextDelta() {} });
+      const assertion = expect(result).rejects.toThrow("cancelled");
+      controller.abort();
+      try {
+        await assertion;
+        expect(fetchImpl).not.toHaveBeenCalled();
+      } finally {
+        release();
+        db.$client.close();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });

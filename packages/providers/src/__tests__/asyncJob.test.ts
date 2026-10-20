@@ -343,3 +343,79 @@ it("regression: HTTP 408 不能断言未受理，run与submit都保留未知（2
   });
   expect(calls).toEqual(["POST", "POST"]);
 });
+
+// docs/fixlog/2026-10-20-queue-without-timeout.md
+describe("排队不占执行预算", () => {
+  it.each(["queued", "pending", "waiting"])(
+    "regression: %s 超过执行预算仍等待，恢复执行后成功且只提交一次（2026-10-20）",
+    async (queueState) => {
+      let clock = 0;
+      const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+      const states = [queueState, queueState, queueState, "running", "succeeded"];
+      const fetchImpl = vi.fn<typeof fetch>(async (_url, init) =>
+        init?.method === "POST"
+          ? Response.json({ id: "queued-job" })
+          : Response.json({ status: states.shift(), url: "https://cdn.test/queued.mp4" }),
+      );
+      try {
+        await expect(
+          runAsyncJobTransport(
+            createAsyncJobTransport(genericDef, genericConfig, fetchImpl),
+            {},
+            {
+              pollTimeoutMs: 100,
+              sleep: async () => {
+                clock += 80;
+              },
+            },
+          ),
+        ).resolves.toBe("https://cdn.test/queued.mp4");
+        expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+        expect(states).toHaveLength(0);
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
+  it("执行一直无结果仍超时并保留远端回执", async () => {
+    let clock = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      await expect(
+        resumeAsyncJobTransport(
+          { submit: async () => ({ jobId: "unused" }), poll: async () => ({ state: "running" }) },
+          "running-job",
+          {
+            pollTimeoutMs: 100,
+            sleep: async () => {
+              clock += 60;
+            },
+          },
+        ),
+      ).rejects.toMatchObject({ code: "remote_result_pending", jobId: "running-job" });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("排队可取消且不再次提交", async () => {
+    const controller = new AbortController();
+    const submit = vi.fn(async () => ({ jobId: "cancel-job" }));
+    const poll = vi.fn(async () => ({ state: "running" as const }));
+    await expect(
+      runAsyncJobTransport(
+        { submit, poll },
+        {},
+        {
+          signal: controller.signal,
+          sleep: async () => {
+            controller.abort();
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ jobId: "cancel-job", retry: { retry: false } });
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(poll).not.toHaveBeenCalled();
+  });
+});

@@ -201,6 +201,54 @@ describe("私人生成验收补证 TU01", () => {
     }
   });
 
+  // docs/fixlog/2026-10-20-queue-without-timeout.md
+  it("regression: 私人视频排队超过预算仍交付，沿用原回执且不重提（2026-10-20）", async () => {
+    const f = fixture("hailuo-minimax", "https://private-vendor.test");
+    let clock = 1_700_000_000_000;
+    let polls = 0;
+    let submits = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        submits++;
+        return Response.json({ task_id: "queue-receipt" });
+      }
+      if (url.includes("/v2/query/video_generation/queue-receipt")) {
+        polls++;
+        return Response.json(
+          polls <= 3
+            ? { status: "queued" }
+            : polls === 4
+              ? { status: "Processing" }
+              : {
+                  status: "Success",
+                  task: { content: { url: "https://private-media.test/result.mp4" } },
+                },
+        );
+      }
+      if (url === "https://private-media.test/result.mp4")
+        return new Response(bytes, { headers: { "content-type": "video/mp4" } });
+      throw new Error("unexpected URL");
+    };
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      await runCreationGeneration(f.db, f.task, undefined, {
+        fetchImpl,
+        pollBudgetMs: 100,
+        sleep: async () => {
+          clock += 80;
+        },
+      });
+      expect(submits).toBe(1);
+      expect(polls).toBe(5);
+      expect(f.attempt()).toMatchObject({ state: "succeeded", remoteJobId: "queue-receipt" });
+      expect(f.output()?.state).toBe("ready");
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
   it("U12 生成数量>1：同一尝试顺序派发多个厂商作业并逐槽位交付", async () => {
     const f = fixture("hailuo-minimax", "https://private-vendor.test", 2);
     // 提交时即按 count 建 2 个输出槽位（与图片张数同一条占位行路径）。

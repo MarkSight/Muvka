@@ -54,6 +54,16 @@ describe("normalizeStoryboardInput", () => {
     });
   });
 
+  it("rounds fractional shot durations to one decimal", () => {
+    // 模型按「总时长 ÷ 镜数」会写出 5.166666666666667；落库前取到 0.1 秒，否则 56px 的时长列会被撑破。
+    expect(normalizeStoryboardInput({ durationSec: 5.166666666666667 }, 0).durationSec).toBe(5.2);
+    expect(normalizeStoryboardInput({ duration: 5.44 }, 0).durationSec).toBe(5.4);
+    expect(normalizeStoryboardInput({ durationSec: 0.04 }, 0).durationSec).toBe(0.1);
+    expect(normalizeStoryboardInput({}, 0).durationSec).toBe(3);
+    // 非正数与非法值保持既有语义：交给下游轨道兜底，不在这里假装成 0.1 秒。
+    expect(normalizeStoryboardInput({ durationSec: 0 }, 0).durationSec).toBe(0);
+  });
+
   it("uses structured video description text instead of stringifying objects", () => {
     const row = normalizeStoryboardInput(
       {

@@ -469,6 +469,78 @@ function materialValues(value: unknown): string[] {
 }
 
 describe("video worker continuity manifest", () => {
+  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
+  it.each([
+    ["comfyui", "comfyui-minimax-h3-studio-t2v:wf_1"],
+    ["generic-video", "seedance-2-0"],
+  ])(
+    "regression: %s 不支持首帧时提示换图生模型而非缺批准（2026-10-20）",
+    async (providerId, modelName) => {
+      const model = encodeModelRef(providerId, modelName);
+      const db = makeDb(providerId);
+      if (providerId === "comfyui") {
+        db.insert(comfyApiFiles)
+          .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+          .run();
+      }
+      addContinuityTrack(db, { model });
+      addQualifiedFrame(db, {
+        storyboardId: "shot_1",
+        role: "first_frame",
+        order: 0,
+        gate: "manual_approve",
+      });
+      await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
+        "video_first_frame_unsupported",
+      );
+      expect(capture.comfy).toHaveLength(0);
+      expect(capture.generic).toHaveLength(0);
+      expect(db.select().from(videoCandidates).all()).toHaveLength(0);
+      expect(db.select().from(deliveryGateRuns).get()?.status).toBe("manual");
+      expect(db.select().from(mediaCandidates).get()?.selected).toBe(true);
+    },
+  );
+
+  it("regression: 文生档未批准时也优先提示模型不支持首帧（2026-10-20）", async () => {
+    const model = encodeModelRef("comfyui", "comfyui-minimax-h3-studio-t2v:wf_1");
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model });
+    addQualifiedFrame(db, {
+      storyboardId: "shot_1",
+      role: "first_frame",
+      order: 0,
+      gate: "manual_reject",
+    });
+    await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
+      "video_first_frame_unsupported",
+    );
+    expect(capture.comfy).toHaveLength(0);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(0);
+  });
+
+  it("regression: 同一人工批准关键帧切到图生档仍能派发（2026-10-20）", async () => {
+    const model = encodeModelRef("comfyui", "comfyui-minimax-h3-studio-i2v:wf_1");
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model });
+    addQualifiedFrame(db, {
+      storyboardId: "shot_1",
+      role: "first_frame",
+      order: 0,
+      gate: "manual_approve",
+    });
+    await runVideoGeneration(db, task(model));
+    expect(capture.comfy).toHaveLength(1);
+    expect(capture.comfy[0]?.material).toEqual([
+      { role: "first_frame", value: "https://assets.test/shot_1.png" },
+    ]);
+  });
+
   it("freezes and dispatches the same ordered refs without selecting the unassessed result", async () => {
     const model = encodeModelRef("generic-video", "seedance-2-0");
     const db = makeDb("generic-video");
@@ -756,7 +828,7 @@ describe("video worker carrier admission", () => {
 
     // 没有合格关键帧时必需引用闭包装不进帧位，准入在提交前就拒绝。
     await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
-      "reference_capacity_insufficient",
+      "video_keyframe_approval_required",
     );
     expect(capture.vendor).toHaveLength(0);
   });
@@ -774,7 +846,7 @@ describe("video worker carrier admission", () => {
 
     // 没有合格关键帧时必需引用闭包装不进帧位，准入在提交前就拒绝。
     await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
-      "reference_capacity_insufficient",
+      "video_keyframe_approval_required",
     );
     expect(capture.vendor).toHaveLength(0);
   });

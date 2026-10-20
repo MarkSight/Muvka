@@ -1324,6 +1324,8 @@ async function pollRemoteCandidate(
     );
     return {
       ...result,
+      // 恢复只关心「还在跑 / 已结束」：provider 的 queued 仍应继续轮询，不能落到 failed 分支。
+      state: result.state === "queued" ? "running" : result.state,
       hasNativeAudio: isNativeAVProvider || result.hasNativeAudio,
       allowedPrivateOrigins,
     };

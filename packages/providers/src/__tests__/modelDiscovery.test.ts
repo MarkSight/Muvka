@@ -112,7 +112,8 @@ describe("discoverProviderModels", () => {
 
     expect(textModels.length).toBeGreaterThan(0);
     for (const { providerId, model } of textModels) {
-      const expected = providerId === "lmstudio" ? 128 * 1024 : 256 * 1024;
+      const localBudgets: Record<string, number> = { lmstudio: 128 * 1024, "qwen-studio": 32768 };
+      const expected = localBudgets[providerId] ?? 256 * 1024;
       expect(model.contextWindow).toBe(expected);
       expect(model.maxOutputTokens).toBe(expected);
     }

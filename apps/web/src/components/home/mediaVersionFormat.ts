@@ -1,8 +1,9 @@
 /**
- * 媒体版本的展示格式化：资产选择器卡片与资产检查器的技术元数据共用。
+ * 媒体版本与制作页的展示格式化：资产选择器卡片、资产检查器的技术元数据，以及制作页分镜表 /
+ * 轨道卡片的时长共用同一套取整与单位规则。
  *
  * 数据来源：`MediaVersionSummaryDto` 的字段（不透明 id + 技术元数据，没有物理路径，也没有
- * provider URL）。
+ * provider URL）；`formatDurationSeconds` 是通用秒格式化，不依赖该 DTO。
  * 单位约定：`durationMs` 是毫秒，展示时换算成秒并四舍五入到 0.1 秒（整数不补小数）；
  * 字节按 1024 进制在 B/KB/MB/GB/TB 间取最大合适单位，KB 起四舍五入到一位小数；宽高是像素，
  * 展示成 `宽x高`。
@@ -15,14 +16,23 @@
 import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 
 /**
+ * 时长格式化，单位秒 → 秒：`5.166666666666667 → "5.2s"`、`5 → "5s"`（0.1 秒精度）。
+ * 分镜表与轨道卡片的 `durationSec` 直接用它；模型写出的浮点秒数不能原样进 56px 的固定列。
+ * null/undefined/非有限值返回 null，调用方据此省略时长片段。
+ */
+export function formatDurationSeconds(seconds: number | null | undefined): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return null;
+  const rounded = Math.round(seconds * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}s`;
+}
+
+/**
  * 时长格式化，单位毫秒 → 秒：`12500 → "12.5s"`、`5000 → "5s"`（0.1 秒精度）。
  * null/undefined/非有限值返回 null，调用方据此省略时长片段。
  */
 export function formatDurationMs(durationMs: number | null | undefined): string | null {
   if (durationMs === null || durationMs === undefined || !Number.isFinite(durationMs)) return null;
-  const seconds = durationMs / 1000;
-  const rounded = Math.round(seconds * 10) / 10;
-  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}s`;
+  return formatDurationSeconds(durationMs / 1000);
 }
 
 /**

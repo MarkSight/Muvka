@@ -11,6 +11,8 @@ import {
   scriptEpisodes,
   storyboards,
   users,
+  videoTrackReferences,
+  videoTracks,
 } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -26,6 +28,7 @@ import {
 } from "./dataObjects/deliveryGateCommands";
 import {
   CONTINUITY_SELECTION_POLICY_VERSION,
+  approveTrackKeyframesForGeneration,
   mediaCandidateBodyHash,
   mediaCandidateEvidenceFingerprint,
   readMediaCandidateSnapshotHash,
@@ -815,5 +818,51 @@ describe("media candidate list gateStatus", () => {
     });
     const listed = withMediaCandidateGateStatus(db, "prj_1", [failed]);
     expect(listed[0]?.gateStatus).toBeUndefined();
+  });
+});
+
+describe("生成动作批准关键帧", () => {
+  it("自动评估pass的已采用首帧也记录用户批准，原自动证据保留", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db);
+    expect(persistGate(db, candidate.id, "pass").ok).toBe(true);
+    selectOk(db, { projectId: "prj_1", candidateId: candidate.id });
+    db.insert(videoTracks)
+      .values({
+        id: "track",
+        projectId: "prj_1",
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(videoTrackReferences)
+      .values({
+        id: "frame-ref",
+        projectId: "prj_1",
+        videoTrackId: "track",
+        sourceKind: "storyboard_image",
+        sourceId: "sb_1",
+        role: "first_frame",
+        order: 0,
+      })
+      .run();
+    const before = gateEvidenceFor(db, candidate.id);
+    expect(before.status).toBe("pass");
+    const result = approveTrackKeyframesForGeneration(db, {
+      projectId: "prj_1",
+      trackId: "track",
+      reviewerId: "usr_1",
+    });
+    expect(result).toEqual({ ok: true });
+    expect(gateEvidenceFor(db, candidate.id)).toMatchObject({
+      status: "manual",
+      runId: before.runId,
+      stale: false,
+      manual: { decision: "approve", reviewerId: "usr_1" },
+    });
+    expect(selectedIds(db)).toEqual([candidate.id]);
   });
 });

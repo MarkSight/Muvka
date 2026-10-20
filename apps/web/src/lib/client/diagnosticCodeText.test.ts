@@ -237,8 +237,7 @@ describe("连续性卡片的 regeneration_from 白话", () => {
 });
 
 describe("容量不足两种原因分开文案", () => {
-  const MISSING =
-    "reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists";
+  const MISSING = "video_keyframe_approval_required";
 
   it.each(LOCALES)("%s 下缺关键帧与超容量映射到不同白话", (locale) => {
     const t = DICTIONARIES[locale];
@@ -247,9 +246,11 @@ describe("容量不足两种原因分开文案", () => {
     expect(missing).not.toBe(over);
     expect(missing).not.toContain("reference_capacity_insufficient");
     expect(over).toBe(diagnosticCodeText("reference_capacity_insufficient", t));
-    expect(knownDiagnosticCodeText("reference_capacity_insufficient", t, { detail: MISSING })).toBe(
-      missing,
-    );
+    expect(
+      knownDiagnosticCodeText("reference_capacity_insufficient", t, {
+        detail: "[frameRejection=no_gate_passed_keyframe]",
+      }),
+    ).toBe(missing);
   });
 
   it("缺关键帧文案指向分镜表采用并批准分镜图", () => {
@@ -279,12 +280,25 @@ describe("容量不足两种原因分开文案", () => {
     expect(shown).not.toContain("reference_mode_not_declared");
   });
 
-  it("拒绝原因缺失时仍是原样的缺关键帧文案（老数据不回退）", () => {
-    const t = DICTIONARIES.en;
-    expect(diagnosticReasonText(MISSING, t)).toBe(
-      diagnosticReasonText(MISSING, t, { locale: "en" }),
+  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
+  it.each(LOCALES)("regression: %s 缺少拒绝详情不能推断未批准（2026-10-20）", (locale) => {
+    const t = DICTIONARIES[locale];
+    const raw =
+      "reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists";
+    expect(diagnosticReasonText(raw, t, { locale })).toBe(
+      diagnosticCodeText("reference_capacity_insufficient", t),
     );
-    expect(diagnosticReasonText(MISSING, t).toLowerCase()).toContain("keyframe");
+  });
+
+  it.each(LOCALES)("regression: %s 显式缺关键帧原因仍要求批准（2026-10-20）", (locale) => {
+    const t = DICTIONARIES[locale];
+    expect(
+      diagnosticReasonText(
+        "reference_capacity_insufficient:carrier rejected [frameRejection=no_gate_passed_keyframe]",
+        t,
+        { locale },
+      ),
+    ).toBe(t.diagnosticCode_reference_capacity_missing_keyframe);
   });
 });
 

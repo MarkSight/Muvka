@@ -175,9 +175,11 @@ export function buildModelOptions({
     selectedProvider.id === "comfyui"
       ? comfyImageFamily && kind === "image"
         ? comfyImageFamilyOptions(comfyFiles.filter((file) => file.kind === kind))
-        : comfyFiles
-            .filter((file) => file.kind === kind)
-            .map((file) => ({ label: file.name, value: `comfyui-${kind}:${file.id}` }))
+        : uniqueComfyOptions(
+            comfyFiles.filter((file) => file.kind === kind),
+            kind,
+            value,
+          )
       : (remoteModels ?? selectedProvider.models)
           .filter((model) => model.kind === kind)
           .map((model) => ({ label: model.name, value: model.modelName }));
@@ -191,6 +193,21 @@ export function buildModelOptions({
   }
 
   return options;
+}
+
+/** 同名注册只占一个候选；已有选择优先，避免去重把用户钉住的工作流换成另一份。 */
+function uniqueComfyOptions(files: PickerComfyFile[], kind: string, value: PickerValue | null) {
+  const byName = new Map<string, { label: string; value: string }>();
+  for (const file of files) {
+    const option = { label: file.name, value: `comfyui-${kind}:${file.id}` };
+    if (
+      !byName.has(file.name) ||
+      (value?.providerId === "comfyui" && value.modelName === option.value)
+    ) {
+      byName.set(file.name, option);
+    }
+  }
+  return [...byName.values()];
 }
 
 /**

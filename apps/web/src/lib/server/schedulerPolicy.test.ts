@@ -436,7 +436,7 @@ describe("local endpoint lease", () => {
         await comfyRelease;
         return "comfy";
       },
-      { switchWaitMs: 5, timeoutMs: 100 },
+      { switchWaitMs: 5 },
     );
     await comfyReady;
 
@@ -447,7 +447,7 @@ describe("local endpoint lease", () => {
         lmstudioStarted = true;
         return "lmstudio";
       },
-      { switchWaitMs: 5, timeoutMs: 100 },
+      { switchWaitMs: 5 },
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(lmstudioStarted).toBe(false);
@@ -465,14 +465,13 @@ describe("local endpoint lease", () => {
         async () => {
           throw new Error("boom");
         },
-        { switchWaitMs: 0, timeoutMs: 100 },
+        { switchWaitMs: 0 },
       ),
     ).rejects.toThrow("boom");
 
     await expect(
       localEndpointLease.run("lmstudio", async () => "recovered", {
         switchWaitMs: 0,
-        timeoutMs: 100,
       }),
     ).resolves.toBe("recovered");
   });

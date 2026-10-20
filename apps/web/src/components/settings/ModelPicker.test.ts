@@ -26,6 +26,25 @@ const providers = [
 ];
 
 describe("ModelPicker state helpers", () => {
+  it("同名视频工作流只显示一次，并保留已选的注册引用", () => {
+    const files = [
+      { id: "old", kind: "video", name: "MiniMax H3 Studio · 图生视频" },
+      { id: "current", kind: "video", name: "MiniMax H3 Studio · 图生视频" },
+      { id: "text", kind: "video", name: "MiniMax H3 Studio · 文生视频" },
+    ];
+    const options = buildModelOptions({
+      kind: "video",
+      selectedProvider: { id: "comfyui", name: "ComfyUI", models: [] },
+      remoteModels: undefined,
+      comfyFiles: files,
+      value: { providerId: "comfyui", modelName: "comfyui-video:current" },
+    });
+    expect(options).toEqual([
+      { label: files[0]!.name, value: "comfyui-video:current" },
+      { label: files[2]!.name, value: "comfyui-video:text" },
+    ]);
+  });
+
   it("keeps the provider from the saved value instead of matching a model name on another provider", () => {
     expect(
       resolveSelectedProviderId({

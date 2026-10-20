@@ -8,7 +8,7 @@
  *   baseUrl 由调用方从 provider 配置行取出（个人连接优先，回退系统连接）。
  * 请求参数：像素尺寸总是按项目画幅覆盖 workflow 自带值，时长并入帧数换算；负向提示只有探测到
  *   `negativePromptPath` 时才写进图，H3 的 `weight_dtype` 只在 H3 任务上注入。
- * 超时语义：单请求 30s 上限（`MUVKA_COMFY_REQUEST_TIMEOUT_MS`），轮询总预算 20 分钟
+ * 超时语义：单请求 30s 上限（`MUVKA_COMFY_REQUEST_TIMEOUT_MS`），轮询执行预算 20 分钟（明确排队不计入）
  *   （`MUVKA_COMFY_POLL_TIMEOUT_MS`）。轮询超时只表示本地等不到结果，远端任务可能仍在跑，
  *   不代表生成失败——恢复路径见 `pollComfyJobResult`。
  * 连接失败的用户可见后果：抛出 `ComfyConnectionError`，其中文消息直接成为任务失败原因，
@@ -435,7 +435,8 @@ async function pollHistory(
   outputNodeId?: string,
   signal?: AbortSignal,
 ): Promise<ComfyOutputRef> {
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let deadline = Date.now() + POLL_TIMEOUT_MS;
+  let wasQueued = false;
   let round = 0;
   while (Date.now() < deadline) {
     throwIfAborted(signal);
@@ -459,7 +460,30 @@ async function pollHistory(
     if (!res.ok) continue;
     const history = (await res.json()) as Record<string, unknown>;
     const entry = history[promptId] as ComfyHistoryEntry | undefined;
-    if (!entry) continue;
+    if (!entry) {
+      let queued: boolean | undefined;
+      try {
+        const queueResponse = await comfyFetch(baseUrl, `${trimBase(baseUrl)}/queue`, {}, signal);
+        if (queueResponse.ok) {
+          const queue = (await queueResponse.json()) as { queue_pending?: unknown } | null;
+          if (Array.isArray(queue?.queue_pending))
+            queued = queue.queue_pending.some(
+              (item: unknown) => Array.isArray(item) && item[1] === promptId,
+            );
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
+      // 只有当前回执的明确排队证据才能暂停预算，未知或查询故障沿用原截止时间。
+      if (queued === true || (queued === false && wasQueued))
+        deadline = Date.now() + POLL_TIMEOUT_MS;
+      wasQueued = queued === true;
+      continue;
+    }
+    if (wasQueued) {
+      deadline = Date.now() + POLL_TIMEOUT_MS;
+      wasQueued = false;
+    }
     if (entry.status?.status_str === "error")
       throw new AsyncJobGenerationFailedError(promptId, comfyExecutionFailure(entry));
     const ref = extractComfyOutput(history, promptId, outputNodeId);
@@ -474,7 +498,7 @@ async function pollHistory(
 /**
  * 跑一次 ComfyUI 生成。先把意图投影到 workflow 探测到的能力上（参考图数量按 LoadImage 位数量收窄），
  * 再执行；整个过程占一条 `comfyui` 本地端点租约，同一端点同时只有一次执行。
- * 租约等待预算走缺省值（15 分钟，见 schedulerPolicy 的默认超时说明）。
+ * 租约排队无截止时间，取消信号同时覆盖排队与执行。
  *
  * 返回结果文件的可访问 URL。`onSubmitted` 在拿到 `prompt_id` 后立刻回调一次，
  * 供调用方把远端任务 id 记进 attempt 以便恢复。
@@ -487,8 +511,10 @@ export async function runComfyJob(
   onSubmitted?: (promptId: string) => void,
   options?: ComfyJobOptions,
 ): Promise<string> {
-  return runWithLocalEndpointLease("comfyui", () =>
-    runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted, options),
+  return runWithLocalEndpointLease(
+    "comfyui",
+    () => runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted, options),
+    { signal },
   );
 }
 
@@ -707,8 +733,10 @@ export async function pollComfyJobResult(
   promptId: string,
   signal?: AbortSignal,
 ): Promise<{ state: "running" | "succeeded" | "failed"; resultUrl?: string; error?: string }> {
-  return runWithLocalEndpointLease("comfyui", () =>
-    pollComfyJobResultInternal(baseUrl, workflowJson, promptId, signal),
+  return runWithLocalEndpointLease(
+    "comfyui",
+    () => pollComfyJobResultInternal(baseUrl, workflowJson, promptId, signal),
+    { signal },
   );
 }
 

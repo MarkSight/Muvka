@@ -24,20 +24,20 @@ describe("promo video provider declarations", () => {
     expect(provider("qwen-studio")).toMatchObject({
       defaultConcurrency: 1,
       transport: "openai_compatible",
-      endpoints: { baseUrl: "http://192.0.2.10:8400/v1" },
+      endpoints: { baseUrl: "http://192.0.2.10:8002/v1" },
       models: [
         {
           kind: "text",
           name: "Qwen3.8 27B FP8",
-          modelName: "qwen",
+          modelName: "Qwen3.8-27B-FP8",
           supportsThinking: false,
-          contextWindow: 262_144,
+          contextWindow: 32_768,
         },
       ],
     });
     expect(provider("comfyui")).toMatchObject({
-      defaultConcurrency: 2,
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      defaultConcurrency: 1,
+      endpoints: { baseUrl: "http://192.0.2.10:8281" },
     });
     expect(provider("qwen3-tts-customvoice-local")).toMatchObject({
       defaultConcurrency: 1,

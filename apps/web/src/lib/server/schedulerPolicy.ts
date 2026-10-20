@@ -85,24 +85,11 @@ const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined>
 /** 本地端点种类；两种服务都跑在本机，共用同一把租约。 */
 export type LocalEndpointKind = "lmstudio" | "comfyui";
 
-/**
- * 等待本地端点租约的缺省总超时：15 分钟。
- *
- * 文本端点（lmstudio）与 ComfyUI 共用同一把租约，两类真实负载都会整程持锁远超 60 秒：
- * 章节写作一类的长文本调用实测 45–300 秒且背靠背连发；ComfyUI 视频/图像作业常跑数分钟，
- * H3 首次冷加载还要约 5 分钟；换端点种类另有 60 秒冷却。旧的 60 秒缺省等待必然
- * `local_endpoint_lease_timeout`。设计文档的排队基线是 15 分钟以上
- * （docs/designs/2026-10-05-studio供应商切换.md 的失败与恢复节），缺省宁可排队也不失败；
- * 单个调用方要更短预算时仍可显式传 `timeoutMs` 覆盖。
- */
-export const DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS = 15 * 60_000;
-
-/** 本地端点租约选项；两个字段单位都是毫秒。 */
+/** 本地端点租约选项；排队无截止时间，主动取消由调用方信号负责。 */
 export type LocalEndpointLeaseOptions = {
-  /** 从一种本地端点切到另一种前等待的冷却时间，缺省 60_000 ms。 */
+  /** 从一种本地端点切到另一种前等待的冷却时间，单位毫秒，缺省 60_000。 */
   switchWaitMs?: number;
-  /** 等待租约的总超时，缺省 {@link DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS}；超时抛 `local_endpoint_lease_timeout`。 */
-  timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 /** `globalThis` 上的单例键；前缀式命名避免与其他全局状态相撞。 */
@@ -127,19 +114,26 @@ class LocalEndpointLease {
     for (const wake of this.waiters) wake();
   }
 
-  /** 等一次状态变化或超时；`settled` 保证定时器与唤醒只会结算一次。 */
-  private waitForChange(timeoutMs: number): Promise<void> {
-    return new Promise((resolve) => {
+  /** 持锁期间等释放通知；冷却期间等剩余时长。取消时清理监听与计时器。 */
+  private waitForChange(delayMs: number | undefined, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
       let settled = false;
-      const wake = () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (cancelled: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         this.waiters.delete(wake);
-        resolve();
+        signal?.removeEventListener("abort", onAbort);
+        if (cancelled) reject(new Error("cancelled"));
+        else resolve();
       };
-      const timer = setTimeout(wake, timeoutMs);
+      const wake = () => finish(false);
+      const onAbort = () => finish(true);
       this.waiters.add(wake);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      else if (delayMs !== undefined) timer = setTimeout(wake, delayMs);
     });
   }
 
@@ -151,42 +145,31 @@ class LocalEndpointLease {
     return now >= this.switchReadyAt;
   }
 
-  /**
-   * 取租约，返回幂等的释放函数；等不到在 `timeoutMs` 后抛 `local_endpoint_lease_timeout`。
-   * 冷却只在真正换种类时施加（`switchWaitMs`），同种重入不等待。
-   */
+  /** 取租约；同种可重入，跨种等释放与冷却，等待本身不会超时。 */
   async acquire(
     kind: LocalEndpointKind,
     options: LocalEndpointLeaseOptions = {},
   ): Promise<() => void> {
+    if (options.signal?.aborted) throw new Error("cancelled");
     const switchWaitMs = Math.max(0, options.switchWaitMs ?? 60_000);
-    const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS);
-    const deadline = Date.now() + timeoutMs;
     while (!this.canAcquire(kind, Date.now())) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
-      const switchRemaining =
-        this.activeKind === null && this.lastKind !== kind
-          ? Math.max(0, this.switchReadyAt - Date.now())
-          : remaining;
-      if (switchRemaining === 0) continue;
-      await this.waitForChange(Math.min(remaining, switchRemaining || remaining));
+      await this.waitForChange(
+        this.activeKind === null ? Math.max(1, this.switchReadyAt - Date.now()) : undefined,
+        options.signal,
+      );
     }
 
     if (this.activeKind === null && this.lastKind !== kind && this.lastKind !== null) {
       this.switchReadyAt = Math.max(this.switchReadyAt, Date.now() + switchWaitMs);
-      // 唤醒可能来自无关的等待者，别把一次唤醒当成冷却已过：每次醒来都重新检查
-      // 截止时间与租约状态。
+      // 无关唤醒不代表冷却完成，醒来后重新检查互斥和剩余冷却时间。
       while (!this.canAcquire(kind, Date.now())) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
-        const switchRemaining =
-          this.activeKind === null && this.lastKind !== kind
-            ? Math.max(1, this.switchReadyAt - Date.now())
-            : remaining;
-        await this.waitForChange(Math.min(remaining, switchRemaining));
+        await this.waitForChange(
+          this.activeKind === null ? Math.max(1, this.switchReadyAt - Date.now()) : undefined,
+          options.signal,
+        );
       }
     }
+    if (options.signal?.aborted) throw new Error("cancelled");
 
     this.activeKind = kind;
     this.activeCount += 1;

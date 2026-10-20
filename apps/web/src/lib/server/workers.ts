@@ -4608,7 +4608,7 @@ function recordContinuitySelectionAudit(input: {
 }
 
 /**
- * 图片载体规划失败写进任务 `failure_reason` 的文本：`码:英文说明`，再附上判定详情里可机读的拒绝原因
+ * 图片与视频载体规划失败写进任务 `failure_reason` 的文本：`码:英文说明`，再附上判定详情里可机读的拒绝原因
  * （`[referenceRejection=… frameRejection=…]`）。
  *
  * 为什么要带详情：`reference_capacity_insufficient` 有三个成因——模型没有参考位、参考图超容量、
@@ -5270,6 +5270,17 @@ export async function runVideoGeneration(
     target: { kind: "video_track", id: trackId },
   });
   if (!continuity.ok) throw new Error(`${continuity.code}:${continuity.message}`);
+  const requiresFirstFrame = continuity.value.manifest.materials.some(
+    (material) => material.required && material.semanticRole === "first_frame",
+  );
+  if (
+    requiresFirstFrame &&
+    (!profile.modes.some((mode) => mode === "first" || mode === "first_last") ||
+      profile.constraints.maxImages < 1 ||
+      profile.constraints.maxTotalReferences < 1)
+  ) {
+    throw new Error("video_first_frame_unsupported");
+  }
   const carrierPlan = planContinuityCarriers({
     manifest: continuity.value.manifest,
     profile,
@@ -5281,7 +5292,12 @@ export async function runVideoGeneration(
       options.decodeKeyframe,
     ),
   });
-  if (!carrierPlan.ok) throw new Error(`${carrierPlan.code}:${carrierPlan.message}`);
+  if (!carrierPlan.ok) {
+    if (requiresFirstFrame && carrierPlan.details.frameRejection === "no_gate_passed_keyframe") {
+      throw new Error("video_keyframe_approval_required");
+    }
+    throw new Error(carrierPlanFailureReason(carrierPlan));
+  }
 
   const succeededCandidates = db
     .select({
@@ -6522,7 +6538,9 @@ export async function runCreationGeneration(
     | { kind: "failed"; code: string; message: string }
   > => {
     // 每个作业自己的轮询预算：多条视频顺序派发，共用一个截止点会让后面的作业越跑越短。
-    const pollDeadline = Date.now() + (options.pollBudgetMs ?? CREATION_POLL_BUDGET_MS);
+    const pollBudgetMs = options.pollBudgetMs ?? CREATION_POLL_BUDGET_MS;
+    let pollDeadline = Date.now() + pollBudgetMs;
+    let wasQueued = false;
     for (;;) {
       if (signal?.aborted) {
         // 本地取消：远端作业继续跑（不在这里收割——由恢复流程决定），
@@ -6539,6 +6557,8 @@ export async function runCreationGeneration(
         await sleep(pollIntervalMs);
         continue;
       }
+      if (result.queued || wasQueued) pollDeadline = Date.now() + pollBudgetMs;
+      wasQueued = result.queued === true;
       if (result.state === "running") {
         if (Date.now() >= pollDeadline) {
           // attempt 保持非终态（`polling`），provider 回执仍可续跑；放弃的只是本次执行。

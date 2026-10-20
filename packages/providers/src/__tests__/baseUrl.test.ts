@@ -45,14 +45,14 @@ describe("providerBaseUrl", () => {
 
   it("defaults studio Qwen and ComfyUI models to the configured production gateways", () => {
     const qwenDef = BUILTIN_PROVIDERS.find((p) => p.id === "qwen-studio") as ProviderDef;
-    const qwen = qwenDef.models.find((m) => m.modelName === "qwen");
+    const qwen = qwenDef.models.find((m) => m.modelName === "Qwen3.8-27B-FP8");
     expect(providerBaseUrl(qwenDef, config({ providerId: "qwen-studio" }), qwen)).toBe(
-      "http://192.0.2.10:8400/v1",
+      "http://192.0.2.10:8002/v1",
     );
 
-    const studioH3 = comfyDef.models.find((m) => m.modelName === "comfyui-studio-h3");
+    const studioH3 = comfyDef.models.find((m) => m.modelName === "comfyui-minimax-h3-studio-i2v");
     expect(providerBaseUrl(comfyDef, config({ inputValues: {} }), studioH3)).toBe(
-      "http://192.0.2.10:8191",
+      "http://192.0.2.10:8281",
     );
   });
 

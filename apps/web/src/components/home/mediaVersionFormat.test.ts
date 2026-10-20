@@ -11,9 +11,27 @@
 import { describe, expect, it } from "vitest";
 import {
   formatAspectRatioLabel,
+  formatDurationMs,
+  formatDurationSeconds,
   frameOrientationRatio,
   mediaRatioForOutput,
 } from "./mediaVersionFormat";
+
+describe("duration formatting (2026-10-20 fractional shot duration)", () => {
+  it("rounds float seconds to 0.1s so a generated 5.1666… cannot overflow a fixed column", () => {
+    expect(formatDurationSeconds(5.166666666666667)).toBe("5.2s");
+    expect(formatDurationSeconds(5)).toBe("5s");
+    expect(formatDurationSeconds(12.04)).toBe("12s");
+    expect(formatDurationSeconds(0.25)).toBe("0.3s");
+  });
+
+  it("keeps the existing millisecond contract by delegating to the seconds formatter", () => {
+    expect(formatDurationMs(5166.666666666667)).toBe("5.2s");
+    expect(formatDurationMs(5000)).toBe("5s");
+    expect(formatDurationMs(null)).toBeNull();
+    expect(formatDurationMs(Number.NaN)).toBeNull();
+  });
+});
 
 describe("frameOrientationRatio (2026-09-25 requested-aspect fallback)", () => {
   it("uses the real pixel size when both sides are known, ignoring the requested aspect", () => {

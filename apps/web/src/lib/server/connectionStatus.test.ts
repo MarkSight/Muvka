@@ -16,7 +16,7 @@ describe("probeLocalDependencies", () => {
     });
 
     expect(result.comfyui).toEqual({ ok: true });
-    expect(urls).toContain("http://192.0.2.10:8191/system_stats");
+    expect(urls).toContain("http://192.0.2.10:8281/system_stats");
   });
 });
 

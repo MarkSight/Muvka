@@ -25,9 +25,10 @@ import {
   mediaCandidates,
   storyboards,
   videoCandidates,
+  videoTrackReferences,
 } from "@muvka/db";
 import { newId, now } from "@muvka/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   CONTINUITY_QUALITY_EVIDENCE_VERSION,
   type ContinuityQualityEvaluation,
@@ -571,6 +572,61 @@ export function recordMediaCandidateGateDecision(
     };
   }
   return { candidate, gate: resolveMediaCandidateGateEvidence(db, evidenceInput) };
+}
+
+/**
+ * 用户点击生成即批准本轨当前已采用的首尾帧；只由显式视频生成入口调用，后台重试不补批准。
+ * 复用候选门决定，将操作绑定当前字节与冻结快照；已有有效批准不改写，明确驳回保留冲突语义。
+ * 不采用候选、不替换图片；缺少候选仍交给原准入与 worker 判定，无法核验字节/快照则返回原错误码。
+ */
+export function approveTrackKeyframesForGeneration(
+  db: MuvkaDb,
+  input: { projectId: string; trackId: string; reviewerId: string },
+): { ok: true } | { ok: false; code: MediaCandidateGateDecisionErrorCode } {
+  const candidates = db
+    .select({ candidate: mediaCandidates })
+    .from(videoTrackReferences)
+    .innerJoin(
+      mediaCandidates,
+      and(
+        eq(mediaCandidates.projectId, videoTrackReferences.projectId),
+        eq(mediaCandidates.targetKind, "storyboard"),
+        eq(mediaCandidates.targetId, videoTrackReferences.sourceId),
+        eq(mediaCandidates.mediaKind, "image"),
+        eq(mediaCandidates.state, "succeeded"),
+        eq(mediaCandidates.selected, true),
+      ),
+    )
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, input.projectId),
+        eq(videoTrackReferences.videoTrackId, input.trackId),
+        eq(videoTrackReferences.sourceKind, "storyboard_image"),
+        inArray(videoTrackReferences.role, ["first_frame", "last_frame"]),
+      ),
+    )
+    .all();
+  for (const { candidate } of candidates) {
+    const gate = resolveMediaCandidateGateEvidence(db, {
+      projectId: input.projectId,
+      candidateKind: "media_candidate",
+      candidateId: candidate.id,
+      filePath: candidate.filePath,
+      generationSnapshotRef: candidate.generationSnapshotRef,
+      inputFingerprint: candidate.inputFingerprint,
+      legacyErrorReason: candidate.errorReason,
+    });
+    if (!gate.stale && gate.status === "manual") continue;
+    const decision = recordMediaCandidateGateDecision(db, {
+      projectId: input.projectId,
+      candidateId: candidate.id,
+      decision: "approve",
+      reviewerId: input.reviewerId,
+      reason: "Approved by the user's video generation action.",
+    });
+    if ("error" in decision) return { ok: false, code: decision.error };
+  }
+  return { ok: true };
 }
 
 /**

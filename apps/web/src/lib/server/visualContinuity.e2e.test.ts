@@ -1225,9 +1225,9 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
 
   /**
    * (c) 容量不足：只支持帧的 profile 没有 reference 模式，也没有合格关键帧，必需闭包无处承载。worker 在
-   * 产生候选、写计费行、提交远端之前，就按规划器的稳定 code 失败关闭。
+   * 产生候选、写计费行、提交远端之前，就以缺少有效关键帧的稳定 code 失败关闭。
    */
-  it("insufficient-capacity：带稳定 code fail-closed 且零副作用", () => {
+  it("缺合格关键帧：带审批诊断 code fail-closed 且零副作用", () => {
     const db = useFixture();
     const model = encodeModelRef("hailuo-minimax", "MiniMax-Hailuo-02");
     const profile = frameOnlyProfile();
@@ -1238,7 +1238,7 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
     expect(continuity.manifest.materials.length).toBeGreaterThan(profile.constraints.maxImages);
 
     return expect(runVideoGeneration(db, taskForTrack(TRACK_ID, model)))
-      .rejects.toThrow("reference_capacity_insufficient")
+      .rejects.toThrow("video_keyframe_approval_required")
       .then(() => {
         // 没发请求、没入队、没计费。
         expect(state.vendorParams).toHaveLength(0);
@@ -1302,7 +1302,7 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
       referenceDropped: [],
       frameDropped: [],
     });
-    expect(capacityCode).toContain("reference_capacity_insufficient");
+    expect(capacityCode).toContain("video_keyframe_approval_required");
     // 被拒绝的方案不发任何请求，因此不存在必需素材被静默丢掉的情况；上面捕获的三个 body 就是全部派发。
     expect(state.vendorParams).toHaveLength(2);
     expect(state.genericBodies).toHaveLength(0);

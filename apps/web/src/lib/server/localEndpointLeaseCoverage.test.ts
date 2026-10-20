@@ -135,7 +135,7 @@ describe("D-152 local endpoint lease coverage", () => {
         await comfyHeld;
         events.push("comfy:released");
       },
-      { switchWaitMs: 0, timeoutMs: 1_000 },
+      { switchWaitMs: 0 },
     );
     await Promise.resolve();
     const textCall = client.call({
@@ -219,7 +219,7 @@ describe("D-152 local endpoint lease coverage", () => {
         await lmStudioHeld;
         events.push("lmstudio:released");
       },
-      { switchWaitMs: 0, timeoutMs: 1_000 },
+      { switchWaitMs: 0 },
     );
     await Promise.resolve();
     const comfyCall = runComfyJob(
@@ -260,7 +260,6 @@ describe("D-152 local endpoint lease coverage", () => {
     });
     const holder = localEndpointLease.run("comfyui", () => comfyHeld, {
       switchWaitMs: 0,
-      timeoutMs: 1_000,
     });
     await Promise.resolve();
 

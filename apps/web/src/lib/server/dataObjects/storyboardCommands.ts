@@ -35,6 +35,7 @@ import {
   now,
   projectChange,
   projectStoryboardRowAssociatedAssetIds,
+  roundStoryboardDurationSec,
 } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, eq, inArray } from "drizzle-orm";
@@ -363,7 +364,7 @@ export function createStoryboard(
     episode: input.episode ?? 1,
     sceneNo: input.sceneNo ?? 0,
     order: input.order,
-    durationSec: input.durationSec ?? 3,
+    durationSec: roundStoryboardDurationSec(input.durationSec ?? 3),
     trackId: input.trackId ?? null,
     visualPrompt: input.visualPrompt ?? "",
     videoDesc: input.videoDesc ?? {},

@@ -12,6 +12,7 @@ import "@testing-library/jest-dom/vitest";
  *  - 409 后弹出确认框；确认后第二次请求带 `confirmed: true`；取消则不再请求，且给出可见提示。
  *  - 「生成所选图片（N）」一次提交全部所选，不再按 4 个分批要求多次点击。
  *  - 禁用的配音按钮有 title 说明原因；提示词失败的镜头行内高亮并提供「重试此镜」。
+ *  - 时长列的浮点秒数先取整到 0.1s 并截断，完整原值留在 title（2026-10-20 修复）。
  */
 
 const harness = vi.hoisted(() => ({
@@ -144,6 +145,15 @@ describe("storyboard table image generation", () => {
   afterEach(() => {
     cleanup();
     window.localStorage.clear();
+  });
+
+  it("keeps a fractional shot duration inside its fixed column", async () => {
+    // 5.166666666666667 是模型按总时长均分时写出的真实浮点值；直接渲染会画到「景别」列上。
+    harness.storyboards = [row(0, { durationSec: 5.166666666666667 })];
+    renderPage();
+    const label = await screen.findByText("5.2s");
+    expect(label).toHaveAttribute("title", "5.166666666666667s");
+    expect(label).toHaveClass("truncate");
   });
 
   it("submits the page-level image model with storyboard generation", async () => {

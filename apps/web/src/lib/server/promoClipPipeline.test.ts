@@ -575,7 +575,7 @@ describe("promo two-phase batch pipeline", () => {
         task.phase === "phase1"
           ? { provider: "local" as const, endpoint: "lmstudio" as const }
           : { provider: "remote" as const },
-      leaseOptions: { switchWaitMs: 0, timeoutMs: 1_000 },
+      leaseOptions: { switchWaitMs: 0 },
       runTask: async (task) => {
         if (task.phase === "phase1" && task.stage === "read_image") {
           signalFirstPhase1Started();
@@ -590,7 +590,7 @@ describe("promo two-phase batch pipeline", () => {
         task.phase === "phase1"
           ? { provider: "local" as const, endpoint: "comfyui" as const }
           : { provider: "remote" as const },
-      leaseOptions: { switchWaitMs: 0, timeoutMs: 1_000 },
+      leaseOptions: { switchWaitMs: 0 },
       runTask: async (task) => {
         if (task.phase === "phase1") secondPhase1TaskStarted = true;
       },

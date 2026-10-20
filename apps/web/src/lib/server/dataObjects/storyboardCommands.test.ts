@@ -14,6 +14,7 @@ import { storyboardRowInputToWriteRow } from "@muvka/shared";
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  createStoryboard,
   deleteStoryboards,
   replaceStoryboardAssetRefs,
   writeStoryboards,
@@ -121,6 +122,16 @@ const context = {
 };
 
 describe("storyboard relation commands", () => {
+  it("rounds a fractional duration when creating a single row", () => {
+    const db = fixture();
+    const result = createStoryboard(db, context, {
+      order: 5,
+      durationSec: 5.66,
+      scriptEpisodeId: "ep_1",
+    });
+    expect(result).toMatchObject({ ok: true, value: { durationSec: 5.7 } });
+  });
+
   function structuredRow(overrides: Record<string, unknown> = {}) {
     return storyboardRowInputToWriteRow({
       sceneNo: 1,

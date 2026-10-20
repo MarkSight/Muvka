@@ -117,6 +117,7 @@ export function ModelPicker({
   compact = false,
   scope = "system",
   comfyImageFamily = false,
+  selectFirstWhenEmpty = false,
   ariaLabel,
 }: {
   kind: ModelPickerKind;
@@ -130,6 +131,8 @@ export function ModelPicker({
    * 族 ref 消费链的入口（资产清单工具条）传入；画布 / 设置页保持逐工作流列表。
    */
   comfyImageFamily?: boolean;
+  /** 高级手动模式开启后把首个可见候选交回调用方，避免界面已选而请求仍发送自动模式。 */
+  selectFirstWhenEmpty?: boolean;
   /**
    * 无可见标签的紧凑入口（制作页页头）使用；原生 select 仍需要稳定的可访问名称。
    * 有可见标签的设置页 / 工具条可以不传。
@@ -346,6 +349,23 @@ export function ModelPicker({
     level2.some((m) => m.value === effectiveValue.modelName)
       ? effectiveValue.modelName
       : (level2[0]?.value ?? "");
+
+  useEffect(() => {
+    if (
+      selectFirstWhenEmpty &&
+      !effectiveValue?.modelName &&
+      selectedProvider &&
+      selectedModelValue
+    ) {
+      onChange({ providerId: selectedProvider.id, modelName: selectedModelValue });
+    }
+  }, [
+    effectiveValue?.modelName,
+    onChange,
+    selectFirstWhenEmpty,
+    selectedModelValue,
+    selectedProvider,
+  ]);
 
   const providerClassName = compact
     ? "input h-9 !w-24 shrink-0 px-2 !py-0 text-10 leading-none text-fg-muted"
