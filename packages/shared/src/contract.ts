@@ -32,21 +32,14 @@ export const SlotRole = z.enum([
 export type SlotRole = z.infer<typeof SlotRole>;
 
 /** 输入槽位的值写入请求载荷时使用的编码方式。 */
-export const SlotEncoding = z.enum([
-  "url",
-  "url_array",
-  "string",
-  "base64",
-  "base64_array",
-  "number",
-]);
-export type SlotEncoding = z.infer<typeof SlotEncoding>;
+const SlotEncoding = z.enum(["url", "url_array", "string", "base64", "base64_array", "number"]);
+type SlotEncoding = z.infer<typeof SlotEncoding>;
 
 /**
  * API 接受的一项输入。`field` 指定载荷位置：HTTP API 使用普通键，ComfyUI 工作流使用节点路径。
  * 两种形式共用同一个投影器。
  */
-export const ContractSlotSchema = z.object({
+const ContractSlotSchema = z.object({
   role: SlotRole,
   required: z.boolean().default(false),
   /** 此 API 对该角色接受的数量下限。 */
@@ -70,7 +63,7 @@ export type ContractSlot = z.infer<typeof ContractSlotSchema>;
  * 时长与分辨率的配对约束，两者不能独立判断；例如模型可能只允许短时长使用 1080p。
  * 每项列出对应分辨率允许的时长。
  */
-export const DurationResolutionSchema = z.object({
+const DurationResolutionSchema = z.object({
   duration: z.array(z.number()).default([5]),
   resolution: z.array(z.string()).default([DEFAULT_RESOLUTION]),
 });
@@ -129,4 +122,4 @@ export const StyleCapabilitySchema = z.object({
   strength: z.number().min(0).max(1).default(0.5),
 });
 /** 用于比较可执行同一任务的候选目标的风格排序提示。 */
-export type StyleCapability = z.infer<typeof StyleCapabilitySchema>;
+type StyleCapability = z.infer<typeof StyleCapabilitySchema>;

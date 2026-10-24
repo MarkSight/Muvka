@@ -224,8 +224,7 @@ describe("catalog includes the user's own definitions", () => {
 
   it("treats an empty whitelist as every declared model enabled (registry agreement)", async () => {
     definePersonal(textInput, "personal_text", "uA");
-    // 没有动过任何单模型开关，`enabledModels` 仍为空 ——
-    // `ProviderRegistry.enabledModels` 把这种状态读作「全部模型可用」。
+    // 没有动过任何单模型开关，`enabledModels` 仍为空——空白名单读作「全部模型可用」。
     connect("personal_text", "https://text.example.test/v1");
     state.fetchStatus = 401;
     state.fetchBody = { error: "unauthorized" };

@@ -35,7 +35,7 @@ export function defaultDataDir(): string {
 /**
  * 引导配置文件位置；`MUVKA_BOOTSTRAP_CONFIG` 非空时以它为准（便携版由 launcher 指向安装目录）。
  */
-export function bootstrapConfigPath(): string {
+function bootstrapConfigPath(): string {
   if (process.env.MUVKA_BOOTSTRAP_CONFIG?.trim()) {
     return resolve(process.env.MUVKA_BOOTSTRAP_CONFIG);
   }

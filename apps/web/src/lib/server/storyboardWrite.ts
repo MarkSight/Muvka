@@ -96,15 +96,14 @@ export function orderStoryboardAssetRefs(
 /**
  * 该行是否声明了资产引用——声明了说明调用方想重写关联行，没声明就保持既有链接。
  *
- * 兼容多种历史字段名（`assetRefs`/`assetIds`/`relatedAssetIds`/`associateAssetsIds`/
- * `associatedAssetsIds`/`assets`）；另外提示词里带 `@[asset:` 也算声明。
+ * 兼容多种历史字段名（`assetRefs`/`assetIds`/`relatedAssetIds`/`associatedAssetsIds`/
+ * `assets`）；另外提示词里带 `@[asset:` 也算声明。
  */
 export function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
   if (
     row.assetRefs !== undefined ||
     row.assetIds !== undefined ||
     row.relatedAssetIds !== undefined ||
-    row.associateAssetsIds !== undefined ||
     row.associatedAssetsIds !== undefined ||
     row.assets !== undefined
   ) {

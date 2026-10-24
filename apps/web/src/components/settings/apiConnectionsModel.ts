@@ -10,8 +10,7 @@
  * 不变量：
  *   1. 卡片只属于连接自己声明过的类别；声明了类别但还没有模型的连接显示为待添加，不是隐藏；
  *   2. 搜索与状态过滤只在当前类别里收窄，清空条件只会恢复当前类别，不会漏出别的类别行；
- *   3. `enabledModels` 为空数组表示该连接的全部模型都启用（`ProviderRegistry.enabledModels`
- *      的旧语义），非空时才是白名单；
+ *   3. `enabledModels` 为空数组表示该连接的全部模型都启用，非空时才是白名单；
  *   4. 模型与凭证的解析各只有一条链，没有项目级层：模型是全局默认绑定 → 首个启用 provider，
  *      凭证是个人连接 → 系统连接。不得再引入隐藏层，见
  *      docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
@@ -20,8 +19,6 @@
  */
 
 import { api } from "@/lib/api";
-import { dictLookup } from "@/lib/i18n/lookup";
-import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_KINDS,
   CONNECTION_MAX_MODELS,
@@ -208,8 +205,8 @@ export interface ConnectionCard {
    */
   testOk: boolean | null;
   /**
-   * 已启用模型的裸名白名单。空数组表示全部已声明的模型都启用——生成侧
-   * `ProviderRegistry.enabledModels` 就是这个旧语义，所以每模型开关必须按同一条规则推导状态。
+   * 已启用模型的裸名白名单。空数组表示全部已声明的模型都启用，非空时才是白名单；
+   * 每模型开关与生成侧必须按同一条规则推导状态，否则界面显示与实际生成会不一致。
    */
   enabledModels: string[];
   /** 这条连接声明过的类别（驱动「待添加模型」）。 */
@@ -624,9 +621,9 @@ export function modelTokenSummary(
 /* ── 每模型启用开关（config.enabledModels） ───────────────────────────── */
 
 /**
- * `modelName` 在这条连接上是否启用。`enabledModels` 沿用 `ProviderRegistry.enabledModels`
- * 服务生成时的裸名语义：空数组表示全部声明过的模型都启用，非空时才是白名单。开关必须按同一条
- * 规则推导状态，否则会出现界面显示已关闭、生成却照用的情况。
+ * `modelName` 在这条连接上是否启用。`enabledModels` 沿用服务生成时的裸名语义：空数组表示
+ * 全部声明过的模型都启用，非空时才是白名单。开关必须按同一条规则推导状态，否则会出现
+ * 界面显示已关闭、生成却照用的情况。
  */
 export function isModelEnabled(enabledModels: readonly string[], modelName: string): boolean {
   return enabledModels.length === 0 || enabledModels.includes(modelName);
@@ -729,21 +726,6 @@ export function selectableCapabilities(transport: string): ConnectionKind[] {
 }
 
 /**
- * 草稿转成创建请求的 definition；形状不合法时返回 null，调用方应提示缺项而不是照发。
- * 这里刻意不带端点与输入项，它们由 `buildPersonalProviderDefinition` 在服务端补齐。
- */
-export function toDefinitionInput(draft: ConnectionDraft): PersonalProviderDefinitionInput | null {
-  const parsed = definitionInputSchema.safeParse({
-    name: draft.name,
-    description: "",
-    capabilities: draft.capabilities,
-    transport: draft.transport,
-    models: draft.manualModels,
-  });
-  return parsed.success ? parsed.data : null;
-}
-
-/**
  * 草稿为什么暂时不能保存，返回稳定的原因码；null 表示可以保存。原因码由调用方翻成文案，
  * 对应 D-003 的「草稿不完整要解释缺项」——保存按钮从不只显示禁用而不给理由。
  * 检查顺序固定：名称 → 类别 → 协议 → baseUrl → 类别与协议矛盾。
@@ -836,18 +818,7 @@ export function useConnectionsQuery() {
   });
 }
 
-/** 类别标签：value 保持稳定的 key，只把 label 本地化。 */
-export function connectionKindLabel(kind: ConnectionKind, t: (key: string) => string): string {
-  return t(`connectionKind_${kind}`);
-}
-
 /** 协议名走本地化标签；查不到时原样返回协议 id。 */
 export function transportLabel(transport: string, t: (key: string) => string): string {
   return t(`connectionsTransport_${transport}`);
-}
-
-/** 把词条表包成「给类别取标签」的函数，缺失的 key 原样返回，便于发现漏翻。 */
-export function useConnectionKindLabels() {
-  const { t } = useI18n();
-  return (kind: ConnectionKind) => connectionKindLabel(kind, (key) => dictLookup(t, key) ?? key);
 }

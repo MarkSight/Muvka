@@ -123,7 +123,7 @@ export function stripNegationClauses(text: string): string {
 }
 
 /** 存库的分镜图提示词拆成三段：`参考图：…` 行、`画面事实：…` 行与其余正文。 */
-export interface StoryboardPromptSections {
+interface StoryboardPromptSections {
   references: string;
   facts: string;
   prose: string;

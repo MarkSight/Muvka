@@ -3,7 +3,6 @@ import {
   CreationScopeResourceRefSchema,
   CreationScopeSchema,
   CreationScopeSelectionSchema,
-  LegacyProjectCreationScopeSchema,
   creationScopeCacheKey,
   isPrivateCreationScope,
   isProjectCreationScope,
@@ -62,14 +61,6 @@ describe("CreationScopeSelectionSchema", () => {
     { kind: "project", projectId: "project_1", userId: "forged" },
   ])("rejects extra authority and missing project identity: %#", (value) => {
     expect(CreationScopeSelectionSchema.safeParse(value).success).toBe(false);
-  });
-
-  it("adapts the legacy project-only DTO without accepting an empty sentinel", () => {
-    expect(LegacyProjectCreationScopeSchema.parse({ projectId: "project_1" })).toEqual({
-      kind: "project",
-      projectId: "project_1",
-    });
-    expect(LegacyProjectCreationScopeSchema.safeParse({ projectId: "" }).success).toBe(false);
   });
 });
 

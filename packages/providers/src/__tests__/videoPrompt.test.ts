@@ -1,20 +1,17 @@
 /**
- * 视频提示词渲染器与 provider 注册的守护（`buildVideoPrompt`、`matchVoice`、`ProviderRegistry`）。
+ * 视频提示词渲染器的守护（`buildVideoPrompt`、`matchVoice`）。
  *
  * 守护的契约：每个 `VideoPromptFormat` 方言有自己的段落结构与图像顺序（`ltx_paragraph`
  * 的动作优先单段、`minimax_h3_reference` 的官方六段固定顺序与 `<Subject N>` 标签、
  * `seedance_2` 的 `--` 分段等）；LTX 词预算随时长放大，超预算时先砍场景细节、保住身份锁；
  * H3 没有负面提示词概念；空 desc 字段不得凭空补内容；重构前五个方言的输出逐字节冻结在
- * `baseline` 那条测试里。`matchVoice` 不得绑定性别不符的声音，`ProviderRegistry` 拒收
- * 不符合封闭 schema 的 def。
+ * `baseline` 那条测试里。`matchVoice` 不得绑定性别不符的声音。
  * fixture 的 desc、assetNames 与 `/img/*.png` 都是固定字面量，无网络与时钟依赖。
  * @see docs/designs/2026-09-03-minimax-h3提示词适配.md
  * @see docs/designs/2026-08-06-游戏宣发视频制作流程设计.md（LTX 提示词预算）
  */
 import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
-import { BUILTIN_PROVIDERS } from "../builtin.js";
-import { ProviderRegistry } from "../registry.js";
 import {
   buildVideoPrompt,
   ltxPromptWordBudget,
@@ -700,47 +697,5 @@ describe("matchVoice", () => {
       voices,
     );
     expect(match?.voiceId).toBe("n1");
-  });
-});
-
-describe("ProviderRegistry", () => {
-  it("validates builtin defs and reports missing required inputs", () => {
-    const registry = new ProviderRegistry();
-    for (const def of BUILTIN_PROVIDERS) registry.registerDef(def);
-    expect(registry.allDefs().length).toBe(BUILTIN_PROVIDERS.length);
-
-    registry.setConfig({
-      id: "cfg1",
-      providerId: "deepseek",
-      enabled: true,
-      concurrency: null,
-      rateLimitPerMin: null,
-      inputValues: {},
-      enabledModels: [],
-      lastTestAt: null,
-      lastTestOk: null,
-    });
-    expect(registry.validateConfig("deepseek")).toEqual({ ok: false, missing: ["apiKey"] });
-
-    registry.setConfig({
-      id: "cfg1",
-      providerId: "deepseek",
-      enabled: true,
-      concurrency: null,
-      rateLimitPerMin: null,
-      inputValues: { apiKey: "sk-x" },
-      enabledModels: [],
-      lastTestAt: null,
-      lastTestOk: null,
-    });
-    expect(registry.validateConfig("deepseek").ok).toBe(true);
-    expect(registry.enabledModels("text").map((m) => m.model.modelName)).toEqual(
-      expect.arrayContaining(["deepseek-v4-flash", "deepseek-v4-pro"]),
-    );
-  });
-
-  it("rejects defs that fail the closed schema", () => {
-    const registry = new ProviderRegistry();
-    expect(() => registry.registerDef({ id: "evil", transport: "exec_code" })).toThrow();
   });
 });

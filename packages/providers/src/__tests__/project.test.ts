@@ -1,12 +1,9 @@
 /**
- * 意图 → provider payload 投影、适配度评估与候选排序的守护（`project`、`evaluateFit`、
- * `rankCandidates`、`readResult`）。
+ * 意图 → provider payload 投影与读取的守护（`project`、`readResult`）。
  *
  * 守护的契约：角色到字段的映射与数量上限按契约裁剪；用户请求是上限，按用户收窄记为
  * honored、不记 lossy coercion；不支持的值吸附到最近的合法值（画幅取最接近的那个，而不是
- * 列表第一个）；适配度分 cannot / can / preferred 三档——必需槽缺失、请求语音但模型没音频、
- * 跨风格族一律 cannot，丢掉用户素材只能算 can；排序先看风格族再看质量先验；`readResult`
- * 对未知状态按 running 处理，不猜终态。
+ * 列表第一个）；`readResult` 对未知状态按 running 处理，不猜终态。
  * fixture 的契约对象按真实 provider 行为手写，`a.png`、`realpeople_modern_city` 等是固定值。
  */
 import {
@@ -20,7 +17,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { inputContractFromModel } from "../contractFromModel.js";
-import { evaluateFit, rankCandidates } from "../fit.js";
 import { project, readResult } from "../project.js";
 
 // ── 契约 fixture：照真实 provider 行为手写 ───────────────────────────────────────────
@@ -153,125 +149,6 @@ describe("project — value snapping", () => {
     expect(r.payload.resolution).toBe("1080p");
     expect(r.payload.duration).toBe(8); // 7 吸附到最近的合法值 8
     expect(r.coercions.join()).toMatch(/duration 7s not available/);
-  });
-});
-
-// ── 三档可用性：cannot / can / preferred ─────────────────────────────────────────
-
-describe("evaluateFit — cannot / can / preferred", () => {
-  const candidate = (over: Partial<GenerationCandidate>): GenerationCandidate =>
-    GenerationCandidateSchema.parse({
-      ref: { providerId: "p" },
-      kind: "video",
-      input: seedanceMultiImage,
-      ...over,
-    });
-
-  it("CANNOT: required input missing", () => {
-    const f = evaluateFit(intent({ material: [] }), candidate({ input: firstFrameVideo }));
-    expect(f.tier).toBe("cannot");
-  });
-
-  it("CANNOT: voice requested but model has no audio", () => {
-    const f = evaluateFit(
-      intent({
-        material: [{ role: "first_frame", value: "k.png" }],
-        request: { maxByRole: {}, wantsVoice: true, wantsNativeAudio: false },
-      }),
-      candidate({ input: firstFrameVideo }),
-    );
-    expect(f.tier).toBe("cannot");
-  });
-
-  it("CAN (not preferred): works but drops user material", () => {
-    const f = evaluateFit(
-      intent({
-        material: [
-          { role: "identity_ref", value: "a.png" },
-          { role: "audio_follow", value: "snd.mp3" }, // 没有对应槽位，会被丢掉
-        ],
-      }),
-      candidate({}),
-    );
-    expect(f.tier).toBe("can");
-    expect(f.projection.dropped).toContain("audio_follow");
-  });
-
-  it("PREFERRED: clean fit + exact style match", () => {
-    const f = evaluateFit(
-      intent({
-        material: [{ role: "identity_ref", value: "a.png" }],
-        styleTarget: { domain: "realpeople_modern_city", descriptors: [] },
-      }),
-      candidate({ styles: [{ domain: "realpeople_modern_city", strength: 0.9 }] }),
-    );
-    expect(f.tier).toBe("preferred");
-  });
-
-  it("CAN: same-family style (another 2d_* graph) is usable but not preferred", () => {
-    const f = evaluateFit(
-      intent({
-        material: [{ role: "identity_ref", value: "a.png" }],
-        styleTarget: { domain: "2d_flat_design", descriptors: [] },
-      }),
-      candidate({ styles: [{ domain: "2d_90s_japanese_anime", strength: 0.9 }] }),
-    );
-    expect(f.tier).toBe("can");
-  });
-
-  it("CANNOT: cross-family style (real-people graph for a 2D project) is gated", () => {
-    const f = evaluateFit(
-      intent({
-        material: [{ role: "identity_ref", value: "a.png" }],
-        styleTarget: { domain: "2d_flat_design", descriptors: [] },
-      }),
-      candidate({ styles: [{ domain: "realpeople_modern_city", strength: 0.95 }] }),
-    );
-    expect(f.tier).toBe("cannot");
-  });
-});
-
-// ── 排序：在都能用的目标之间由风格与质量决定 ───────────────────────────────────────────────────
-
-describe("rankCandidates — multi-scenario style & quality", () => {
-  const mk = (id: string, styles: { domain: string; strength: number }[]): GenerationCandidate =>
-    GenerationCandidateSchema.parse({
-      ref: { providerId: id },
-      kind: "video",
-      input: seedanceMultiImage,
-      styles,
-    });
-
-  it("for a real-people project: higher quality prior wins; 2D + 3D graphs excluded", () => {
-    const real = intent({
-      material: [{ role: "identity_ref", value: "a.png" }],
-      styleTarget: { domain: "realpeople_modern_city", descriptors: [] },
-    });
-    const ranking = rankCandidates(real, [
-      mk("anime2d", [{ domain: "2d_90s_japanese_anime", strength: 0.95 }]),
-      mk("render3d", [{ domain: "3d_anime_render", strength: 0.9 }]),
-      mk("realLow", [{ domain: "realpeople_modern_city", strength: 0.8 }]),
-      mk("realHigh", [{ domain: "realpeople_modern_city", strength: 0.95 }]),
-    ]);
-    expect(ranking.best?.candidate.ref.providerId).toBe("realHigh");
-    expect(ranking.usable.map((f) => f.candidate.ref.providerId)).toEqual(["realHigh", "realLow"]);
-    expect(ranking.rejected.map((f) => f.candidate.ref.providerId).sort()).toEqual([
-      "anime2d",
-      "render3d",
-    ]);
-  });
-
-  it("prefers an exact in-family match over a mere same-family fallback", () => {
-    const flat2d = intent({
-      material: [{ role: "identity_ref", value: "a.png" }],
-      styleTarget: { domain: "2d_flat_design", descriptors: [] },
-    });
-    const ranking = rankCandidates(flat2d, [
-      mk("anime", [{ domain: "2d_90s_japanese_anime", strength: 0.95 }]), // 同族回退项
-      mk("flat", [{ domain: "2d_flat_design", strength: 0.7 }]), // 精确匹配，但质量分更低
-    ]);
-    // 精确匹配胜过质量更高但只是同族的回退项
-    expect(ranking.best?.candidate.ref.providerId).toBe("flat");
   });
 });
 

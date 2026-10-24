@@ -1333,7 +1333,7 @@ function journalHasEntry(folder: string, idx: number): boolean {
  * 字段分两类：`*Backfilled` 是本次补出来的行数，`*UnknownProject` / `*MissingScope`
  * 是补不动的遗留状态（保持可见，不做猜测）。
  */
-export interface CreationScopeBackfillReport {
+interface CreationScopeBackfillReport {
   /** 本次新建的 project 类型 creation scope 行数。 */
   projectScopesCreated: number;
   /** 本次重新推导出 `scope_id` 的任务 / 候选行数。 */

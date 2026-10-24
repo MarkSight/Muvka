@@ -1540,21 +1540,6 @@ function nextNodeId(graph: ComfyGraph): string {
   return String(max + 1);
 }
 
-/** 按点号路径删掉一个节点输入（例如 `10.inputs.ref_images.ref_image_0`）。 */
-function deleteByPath(graph: ComfyGraph, path: string): void {
-  const keys = path.split(".");
-  if (keys.length < 2) return;
-  const last = keys.pop();
-  if (last === undefined) return;
-  let cursor: Record<string, unknown> = graph as unknown as Record<string, unknown>;
-  for (const key of keys) {
-    const next = cursor[key];
-    if (next == null || typeof next !== "object") return;
-    cursor = next as Record<string, unknown>;
-  }
-  delete cursor[last];
-}
-
 /** `/history/{promptId}` 里一个输出文件的引用：文件名 + 子目录 + 存储类型。 */
 export interface ComfyOutputRef {
   filename: string;

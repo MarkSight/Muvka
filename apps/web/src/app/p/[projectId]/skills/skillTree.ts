@@ -1,5 +1,5 @@
 /** 技能树节点类型；`overview` 是技能包的说明行，本身不是可启停的技能。 */
-export type SkillTreeNodeType = "directory" | "overview" | "skill" | "file";
+type SkillTreeNodeType = "directory" | "overview" | "skill" | "file";
 
 /**
  * 节点的子层是否应该展开。

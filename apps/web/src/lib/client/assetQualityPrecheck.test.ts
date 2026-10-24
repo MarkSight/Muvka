@@ -10,7 +10,7 @@ import {
   analyzeClarity,
   precheckAssetImage,
   precheckWarningKeys,
-} from "./client/assetQualityPrecheck";
+} from "./assetQualityPrecheck";
 
 const en = DICTIONARIES.en;
 

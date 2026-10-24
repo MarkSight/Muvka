@@ -5,8 +5,6 @@
  *
  * 不变量：`mounted` 为 false 时 `notify` 抛 `Error("feedback:not_mounted")`——这是刻意的，
  * 往一个没人渲染的队列里塞内容等于静默丢失，宁可让调用点当场失败。
- * 被 `apps/web/src/components/feedback/feedbackUndoComposition.test.tsx` 按源码文本扫描：
- * `Error("feedback:not_mounted")` 这个调用字面必须保留。
  */
 
 import { useFeedbackStore } from "./feedbackStore";

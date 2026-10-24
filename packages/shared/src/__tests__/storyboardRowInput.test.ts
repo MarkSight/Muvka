@@ -1,8 +1,8 @@
 /**
  * 分镜行输入（`StoryboardRowInput`）的 schema、结构化资产引用投影与写行转换守护。
  *
- * 守护的契约：旧字段名 `associateAssetsIds` 继续可读，新旧同时给出时以 `associatedAssetsIds`
- * 为准；行里显式声明的 `associatedAssetsIds` 必须与结构化字段推出的结果完全一致（顺序为
+ * 守护的契约：旧字段名 `associateAssetsIds` 已退役——入口把它当未知键剥离、不再归一到
+ * `associatedAssetsIds`；行里显式声明的 `associatedAssetsIds` 必须与结构化字段推出的结果完全一致（顺序为
  * scene → characters → props，重复 id 取首个位置），不一致就报「conflicts with the structured
  * references」并附上期望数组；`characterBindings[].characterAssetId` 与 `propAssetIds` 的重复项
  * 直接拒收、不做静默去重，issue path 精确到元素（agent host 据此按字段报修复提示）；有派生
@@ -164,8 +164,8 @@ describe("StoryboardRowInputSchema", () => {
   });
 });
 
-describe("StoryboardRowInputSchema backward compat", () => {
-  it("accepts the deprecated associateAssetsIds field name and normalises to associatedAssetsIds", () => {
+describe("StoryboardRowInputSchema retired spelling", () => {
+  it("strips the retired associateAssetsIds field name instead of normalising it", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,
       ...SHOT_BASICS,
@@ -173,11 +173,12 @@ describe("StoryboardRowInputSchema backward compat", () => {
       visualPrompt: "test",
       associateAssetsIds: ["old_a1", "old_a2"],
     });
-    expect(row.associatedAssetsIds).toEqual(["old_a1", "old_a2"]);
+    // 旧拼写已退役：字段被当作未知键剥离，行上不产生任何关联资产列表。
+    expect(row.associatedAssetsIds).toEqual([]);
     expect((row as Record<string, unknown>).associateAssetsIds).toBeUndefined();
   });
 
-  it("prefers associatedAssetsIds when both old and new field names are present", () => {
+  it("honours associatedAssetsIds and ignores a retired associateAssetsIds given alongside", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,
       ...SHOT_BASICS,
@@ -380,10 +381,11 @@ describe("StoryboardRowInputSchema structured asset references", () => {
     expect(row.associatedAssetsIds).toEqual([...PROJECTED_IDS]);
   });
 
-  it("accepts the legacy associateAssetsIds spelling when it agrees with the projection", () => {
+  it("ignores the retired associateAssetsIds spelling and projects from structured references", () => {
+    // 若旧拼写仍被归一，这个与投影冲突的列表会让解析失败；剥离后解析通过，列表完全来自结构化字段投影。
     const row = StoryboardRowInputSchema.parse({
       ...structuredRow,
-      associateAssetsIds: [...PROJECTED_IDS],
+      associateAssetsIds: ["ast_not_projected"],
     });
     expect(row.associatedAssetsIds).toEqual([...PROJECTED_IDS]);
     expect((row as Record<string, unknown>).associateAssetsIds).toBeUndefined();
@@ -530,12 +532,12 @@ describe("StoryboardRowInputSchema structured asset references", () => {
     expect(row.blocking).toBeUndefined();
     expect(row.continuityState).toBeUndefined();
 
-    const withLegacyList = StoryboardRowInputSchema.parse({
+    const withRetiredList = StoryboardRowInputSchema.parse({
       ...baseRow,
       associateAssetsIds: ["old_a1", "old_a1"],
     });
-    // 没有结构化引用：旧列表原样透传。
-    expect(withLegacyList.associatedAssetsIds).toEqual(["old_a1", "old_a1"]);
+    // 旧拼写被剥离：无结构化引用时行上也不携带任何关联资产列表。
+    expect(withRetiredList.associatedAssetsIds).toEqual([]);
   });
 });
 

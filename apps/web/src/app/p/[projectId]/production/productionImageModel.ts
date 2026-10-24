@@ -22,13 +22,13 @@ export const PRODUCTION_IMAGE_MODEL_STORAGE_PREFIX = "mal.production.imageModel.
 /** 视频模型 localStorage 键前缀；与图像键分开，避免两类模型互相覆盖。 */
 export const PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX = "mal.production.videoModel.v1:";
 
-/** 该项目图像模型存储键的完整形态（导出供测试对账，不供调用方拼键）。 */
-export function productionImageModelStorageKey(projectId: string): string {
+/** 该项目图像模型存储键的完整形态；不导出，调用方经 read/save 函数存取。 */
+function productionImageModelStorageKey(projectId: string): string {
   return `${PRODUCTION_IMAGE_MODEL_STORAGE_PREFIX}${projectId}`;
 }
 
-/** 该项目视频模型存储键的完整形态（导出供测试对账，不供调用方拼键）。 */
-export function productionVideoModelStorageKey(projectId: string): string {
+/** 该项目视频模型存储键的完整形态；不导出，调用方经 read/save 函数存取。 */
+function productionVideoModelStorageKey(projectId: string): string {
   return `${PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX}${projectId}`;
 }
 

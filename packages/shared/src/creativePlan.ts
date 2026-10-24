@@ -21,10 +21,6 @@ import { z } from "zod";
 
 // ── 视听创作方案名称 ───────────────────────────────────────────────────────────────
 
-/** 视听创作方案的中文展示名。 */
-export const CREATIVE_PLAN_DISPLAY_NAME = "视听创作方案" as const;
-/** 视听创作方案的英文展示名，供英文界面使用。 */
-export const CREATIVE_PLAN_DISPLAY_NAME_EN = "Audio-Visual Creative Plan" as const;
 /** 读取方案类型时接受的历史别名；新写入应使用当前类型名。 */
 export const CREATIVE_PLAN_READ_ALIASES = ["shooting_plan", "视听创作方案"] as const;
 
@@ -143,14 +139,6 @@ export const PlanSourceSchema = z.discriminatedUnion("kind", [
   NovelSourceSchema,
   MixedSourceSchema,
 ]);
-/** 消费方按 kind 分支读取 brief.source 时使用的联合类型。 */
-export type PlanSource = z.infer<typeof PlanSourceSchema>;
-/** 原创来源，不要求关联小说。 */
-export type IdeaSource = z.infer<typeof IdeaSourceSchema>;
-/** 小说改编来源及其章节引用。 */
-export type NovelSource = z.infer<typeof NovelSourceSchema>;
-/** 同时引用原创想法和小说章节的来源。 */
-export type MixedSource = z.infer<typeof MixedSourceSchema>;
 
 export const PlanConstraintSchema = z
   .object({
@@ -159,8 +147,6 @@ export const PlanConstraintSchema = z
     text: z.string().min(1).max(2000),
   })
   .strict();
-/** 生产过程中必须遵守的一条硬约束。 */
-export type PlanConstraint = z.infer<typeof PlanConstraintSchema>;
 
 /** 内容语言使用 BCP-47 风格标签，独立于界面语言。 */
 const ContentLocaleSchema = z.string().regex(/^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$/, {
@@ -177,8 +163,6 @@ export const PlanBriefSchema = z
     constraints: z.array(PlanConstraintSchema).max(CREATIVE_PLAN_MAX_CONSTRAINTS).default([]),
   })
   .strict();
-/** 记录创作原意、来源和生产边界的方案 brief。 */
-export type PlanBrief = z.infer<typeof PlanBriefSchema>;
 
 // ── 事实与可信状态 ────────────────────────────────────────────────────────────────
 
@@ -213,8 +197,6 @@ export type Fact = z.infer<typeof FactSchema>;
 
 /** 锚点保护的身份、风格、场景或声音维度。 */
 export const AnchorKindSchema = z.enum(["identity", "style", "scene", "voice"]);
-/** AnchorRef.kind 可使用的引用类别。 */
-export type AnchorKind = z.infer<typeof AnchorKindSchema>;
 
 export const AnchorRefSchema = z
   .object({
@@ -246,8 +228,6 @@ export const ComicLineSchema = z
     text: z.string().min(1).max(2000),
   })
   .strict();
-/** 漫画场景中的对白或旁白行。 */
-export type ComicLine = z.infer<typeof ComicLineSchema>;
 
 export const ComicSceneSchema = z
   .object({
@@ -264,14 +244,10 @@ export const ComicSceneSchema = z
     location: PlanTextSchema(200).default(""),
   })
   .strict();
-/** 包含角色、对白和地点的漫画剧情场景。 */
-export type ComicScene = z.infer<typeof ComicSceneSchema>;
 
 export const ComicStorySchema = z
   .object({ scenes: z.array(ComicSceneSchema).min(1).max(CREATIVE_PLAN_MAX_SCENES) })
   .strict();
-/** 至少包含一个场景的漫画剧情。 */
-export type ComicStory = z.infer<typeof ComicStorySchema>;
 
 /** `real_gameplay_proof` 专指真实实机证据，其余场景均为概念表现，二者不可混作实录。 */
 export const GamePromoSceneKindSchema = z.enum([
@@ -282,8 +258,6 @@ export const GamePromoSceneKindSchema = z.enum([
   "brand_end",
   "cta",
 ]);
-/** 用于区分真实录制证据和概念表现的场景类型。 */
-export type GamePromoSceneKind = z.infer<typeof GamePromoSceneKindSchema>;
 
 /** 游戏宣传场景；proofAssetId 只允许绑定真实实机片段。 */
 export const GamePromoSceneSchema = z
@@ -314,8 +288,6 @@ export const GamePromoSceneSchema = z
       });
     }
   });
-/** 场景消费者使用的类型；proofAssetId 只在实机证据分支有值。 */
-export type GamePromoScene = z.infer<typeof GamePromoSceneSchema>;
 
 /** 游戏宣传片只描述一个主目标和一个主卖点，避免拼接多套模板。 */
 export const GamePromoStorySchema = z
@@ -330,13 +302,9 @@ export const GamePromoStorySchema = z
     cta: z.object({ text: z.string().min(1).max(500) }).strict(),
   })
   .strict();
-/** 交给场景规划器的游戏宣传故事类型，保留全片单目标契约。 */
-export type GamePromoStory = z.infer<typeof GamePromoStorySchema>;
 
 /** 产品场景区分情境展示、产品演示、品牌收尾和行动号召。 */
 export const ProductSceneKindSchema = z.enum(["situation", "product_demo", "brand", "cta"]);
-/** 产品宣传场景类型。 */
-export type ProductSceneKind = z.infer<typeof ProductSceneKindSchema>;
 
 /** 产品场景通过 factIds 引用已登记事实，避免无来源的客观宣称。 */
 export const ProductSceneSchema = z
@@ -349,8 +317,6 @@ export const ProductSceneSchema = z
     factIds: z.array(PlanIdSchema).max(200).default([]),
   })
   .strict();
-/** 引用已登记事实的产品宣传场景。 */
-export type ProductScene = z.infer<typeof ProductSceneSchema>;
 
 /** 产品宣传故事及品牌约束、场景和 CTA。 */
 export const ProductPromoStorySchema = z
@@ -365,8 +331,6 @@ export const ProductPromoStorySchema = z
     cta: z.object({ text: z.string().min(1).max(500) }).strict(),
   })
   .strict();
-/** 供产品场景规划和交付校验共用的故事类型。 */
-export type ProductPromoStory = z.infer<typeof ProductPromoStorySchema>;
 
 /** 三种场景故事的联合；由 CreativePlan.scenario 决定具体分支。 */
 export const PlanStorySchema = z.union([
@@ -418,8 +382,6 @@ export const MediaBoundarySchema = z
     frameCount: PositiveIntSchema,
   })
   .strict();
-/** 复用、编辑或延长媒体时使用的帧精确边界。 */
-export type MediaBoundary = z.infer<typeof MediaBoundarySchema>;
 
 // ── 镜头与生成组 ─────────────────────────────────────────────────────────────────
 
@@ -468,8 +430,6 @@ export type GenerationMode = z.infer<typeof GenerationModeSchema>;
  * 这两个值只细化部署选择，不是独立的生成模式。
  */
 export const H3ModeSchema = z.enum(["fl2va", "ref2va"]);
-/** H3 部署级提示，不可作为独立生成模式提交。 */
-export type H3Mode = z.infer<typeof H3ModeSchema>;
 
 // ── 视听创作方案扩展 ───────────────────────────────────────────────────────────────
 
@@ -484,8 +444,6 @@ export const CreativePlanIntentSchema = z
     narrativeUnit: z.string().max(500).default(""),
   })
   .strict();
-/** 绑定叙事目标、受众和单元标识的意图层。 */
-export type CreativePlanIntent = z.infer<typeof CreativePlanIntentSchema>;
 
 /** 描述单个叙事单元的镜头节奏、动作、摄影、素材、声音和目标时长。 */
 export const ShotLevelSectionSchema = z
@@ -504,8 +462,6 @@ export const ShotLevelSectionSchema = z
     expectedDurationMs: PositiveIntSchema.optional(),
   })
   .strict();
-/** 单个叙事单元的镜头构想与目标时长。 */
-export type ShotLevelSection = z.infer<typeof ShotLevelSectionSchema>;
 
 /** 记录执行绑定、模式、分段边界、验收条件和预算，不替代生成快照中的实际结果。 */
 export const ExecutionLevelSectionSchema = z
@@ -526,8 +482,6 @@ export const ExecutionLevelSectionSchema = z
     budget: z.string().max(500).default(""),
   })
   .strict();
-/** 将生产意图绑定到具体部署、分段和验收门的执行层。 */
-export type ExecutionLevelSection = z.infer<typeof ExecutionLevelSectionSchema>;
 
 /** 将若干镜头归入一次媒体生成；shotIds 是输入覆盖范围，不代表产出视频数量。 */
 export const GenerationGroupSchema = z
@@ -551,15 +505,11 @@ export const GenerationGroupSchema = z
     ({ mode, sourceMedia }) => (mode !== "edit" && mode !== "extend") || sourceMedia !== undefined,
     { message: "edit_extend_requires_source_media" },
   );
-/** 生产命令接收的归一化组对象；edit/extend 模式同时携带源媒体帧边界。 */
-export type GenerationGroup = z.infer<typeof GenerationGroupSchema>;
 
 // ── 交付物 ────────────────────────────────────────────────────────────────────
 
 /** 交付物的用途类别；attachment 不参与主片必需项判断。 */
 export const DeliverableKindSchema = z.enum(["main", "episode", "variant", "attachment"]);
-/** 供交付验收区分主片、分集、变体与附件的联合类型。 */
-export type DeliverableKind = z.infer<typeof DeliverableKindSchema>;
 
 /** 成片需要包含的声音和字幕要素，默认均不要求。 */
 export const DeliverableAudioSpecSchema = z
@@ -571,8 +521,6 @@ export const DeliverableAudioSpecSchema = z
     subtitles: z.boolean().default(false),
   })
   .strict();
-/** 交付规格中的声音要素类型，消费者可按字段决定各自验收项。 */
-export type DeliverableAudioSpec = z.infer<typeof DeliverableAudioSpecSchema>;
 
 /** 单个交付物的画幅、素材覆盖范围和必需性契约。 */
 export const DeliverableSpecSchema = z
@@ -609,8 +557,6 @@ export const DeliverableSpecSchema = z
       });
     }
   });
-/** 提供给交付验收层的单个交付项类型。 */
-export type DeliverableSpec = z.infer<typeof DeliverableSpecSchema>;
 
 // ── 完整创作方案 ─────────────────────────────────────────────────────────────────
 
@@ -731,8 +677,6 @@ export const PlanPatchOpSchema = z.discriminatedUnion("op", [
     })
     .strict(),
 ]);
-/** 补丁应用器按 op 分支消费的区块操作联合。 */
-export type PlanPatchOp = z.infer<typeof PlanPatchOpSchema>;
 
 /**
  * 一次拟议的方案修订。提交仅在当前 revision 等于 `baseRevision` 时生效；

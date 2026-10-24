@@ -35,8 +35,6 @@ export const EMPTY_STATE_CENTER_LINE_MIN = 0.3;
 export const EMPTY_STATE_CENTER_LINE_MAX = 0.38;
 /** 文档中点：0.34，也是 `NaN` 的兜底值。 */
 export const EMPTY_STATE_CENTER_LINE_DEFAULT = 0.34;
-/** D-011：空态输入卡高度不得小于 176px。 */
-export const EMPTY_STATE_CARD_MIN_HEIGHT_PX = 176;
 
 /**
  * 把中线比例钳制到 D-011 的区间。`NaN` 回退成文档中点，

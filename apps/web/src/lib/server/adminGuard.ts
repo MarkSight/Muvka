@@ -7,11 +7,11 @@
  * 接口只触达 `userId IS NULL` 的系统行，管理员没有触碰他人个人行的旁路。
  */
 
+import { isLocalEdition } from "@/lib/deployment";
 import type { users } from "@muvka/db";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { currentUser } from "./auth";
-import { isLocalEdition } from "./deployment";
 
 /** 管理员预览开关的 cookie 名；值为 `1` 表示正在以普通用户视角预览。 */
 export const ADMIN_PREVIEW_COOKIE = "mal_admin_preview";

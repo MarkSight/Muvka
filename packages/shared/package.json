@@ -1,6 +1,6 @@
 {
   "name": "@muvka/shared",
-  "version": "0.2.123",
+  "version": "0.2.124",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -13,10 +13,6 @@
     "./assetMentions": {
       "types": "./dist/assetMentions.d.ts",
       "default": "./dist/assetMentions.js"
-    },
-    "./promptHygiene": {
-      "types": "./dist/promptHygiene.d.ts",
-      "default": "./dist/promptHygiene.js"
     },
     "./canonicalJson": {
       "types": "./dist/canonicalJson.d.ts",
@@ -61,10 +57,6 @@
     "./operationGraph": {
       "types": "./dist/operationGraph.d.ts",
       "default": "./dist/operationGraph.js"
-    },
-    "./providerConnections": {
-      "types": "./dist/providerConnections.d.ts",
-      "default": "./dist/providerConnections.js"
     }
   },
   "scripts": {

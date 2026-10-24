@@ -2417,8 +2417,7 @@ function EpisodeTracksPanel({
   });
   const trackQueryKey = ["episode-tracks", projectId, episodeId] as const;
   // 屏蔽（blocking）编辑沿用本文件既有的乐观写法（react-query 的 `onMutate`/`onError`），
-  // 与下面其它分镜、轨道编辑一致；不引入 `useOptimisticAction`——它在全仓没有使用方，
-  // 混两套异步抽象只会更难维护。失败时回滚到 `onMutate` 拿到的快照并提示错误。
+  // 与下面其它分镜、轨道编辑一致，不混第二套异步抽象。失败时回滚到 `onMutate` 拿到的快照并提示错误。
   const editStoryboard = useMutation({
     mutationFn: (input: {
       storyboardId: string;

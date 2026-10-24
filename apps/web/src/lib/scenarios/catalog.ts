@@ -40,20 +40,6 @@ export interface StageCapability {
   adminOnly?: boolean;
 }
 
-/**
- * 插件阶段能力：在基础字段上加了渲染模式，让场景注册内置 8 个之外的阶段。
- *
- * 注意：`renderMode` 与 `embeddedComponent` 目前没有消费方——`composeScenario` 只取
- * id/labelKey/icon/countKey，插件阶段实际都按内置路由渲染；`embeddedComponent` 全仓既无写入也无读取。
- * 现在登记的插件都是 `"builtin"`，所以行为与字段声明一致。
- */
-export interface StagePluginCapability extends StageCapability {
-  /** 渲染方式：`builtin` 走 Next.js 页面，`embedded` 预留为自定义组件。 */
-  renderMode: "builtin" | "embedded";
-  /** 预留：`embedded` 模式要加载的组件路径。 */
-  embeddedComponent?: string;
-}
-
 /** 内置阶段；顺序只影响管理端列可选阶段的展示次序，导航顺序由场景配置里的 `stages` 决定。 */
 export const STAGE_CAPABILITIES: StageCapability[] = [
   { id: "agent", labelKey: "agent", icon: "bot", defaultPanel: false },
@@ -123,7 +109,7 @@ export function isKnownStageId(id: string): boolean {
  * 注册语句写在 {@link registerStagePlugin} 声明之前，靠函数声明提升才成立——改成箭头函数常量会在这里
  * 触发「未初始化」错误。
  */
-export const scenarioStagePlugins: StagePluginCapability[] = [];
+export const scenarioStagePlugins: StageCapability[] = [];
 
 // 给 game_video 分支场景登记的 branch_map 阶段。
 registerStagePlugin({
@@ -131,7 +117,6 @@ registerStagePlugin({
   labelKey: "branchMap",
   icon: "git-branch",
   defaultPanel: false,
-  renderMode: "builtin",
   countKey: "scriptEpisodes",
 });
 
@@ -141,7 +126,6 @@ registerStagePlugin({
   labelKey: "promoBatch",
   icon: "layers",
   defaultPanel: false,
-  renderMode: "builtin",
   countKey: "tasks",
 });
 
@@ -150,7 +134,6 @@ registerStagePlugin({
   labelKey: "delivery",
   icon: "package-check",
   defaultPanel: false,
-  renderMode: "builtin",
 });
 
 /**
@@ -158,17 +141,8 @@ registerStagePlugin({
  *
  * id 已被内置或插件占用时返回 false 且不改表——不覆盖、不报错，重复调用是安全的。
  */
-export function registerStagePlugin(plugin: StagePluginCapability): boolean {
+export function registerStagePlugin(plugin: StageCapability): boolean {
   if (isKnownStageId(plugin.id)) return false;
   scenarioStagePlugins.push(plugin);
   return true;
-}
-
-/**
- * id 是否是插件阶段（内置不算）。
- *
- * 目前没有调用方，保留给「插件阶段与内置阶段要分别处理」的场景。
- */
-export function isRegisteredPlugin(id: string): boolean {
-  return scenarioStagePlugins.some((stage) => stage.id === id);
 }

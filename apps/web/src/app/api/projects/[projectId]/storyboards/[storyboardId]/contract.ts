@@ -3,7 +3,6 @@
  *
  * 语义：这是「在当前集合里改这一行」的路径，与整表重刷相对；字段全部可选，未给的保持原值。
  * `videoDescription` 与视频描述类子字段合并进既有的 `videoDesc` JSON，不碰兄弟键，也不清空未提到的键。
- * 兼容：`associateAssetsIds` 是旧拼写，路由层把它规范化成 `associatedAssetsIds` 后再交给写入 owner。
  */
 import { CameraMovement, ShotSize, SoundEffectSchema } from "@muvka/shared";
 import { z } from "zod";
@@ -68,8 +67,6 @@ export const PatchBody = z.object({
       }),
     )
     .optional(),
-  /** @deprecated 改用 {@link associatedAssetsIds}；旧拼写的调用方迁完后删除。 */
-  associateAssetsIds: z.array(z.string()).optional(),
   /** 整体重写该行的有序关联资产 id；给了就全量替换，不给不动。 */
   associatedAssetsIds: z.array(z.string()).optional(),
   /** 阻挡布局，由 `applyStoryboardEdit` 按 `StoryboardBlockingSchema` 整份校验（fail-closed）。 */

@@ -47,7 +47,7 @@ export type ScriptWorkspace = z.infer<typeof ScriptWorkspaceSchema>;
 /**
  * 一个项目可包含多条分集剧本。剧本内容技能产出的 `<scriptItem>` 会写入对应分集行；正文保存完整 Markdown，`extractState` 单独跟踪后续素材提取。
  */
-export const ScriptEpisodeSchema = z.object({
+const ScriptEpisodeSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   /** 展示与排序用的集数；关联记录必须使用 `id`，不能依赖此编号。 */
@@ -75,7 +75,7 @@ export type ScriptEpisode = z.infer<typeof ScriptEpisodeSchema>;
 /**
  * 单集下的一份制作阶段文档；同一项目、分集和文档类型只能有一份。
  */
-export const EpisodeProductionWorkspaceSchema = z.object({
+const EpisodeProductionWorkspaceSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   scriptEpisodeId: z.string(),
@@ -89,11 +89,9 @@ export const EpisodeProductionWorkspaceSchema = z.object({
   /** 最近更新时间，Unix 毫秒。 */
   updatedAt: z.number(),
 });
-/** 与剧本规划工作区分开存储，按 `scriptEpisodeId` 归属具体分集。 */
-export type EpisodeProductionWorkspace = z.infer<typeof EpisodeProductionWorkspaceSchema>;
 
 /** 分集与资产的显式使用关系，替代资产上的反向 JSON ID 列表。 */
-export const ScriptEpisodeAssetSchema = z.object({
+const ScriptEpisodeAssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   scriptEpisodeId: z.string(),
@@ -103,37 +101,17 @@ export const ScriptEpisodeAssetSchema = z.object({
   /** 建关系的时间，Unix 毫秒。 */
   createdAt: z.number(),
 });
-/** 每条关系记录一个资产在分集中的使用，不在资产本体内挑选归属项目。 */
-export type ScriptEpisodeAsset = z.infer<typeof ScriptEpisodeAssetSchema>;
-
-/** 项目角色档案，集中保存跨分集复用的人物设定。 */
-export const CharacterBioSchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  name: z.string(),
-  gender: z.string().default(""),
-  age: z.string().default(""),
-  identity: z.string().default(""),
-  personality: z.string().default(""),
-  appearance: z.string().default(""),
-  arc: z.string().default(""),
-  speechStyle: z.string().default(""),
-  bio: z.string().default(""),
-});
-/** 角色档案在项目内复用，不与某一分集正文绑定。 */
-export type CharacterBio = z.infer<typeof CharacterBioSchema>;
 
 /** 项目级世界观条目；category 允许按项目自定义分类。 */
-export const WorldbuildingSchema = z.object({
+const WorldbuildingSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   title: z.string(),
   category: z.string().default("general"),
   content: z.string(),
+  /** 按项目保存、不绑定分集的世界观条目；`updatedAt` 为 Unix 毫秒。 */
   updatedAt: z.number(),
 });
-/** 按项目保存、不绑定分集的世界观条目；`updatedAt` 为 Unix 毫秒。 */
-export type Worldbuilding = z.infer<typeof WorldbuildingSchema>;
 
 /** 游戏推广使用的世界观摘要；必填事实不能留空，列表型背景可为空。 */
 export const GamePromoWorldBibleSchema = z
@@ -151,8 +129,6 @@ export const GamePromoWorldBibleSchema = z
     signatureMoments: z.array(z.string().min(1)).default([]),
   })
   .strict();
-/** 游戏推广生成时使用的背景事实与视觉锚点。 */
-export type GamePromoWorldBible = z.infer<typeof GamePromoWorldBibleSchema>;
 
 /** 推广画幅取值；比 `ClipBrief` 与 `LoopRecipe` 多出 1:1/4:3/3:4，供策略层声明。 */
 const GamePromoAspectSchema = z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]);
@@ -180,7 +156,7 @@ export const GamePromoStrategySchema = z
   })
   .strict();
 /** 旧策略经 `normalizeGamePromoStrategy` 补齐画幅后的类型。 */
-export type GamePromoStrategy = z.infer<typeof GamePromoStrategySchema>;
+type GamePromoStrategy = z.infer<typeof GamePromoStrategySchema>;
 
 /** 兼容缺少画幅配置的旧策略；显式 aspectSet 原样保留。 */
 export function normalizeGamePromoStrategy(
@@ -297,31 +273,13 @@ export const ClipBriefSchema = z
 /** 单个待制作或已提交的推广片段及其素材证明来源。 */
 export type ClipBrief = z.infer<typeof ClipBriefSchema>;
 
-/** 剧集规划摘要；`durationSec` 是整集预计时长，单位秒。 */
-export const EpisodeOutlineSchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  /** 集数；与分集行是两套记录，不保证对齐。 */
-  episode: z.number().int().positive(),
-  title: z.string().default(""),
-  summary: z.string().default(""),
-  hook: z.string().default(""),
-  /** 是否为付费点所在集。 */
-  paywallPoint: z.boolean().default(false),
-  /** 覆盖的章节事件 ID 列表，指向 `chapter_events`。 */
-  coveredEventIds: z.array(z.string()).default([]),
-  durationSec: z.number().int().nonnegative().default(0),
-});
-/** 供后续剧本、分镜流程引用的单集规划摘要。 */
-export type EpisodeOutline = z.infer<typeof EpisodeOutlineSchema>;
-
 /** 批量片段变体一次选择的变化轴。 */
 export const LoopRecipeVariantAxisSchema = z.enum(["hook", "style", "cast", "cta", "duration"]);
 /** 可在一批片段之间轮换的创作维度。 */
 export type LoopRecipeVariantAxis = z.infer<typeof LoopRecipeVariantAxisSchema>;
 
 /** 批量出镜配置；lead 与 support 数量之和必须等于 total。 */
-export const LoopRecipeCastingSchema = z
+const LoopRecipeCastingSchema = z
   .object({
     total: z.number().int().positive(),
     leadCount: z.number().int().positive(),
@@ -344,8 +302,6 @@ export const LoopRecipeCastingSchema = z
       });
     }
   });
-/** 一批片段的角色数量、候选池和轮换约束。 */
-export type LoopRecipeCasting = z.infer<typeof LoopRecipeCastingSchema>;
 
 const LoopRecipeAudioSchema = z
   .object({
@@ -439,7 +395,7 @@ export const CreativeTagsSchema = z
 export type CreativeTags = z.infer<typeof CreativeTagsSchema>;
 
 /** 游戏推广片段中可单独拍摄的一条镜头描述。 */
-export const PromoClipShotSchema = z.object({
+const PromoClipShotSchema = z.object({
   shotSize: ShotSize,
   cameraMovement: CameraMovement,
   character: z.string().min(1),
@@ -447,46 +403,36 @@ export const PromoClipShotSchema = z.object({
   action: z.string().min(1),
   soundEffect: z.string().min(1),
 });
-/** 镜头尺寸、运镜和声画动作构成一条拍摄指令。 */
-export type PromoClipShot = z.infer<typeof PromoClipShotSchema>;
 
 /** 开场钩子镜头及其呈现方式。 */
-export const PromoClipHookSchema = z.object({
+const PromoClipHookSchema = z.object({
   shot: PromoClipShotSchema,
   form: z.enum(["movement_first", "unexpected_visual", "tight_subject"]),
 });
-/** 钩子由一条镜头和一种钩子形式组成。 */
-export type PromoClipHook = z.infer<typeof PromoClipHookSchema>;
 
 /** 单个钩子变体；必须标记为独立方案，避免被误当作同一镜头的改写。 */
-export const PromoClipHookVariantSchema = z.object({
+const PromoClipHookVariantSchema = z.object({
   id: z.string().min(1),
   summary: z.string().min(1),
   independent: z.literal(true),
 });
-/** 可单独评估的钩子方案摘要。 */
-export type PromoClipHookVariant = z.infer<typeof PromoClipHookVariantSchema>;
 
 /** 一条玩法证明镜头及其来源资产。 */
-export const PromoClipGameplayProofBeatSchema = z.object({
+const PromoClipGameplayProofBeatSchema = z.object({
   beat: z.string().min(1),
   assetId: z.string().min(1),
 });
-/** 供剪辑流程核验的玩法证据位置。 */
-export type PromoClipGameplayProofBeat = z.infer<typeof PromoClipGameplayProofBeatSchema>;
 
 /** 中文与英文必须分别提供，显示层不在运行时翻译文案。 */
-export const PromoClipLocaleCopySchema = z
+const PromoClipLocaleCopySchema = z
   .object({
     zh: z.string().min(1),
     en: z.string().min(1),
   })
   .strict();
-/** 两种语言齐备的文案对；下游按当前语言直接取字段。 */
-export type PromoClipLocaleCopy = z.infer<typeof PromoClipLocaleCopySchema>;
 
 /** 叠加在画面上的本地化文案及其显示区间。 */
-export const PromoClipOverlayTextSchema = z
+const PromoClipOverlayTextSchema = z
   .object({
     text: PromoClipLocaleCopySchema,
     /** 显示区间起点，单位秒。 */
@@ -497,8 +443,6 @@ export const PromoClipOverlayTextSchema = z
   .refine(({ startSec, endSec }) => endSec > startSec, {
     message: "overlayText.endSec must be greater than startSec",
   });
-/** 可单独调整时段的字幕或 CTA 叠加内容。 */
-export type PromoClipOverlayText = z.infer<typeof PromoClipOverlayTextSchema>;
 
 /**
  * 单个独立推广片段的规范化结构输出。文案只交给叠加层；剧本不包含视觉模型提示词，也不要求生成画面内出现可读文字。
@@ -531,5 +475,3 @@ export const PromoClipScriptSchema = z
     cta: PromoClipLocaleCopySchema,
   })
   .strict();
-/** 镜头结构、玩法证明和叠加文案完整的推广片段输出。 */
-export type PromoClipScript = z.infer<typeof PromoClipScriptSchema>;

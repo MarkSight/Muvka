@@ -6,7 +6,6 @@ import { MediaLightbox } from "./MediaLightbox";
 import { MediaPreview } from "./MediaPreview";
 import { TaskMetadata, formatRecordTime } from "./TaskMetadata";
 import { continuityFindingLabel, groupContinuityFindings } from "./continuityPresentation";
-import { connectionPresentation } from "./settings/connectionPresentation";
 
 const harness = vi.hoisted(() => ({ locale: "en" as Locale }));
 vi.mock("@/lib/i18n/provider", async () => {
@@ -46,13 +45,6 @@ describe("regression: 全局界面信息与预览（2026-09-11）", () => {
       <MediaLightbox projectId="p" src={null} kind="image" ratio="9:16" onClose={() => {}} />,
     );
     expect(missing).toContain(t.uiPreviewFailed);
-    const state = connectionPresentation(undefined, undefined, t);
-    expect(state).toMatchObject({
-      configuration: t.notConfigured,
-      enabled: t.uiConnectionDisabled,
-      test: t.uiConnectionNotTested,
-      connected: false,
-    });
   });
   it("旧数据和非法时间不伪造时间，epoch 0 仍有效", () => {
     expect(formatRecordTime(Number.NaN, "zh", "未记录")).toBe("未记录");
@@ -91,18 +83,6 @@ describe("regression: 全局界面信息与预览（2026-09-11）", () => {
       expect(continuityFindingLabel(t, a.code)).toBe(t.ui_continuity_missing_image);
       expect(continuityFindingLabel(t, "unknown")).toBe(t.uiContinuityUnknown);
     }
-  });
-  it("检测与启用独立，修改后的 unknown 优先于旧检测", () => {
-    const t = DICTIONARIES.zh;
-    const config = { enabled: false, setKeys: ["baseUrl"], lastTestOk: true };
-    expect(connectionPresentation(config, undefined, t)).toMatchObject({
-      test: t.connected,
-      enabled: t.uiConnectionDisabled,
-    });
-    expect(connectionPresentation(config, "unknown", t).test).toBe(t.uiConnectionNotTested);
-    expect(connectionPresentation({ ...config, lastTestOk: false }, undefined, t).test).toBe(
-      t.disconnected,
-    );
   });
   it("三语言键集合一致且新增文案不是英文回退", () => {
     expect(Object.keys(DICTIONARIES.zh).sort()).toEqual(Object.keys(DICTIONARIES.en).sort());

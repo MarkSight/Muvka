@@ -1,8 +1,7 @@
 /**
  * 反馈与播报的公共类型：输入、存储条目、句柄与播报档位。
  *
- * 边界：只有类型声明，没有运行时代码——状态在 `feedbackStore.ts` / `statusAnnouncerStore.ts`，
- * 撤销命令在 `undoRegistry.ts`。
+ * 边界：只有类型声明，没有运行时代码——状态在 `feedbackStore.ts` / `statusAnnouncerStore.ts`。
  * 不变量：`FeedbackInput` 是调用方与 store 之间的契约——`mergeKey` 只有显式给出才合并，
  * `message` 必须是非空文案（`notify` 会校验）。
  */
@@ -10,7 +9,7 @@
 /** 反馈语气档；决定自动消失时长（见 `feedbackStore.FEEDBACK_AUTO_DISMISS_MS`）。 */
 export type FeedbackTone = "success" | "info" | "warning" | "error";
 
-/** 反馈条上的动作种类；`undo` 对应 `undoRegistry` 里的撤销命令。 */
+/** 反馈条上的动作种类；`kind` 只是给调用方与日志区分动作语义的标签，执行一律走 `onAction`。 */
 export type FeedbackActionKind = "undo" | "view" | "retry" | "custom";
 
 /** 反馈条上的一个动作按钮。 */

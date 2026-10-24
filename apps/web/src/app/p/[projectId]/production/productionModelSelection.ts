@@ -8,7 +8,7 @@
  * 交付页没有本选择器。未知页签返回 null，避免未来新增页签误显示一个与当前工作无关的控件。
  */
 
-export type ProductionModelKind = "image" | "video";
+type ProductionModelKind = "image" | "video";
 
 /** 当前制作页签对应的模型类别；null 表示页头不显示模型选择器。 */
 export function productionModelKindForTab(tab: string): ProductionModelKind | null {

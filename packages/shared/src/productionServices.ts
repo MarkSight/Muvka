@@ -49,7 +49,7 @@ export const PlanSliceSchema = z
 export type PlanSlice = z.infer<typeof PlanSliceSchema>;
 
 /** 指明素材准备阶段无法填补的角色或主体缺口。 */
-export const MaterialGapSchema = z
+const MaterialGapSchema = z
   .object({
     semanticRole: z.string().min(1).max(100),
     /** null 表示缺口不归属于单个主体。 */
@@ -58,10 +58,10 @@ export const MaterialGapSchema = z
   })
   .strict();
 /** 供调用方决定补素材或暂停生成的缺口说明。 */
-export type MaterialGap = z.infer<typeof MaterialGapSchema>;
+type MaterialGap = z.infer<typeof MaterialGapSchema>;
 
 /** 指向已合成时间线的版本和媒体时长信息。 */
-export const TimelineRefSchema = z
+const TimelineRefSchema = z
   .object({
     timelineId: PlanIdSchema,
     revision: NonNegativeIntSchema,
@@ -128,7 +128,7 @@ export const PRODUCTION_SERVICE_KEYS = [
 export type ProductionServiceKey = (typeof PRODUCTION_SERVICE_KEYS)[number];
 
 /** C — 执行有界规划或修复 skill，并返回待校验提案。 */
-export type PlanSkillRunnerPort = (input: {
+type PlanSkillRunnerPort = (input: {
   kind: "plan" | "repair";
   planRef: { planId: string; revision: number };
   slice: PlanSlice;
@@ -138,7 +138,7 @@ export type PlanSkillRunnerPort = (input: {
 >;
 
 /** D — 以 CAS 提交已校验补丁，并返回受影响对象闭包。 */
-export type CommitPlanPort = (input: {
+type CommitPlanPort = (input: {
   patch: PlanPatch;
   actor: string;
 }) => Promise<
@@ -155,7 +155,7 @@ export type CommitPlanPort = (input: {
 >;
 
 /** F — 为一个生成组准备素材，返回清单或明确缺口。 */
-export type PrepareMaterialsPort = (input: {
+type PrepareMaterialsPort = (input: {
   planRef: { planId: string; revision: number };
   groupId: string;
   profile: CapabilityProfile | null;
@@ -167,7 +167,7 @@ export type PrepareMaterialsPort = (input: {
 >;
 
 /** B — 从上下文切片、素材清单和能力档案编译冻结请求。 */
-export type CompileRequestPort = (input: {
+type CompileRequestPort = (input: {
   planRef: { planId: string; revision: number };
   groupId: string;
   manifest: z.infer<typeof MaterialManifestSchema>;
@@ -175,18 +175,18 @@ export type CompileRequestPort = (input: {
 }) => Promise<ProductionResult<{ snapshot: z.infer<typeof GenerationSnapshotSchema> }>>;
 
 /** B/E — 提交冻结快照并返回明确的生成结果分支。 */
-export type SubmitGenerationPort = (input: {
+type SubmitGenerationPort = (input: {
   snapshot: z.infer<typeof GenerationSnapshotSchema>;
 }) => Promise<ProductionResult<{ outcome: z.infer<typeof GenerationOutcomeSchema> }>>;
 
 /** G — 检查实际媒体；证据不足时可返回 uncertain，不能伪造 pass。 */
-export type AssessQualityPort = (input: {
+type AssessQualityPort = (input: {
   snapshot: z.infer<typeof GenerationSnapshotSchema>;
   media: z.infer<typeof GeneratedMediaSchema>;
 }) => Promise<ProductionResult<{ evidences: z.infer<typeof QualityEvidenceSchema>[] }>>;
 
 /** G — 提出一项具体且有界的修复方案，交由 E 授权。 */
-export type PlanRepairPort = (input: {
+type PlanRepairPort = (input: {
   snapshot: z.infer<typeof GenerationSnapshotSchema>;
   evidences: z.infer<typeof QualityEvidenceSchema>[];
   attempt: number;
@@ -194,7 +194,7 @@ export type PlanRepairPort = (input: {
 }) => Promise<ProductionResult<{ proposal: z.infer<typeof RepairProposalSchema> }>>;
 
 /** H — 合成音频、时间线和图层，并持久化交付物。 */
-export type RenderTimelinePort = (input: {
+type RenderTimelinePort = (input: {
   planRef: { planId: string; revision: number };
   timeline: TimelineRef;
 }) => Promise<ProductionResult<{ artifact: ArtifactRef }>>;
@@ -273,7 +273,7 @@ export interface PlanValidation {
 }
 
 /** 单个生成组需要的模式、可信素材策略与锚点。 */
-export interface ProductionGroupRequirement {
+interface ProductionGroupRequirement {
   groupId: string;
   mode: GenerationMode;
   /** 可信素材要求；该组必须复用真实媒体，不能由 AI 生成替代。 */

@@ -2,7 +2,7 @@
  * 定义模型通过 `write_storyboard_rows` 写入单条分镜时使用的结构化契约。
  * 结构化字段会在服务端组装成 `videoDesc`，再进入与旧捕获路径相同的归一化、素材解析和写入流程。
  *
- * 资产引用按场景、角色绑定、道具的顺序投影到 `associatedAssetsIds`，并按首次出现去重；旧拼写只在入口兼容。
+ * 资产引用按场景、角色绑定、道具的顺序投影到 `associatedAssetsIds`，并按首次出现去重。
  * 本 schema 不查数据库，项目归属、资产类型和派生关系由写入路径校验。
  */
 import { z } from "zod";
@@ -73,7 +73,7 @@ function sameAssetIdList(left: readonly string[], right: readonly string[]): boo
 }
 
 /** 分镜写入主体契约；结构化资产引用与旧版显式 ID 列表必须一致。 */
-const StoryboardRowInputSchemaBase = z
+export const StoryboardRowInputSchema = z
   .object({
     /** 已有镜头修订必须携带真实ID，防止原地修订退化为整集替换。 */
     id: z.string().trim().min(1).optional(),
@@ -238,20 +238,8 @@ const StoryboardRowInputSchemaBase = z
     };
   });
 
-/** 将遗留拼写改为规范字段名，使旧 ID 列表也参与结构化引用一致性校验。 */
-export const StoryboardRowInputSchema = z.preprocess((input) => {
-  if (typeof input === "object" && input !== null) {
-    const { associateAssetsIds, ...data } = input as Record<string, unknown>;
-    if (associateAssetsIds !== undefined && !("associatedAssetsIds" in data)) {
-      data.associatedAssetsIds = associateAssetsIds;
-    }
-    return data;
-  }
-  return input;
-}, StoryboardRowInputSchemaBase);
-
-/** 通过预处理与主体 schema 校验后的分镜写入数据。 */
-export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchemaBase>;
+/** 通过 schema 校验后的分镜写入数据。 */
+export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchema>;
 
 /**
  * 将校验后的结构化行转换为分镜写入管线接受的宽松对象。

@@ -37,7 +37,7 @@ export const GenerationInputRoleSchema = z.enum([
 /** 能力配置据此匹配各输入项的角色类型。 */
 export type GenerationInputRole = z.infer<typeof GenerationInputRoleSchema>;
 
-export const GenerationRecipeInputSchema = z
+const GenerationRecipeInputSchema = z
   .object({
     mediaVersionId: MediaVersionIdSchema,
     role: GenerationInputRoleSchema,
@@ -54,7 +54,7 @@ export const GenerationRecipeInputSchema = z
 /** 已固定媒体版本及其角色、顺序和内容指纹的输入项。 */
 export type GenerationRecipeInput = z.infer<typeof GenerationRecipeInputSchema>;
 
-export const ImageGenerationOutputSchema = z
+const ImageGenerationOutputSchema = z
   .object({
     /** 单次请求生成的图片张数。 */
     count: z.number().int().min(1).max(8),
@@ -65,9 +65,9 @@ export const ImageGenerationOutputSchema = z
   .strict();
 
 /** 视频输出帧率策略；provider_native 保留模型原生帧率。 */
-export const VideoFrameRatePolicySchema = z.enum(["provider_native", "24fps"]);
+const VideoFrameRatePolicySchema = z.enum(["provider_native", "24fps"]);
 /** 视频是否要求模型原生输出音轨。 */
-export const VideoAudioIntentSchema = z.enum(["silent", "native"]);
+const VideoAudioIntentSchema = z.enum(["silent", "native"]);
 
 export const VideoGenerationOutputSchema = z
   .object({
@@ -86,7 +86,7 @@ export const VideoGenerationOutputSchema = z
   })
   .strict();
 
-export const GenerationRecipeControlsSchema = z
+const GenerationRecipeControlsSchema = z
   .object({
     /** 冻结的采样种子；省略时由提交方决定是否生成并保存。 */
     seed: z.number().int().min(0).max(4_294_967_295).optional(),
@@ -102,7 +102,7 @@ export const GenerationRecipeControlsSchema = z
   .strict();
 
 /** 目标选择策略；pinned 必须明确 provider 和模型，auto 交给排序器选择。 */
-export const GenerationRecipeSelectionSchema = z.discriminatedUnion("policy", [
+const GenerationRecipeSelectionSchema = z.discriminatedUnion("policy", [
   z
     .object({
       policy: z.literal("auto"),

@@ -35,7 +35,7 @@ const REFERENCE_STRENGTH_PHRASES: Record<ReferenceStrength, string> = {
 };
 
 /** 文本解析结果；无法无损分配到固定槽位时 slots 为 null。 */
-export interface TextToSlotsResult {
+interface TextToSlotsResult {
   /** 成功时的槽位映射，空输入返回空对象；失败时为 null。 */
   slots: PromptSlots | null;
   /** false 表示分段数超出可表示槽位，调用方应保留原文。 */

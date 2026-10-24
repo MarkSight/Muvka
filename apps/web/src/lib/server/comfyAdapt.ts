@@ -1,24 +1,16 @@
 /**
- * 「添加 ComfyUI workflow」的适配层：把上传的 API 格式 workflow 变成可用的本地模型元数据，
- * 并把编译好的操作译成 ComfyUI 的注入值。
+ * 「添加 ComfyUI workflow」的适配层：把上传的 API 格式 workflow 变成可用的本地模型元数据。
  *
  * 数据通道：`comfy_api_files` 里的 workflow JSON → `analyzeComfyWorkflow` 结构探测
- * → 默认文本模型复核 → `ComfyAdaptMeta` 写回同一行；生成时 operationCompiler 产出的
- * `PreparedInvocation` → 本模块 → `applyWorkflowInputs`（`packages/providers`）落到图上。
+ * → 默认文本模型复核 → `ComfyAdaptMeta` 写回同一行。
  * 边界：本模块只做计算与落库，不发 HTTP、不传文件；与 ComfyUI 通信的是 `comfyClient.ts`。
  * 不变量：节点 id 由结构探测得到（节点 `class_type` + 标题正则 + 输入边形状），不写死；
  *   workflow JSON 是外部不可变契约，不得改写（D-011）。
  * 能力断言：`supportsAudio` 一类字段只能取自探测结果或 LLM 复核输出，不得凭 provider 名断言（D-020）。
  */
 import { type MuvkaDb, comfyApiFiles } from "@muvka/db";
-import {
-  type ComfyGraph,
-  type ComfyInjectValues,
-  type ComfyWorkflowMapping,
-  analyzeComfyWorkflow,
-} from "@muvka/providers";
+import { type ComfyGraph, type ComfyWorkflowMapping, analyzeComfyWorkflow } from "@muvka/providers";
 import type { GenerationMode } from "@muvka/shared";
-import type { PreparedInvocation } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { skillSource } from "./skills";
@@ -72,8 +64,6 @@ export function buildComfyAdaptMeta(graph: ComfyGraph): ComfyAdaptMeta {
   return heuristicMeta(analyzeComfyWorkflow(graph), graph);
 }
 
-// ── 操作适配：编译结果 → ComfyUI 注入 ────────────────────────────────────
-
 /**
  * 判断一个操作是不是 H3 的原生音视频合一生成（FL2VA / Ref2VA）：同一趟 latent 出立体声，
  * 不需要再单跑 TTS 或音频生成。
@@ -89,193 +79,6 @@ export function isNativeAudioVideoOperation(
   // Seedance 一类原生音视频 provider 由 mapping 标记。
   if (mapping.generatesAudio === true) return true;
   return false;
-}
-
-/**
- * 把生成模式译成要注入的 H3 任务类型：`reference` / `edit` / `extend` 归 Ref2VA，
- * 其余（含未传）归 FL2VA；非 H3 workflow 用不到这个值。
- */
-export function h3TaskForMode(mode?: GenerationMode | string): "fl2va" | "ref2va" | undefined {
-  if (mode === "reference" || mode === "edit" || mode === "extend") return "ref2va";
-  return "fl2va";
-}
-
-/**
- * 把 `PreparedInvocation` 的素材引用归类到 ComfyUI 的注入结构。
- *
- * `materialRefs` 是泛化的 `Record<string, unknown>[]`，只能按 key 取字段；取不到出处值的引用直接跳过。
- * 同一角色出现多张时按下标依次占用槽位，图片顺序即身份图、其后是风格图。
- */
-export function resolveComfyMaterials(
-  materialRefs: Record<string, unknown>[],
-  mapping: ComfyWorkflowMapping,
-): {
-  firstFrame?: string;
-  lastFrame?: string;
-  /** 身份图 + 风格图，按顺序追加，数量由 refImageCapacity 截断 */
-  images: string[];
-  /** H3 Ref2VA 的运动视频参考 */
-  motionVideos: string[];
-  /** H3 Ref2VA 的 audio_follow / audio_reference 参考 */
-  audios: string[];
-  /** 经典 LoadAudio workflow 的驱动音频（非 H3） */
-  drivingAudios: string[];
-} {
-  const isH3 = mapping.h3Task !== undefined;
-  let firstFrame: string | undefined;
-  let lastFrame: string | undefined;
-  const images: string[] = [];
-  const motionVideos: string[] = [];
-  const audios: string[] = [];
-  const drivingAudios: string[] = [];
-
-  for (const ref of materialRefs) {
-    const contentHash = typeof ref.contentHash === "string" ? ref.contentHash : undefined;
-    const materialId = typeof ref.materialId === "string" ? ref.materialId : undefined;
-    const value = contentHash ?? materialId;
-    const role = typeof ref.semanticRole === "string" ? ref.semanticRole : "";
-    if (!value) continue;
-
-    switch (role) {
-      case "first_frame":
-        firstFrame = value;
-        break;
-      case "last_frame":
-        lastFrame = value;
-        break;
-      case "identity":
-      case "style":
-        images.push(value);
-        break;
-      case "motion_reference":
-        motionVideos.push(value);
-        break;
-      case "audio_reference":
-        // H3 图的 `audio` 是 omni 参考音轨，非 H3 图才是 lipsync 的驱动音频：同一角色
-        // 落到不同的注入槽位，由是否 H3 决定。
-        if (isH3) {
-          audios.push(value);
-        } else {
-          drivingAudios.push(value);
-        }
-        break;
-      default:
-        // 视频参考（不含其他角色）
-        if (role === "video_reference") {
-          motionVideos.push(value);
-          // 带内嵌音轨的参考视频再挂一条音轨引用
-          const audioTrackRef =
-            typeof ref.audioTrackRef === "string" ? ref.audioTrackRef : undefined;
-          if (audioTrackRef) audios.push(audioTrackRef);
-        }
-        break;
-    }
-  }
-
-  return { firstFrame, lastFrame, images, motionVideos, audios, drivingAudios };
-}
-
-/**
- * 把编译好的操作调用译成 `ComfyInjectValues`，交给 `applyWorkflowInputs` 注入。
- *
- * 时长优先取 `params.durationSec`，回退 `promptPayload.durationSec`；帧数换算在注入层完成。
- * 像素尺寸缺省时不注入，沿用 workflow 自带值。
- */
-export function prepareComfyInjectValues(
-  invocation: Pick<PreparedInvocation, "promptPayload" | "materialRefs" | "params">,
-  mapping: ComfyWorkflowMapping,
-  projectDimensions?: { width: number; height: number },
-): ComfyInjectValues {
-  const promptPayload = invocation.promptPayload ?? {};
-  const materialRefs = invocation.materialRefs ?? [];
-
-  // 先把素材归类到注入结构
-  const materials = resolveComfyMaterials(materialRefs, mapping);
-
-  // 组装 H3 边槽位的 linkValues
-  const linkValues: Record<string, string[]> = {};
-  if (mapping.linkSlots && mapping.linkSlots.length > 0) {
-    // 填首尾帧槽位
-    for (const slot of mapping.linkSlots) {
-      if (slot.role === "first_frame" && materials.firstFrame) {
-        linkValues[slot.field] = [materials.firstFrame];
-      } else if (slot.role === "last_frame" && materials.lastFrame) {
-        linkValues[slot.field] = [materials.lastFrame];
-      }
-    }
-
-    // 填 identity_ref 图片槽位（风格图接在身份图之后）
-    const refImageSlots = mapping.linkSlots.filter(
-      (s) => s.role === "identity_ref" && s.kind === "image",
-    );
-    if (refImageSlots.length > 0 && materials.images.length > 0) {
-      for (let i = 0; i < Math.min(materials.images.length, refImageSlots.length); i++) {
-        const slot = refImageSlots[i];
-        if (slot) linkValues[slot.field] = [materials.images[i] ?? ""];
-      }
-    }
-
-    // 填 motion_video 槽位
-    const motionSlots = mapping.linkSlots.filter((s) => s.role === "motion_video");
-    if (motionSlots.length > 0 && materials.motionVideos.length > 0) {
-      for (let i = 0; i < Math.min(materials.motionVideos.length, motionSlots.length); i++) {
-        const slot = motionSlots[i];
-        if (slot) linkValues[slot.field] = [materials.motionVideos[i] ?? ""];
-      }
-    }
-
-    // 填 audio_follow 槽位
-    const audioSlots = mapping.linkSlots.filter((s) => s.kind === "audio");
-    if (audioSlots.length > 0 && materials.audios.length > 0) {
-      for (let i = 0; i < Math.min(materials.audios.length, audioSlots.length); i++) {
-        const slot = audioSlots[i];
-        if (slot) linkValues[slot.field] = [materials.audios[i] ?? ""];
-      }
-    }
-  }
-
-  // 时长从 params 或 promptPayload 取，单位秒
-  const durationSec =
-    typeof invocation.params?.durationSec === "number"
-      ? invocation.params.durationSec
-      : typeof promptPayload.durationSec === "number"
-        ? promptPayload.durationSec
-        : undefined;
-
-  return {
-    prompt: String(promptPayload.prompt ?? ""),
-    negativePrompt: String(promptPayload.negative ?? ""),
-    // 经典 LoadImage/音频路径（非 H3）
-    imageNames: materials.images,
-    audioNames: materials.drivingAudios,
-    // H3 边槽位
-    linkValues: Object.keys(linkValues).length > 0 ? linkValues : undefined,
-    // 时长由 applyWorkflowInputs 换算成帧
-    durationSec,
-    // 像素尺寸
-    width: projectDimensions?.width,
-    height: projectDimensions?.height,
-    // seed 来自 params
-    seed:
-      typeof invocation.params?.seed === "number" ? (invocation.params.seed as number) : undefined,
-    // H3 权重 dtype 来自 params
-    h3WeightDType:
-      typeof invocation.params?.h3WeightDType === "string"
-        ? (invocation.params.h3WeightDType as ComfyInjectValues["h3WeightDType"])
-        : undefined,
-  };
-}
-
-/**
- * 操作到 ComfyUI 的完整适配入口：收下 `PreparedInvocation` 和 `ComfyWorkflowMapping`，
- * 返回可直接交给 `applyWorkflowInputs` 的 `ComfyInjectValues`。
- */
-export function adaptOperationToComfy(
-  invocation: Pick<PreparedInvocation, "promptPayload" | "materialRefs" | "params">,
-  mapping: ComfyWorkflowMapping,
-  projectDimensions?: { width: number; height: number },
-): ComfyInjectValues {
-  return prepareComfyInjectValues(invocation, mapping, projectDimensions);
 }
 
 /** 从 LLM 回复里取出第一个 JSON 对象，容忍 ``` 围栏与前后说明文字；取不到返回 null。 */

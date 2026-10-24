@@ -136,8 +136,8 @@ function derivedOpenAiImageMode(
  * 从当前用户可见且已启用的 provider 定义派生 `openai_image` 图片 profile（个人连接与内置定义
  * 同等对待）。口径：
  *   - **连接必须启用**（`enabledProviderConfigsForOwner` 命中）——派生即 connected；
- *   - **逐模型白名单**：`config.enabledModels` 非空时只派生白名单内的模型，与生成路径
- *     （`ProviderRegistry.enabledModels`）和 `/api/me/catalog` 的过滤同一口径；
+ *   - **逐模型白名单**：`config.enabledModels` 非空时只派生白名单内的模型，与 `/api/me/catalog`
+ *     的过滤同一口径；
  *   - **静态优先去重**：`(providerId, modelName)` 已在静态注册表的不重复派生，内置档核实过
  *     的梯子不被通用档遮蔽；
  *   - **能力按定义声明**：模式映射 def `modes`（个人定义默认只声明 `text`——设置表单不暴露

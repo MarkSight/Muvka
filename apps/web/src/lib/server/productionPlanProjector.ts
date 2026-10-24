@@ -28,12 +28,7 @@ import {
   storyboards,
   videoTracks,
 } from "@muvka/db";
-import {
-  type CreativePlan,
-  type PlanPatch,
-  validateCreativePlan,
-  validatePlanPatch,
-} from "@muvka/shared";
+import { type CreativePlan, validateCreativePlan } from "@muvka/shared";
 import { newId, now } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
 import {
@@ -42,7 +37,6 @@ import {
   domainFailure,
   domainSuccess,
 } from "./dataObjects/contracts";
-import { applyPlanPatchOps } from "./dataObjects/creativePlanCommands";
 import {
   createProjectedScriptEpisode,
   saveProductionProjectionIndex,
@@ -288,29 +282,6 @@ function sceneFactIds(scene: unknown): string[] {
   if (!scene || typeof scene !== "object" || !("factIds" in scene)) return [];
   const factIds = (scene as { factIds?: unknown }).factIds;
   return Array.isArray(factIds) ? factIds.filter((id): id is string => typeof id === "string") : [];
-}
-
-/**
- * 比较基线是 patch 时的便利入口：第二参数同时带 `ops` 与 `baseRevision` 才当作 patch，先把它套用到
- * `before` 上再比较，否则按整份计划比较。
- */
-export function computePlanInvalidation(
-  beforeInput: CreativePlan | unknown,
-  afterOrPatch: CreativePlan | PlanPatch | unknown,
-): PlanInvalidation {
-  const before = asPlan(beforeInput);
-  // 只认同时带这两个字段的对象为 patch；缺一个就按整份计划走，避免误判普通计划。
-  if (
-    before &&
-    afterOrPatch &&
-    typeof afterOrPatch === "object" &&
-    "ops" in afterOrPatch &&
-    "baseRevision" in afterOrPatch
-  ) {
-    const parsed = validatePlanPatch(afterOrPatch);
-    if (parsed.ok) return computeInvalidation(before, applyPlanPatchOps(before, parsed.value));
-  }
-  return computeInvalidation(beforeInput, afterOrPatch);
 }
 
 /**
@@ -1047,8 +1018,3 @@ export function projectPlan(
     { version: episodeRevision, reused },
   );
 }
-
-/** `projectPlan` 的别名，供按语义命名的调用方使用；当前仓库内没有调用点。 */
-export const projectProductionPlan = projectPlan;
-/** `projectPlan` 的同义别名；当前仓库内没有调用点。 */
-export const projectCreativePlan = projectPlan;

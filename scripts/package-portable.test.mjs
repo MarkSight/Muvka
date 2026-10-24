@@ -44,7 +44,8 @@ function fixture(t, { previous = true } = {}) {
   makeTree(stage, "new");
   if (previous) makeTree(finalDir, "old");
   t.after(() => {
-    assertInside(tmpdir(), root);
+    // macOS 上 tmpdir() 是 /var/... 而 realpathSync 后是 /private/var/...，父路径须同样解析再比较
+    assertInside(realpathSync(tmpdir()), root);
     rmSync(root, { recursive: true, force: true });
   });
   const verify = (directory) => {
@@ -61,7 +62,8 @@ test("regression: 便携依赖真实发布后搬移并移除原路径仍能执�
   const portable = await import("./package-portable.mjs");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mal-portable-move-")));
   t.after(() => {
-    assertInside(tmpdir(), root);
+    // macOS 上 tmpdir() 是 /var/... 而 realpathSync 后是 /private/var/...，父路径须同样解析再比较
+    assertInside(realpathSync(tmpdir()), root);
     rmSync(root, { recursive: true, force: true });
   });
   const releaseRoot = join(root, "release");
@@ -114,7 +116,8 @@ test("真实离线pnpm hoisted部署保留循环与嵌套版本解析，搬移�
   const portable = await import("./package-portable.mjs");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mal-portable-hoisted-")));
   t.after(() => {
-    assertInside(tmpdir(), root);
+    // macOS 上 tmpdir() 是 /var/... 而 realpathSync 后是 /private/var/...，父路径须同样解析再比较
+    assertInside(realpathSync(tmpdir()), root);
     rmSync(root, { recursive: true, force: true });
   });
   const write = (name, body) => {

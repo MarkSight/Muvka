@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 /** 项目可复用的导演风格；这些字段会作为生成规则注入图像与视频提示词。 */
-export const DirectorStyleSchema = z.object({
+const DirectorStyleSchema = z.object({
   id: z.string(),
   name: z.string(),
   /** `null` 表示内置条目；非空时归属于对应项目。 */
@@ -22,7 +22,7 @@ export const DirectorStyleSchema = z.object({
 export type DirectorStyle = z.infer<typeof DirectorStyleSchema>;
 
 /** 按题材配置的改编与叙事节奏策略。 */
-export const GenreStrategySchema = z.object({
+const GenreStrategySchema = z.object({
   id: z.string(),
   genre: z.string(),
   displayName: z.string(),
@@ -35,7 +35,7 @@ export const GenreStrategySchema = z.object({
 export type GenreStrategy = z.infer<typeof GenreStrategySchema>;
 
 /** 可版本化对象的快照，用于回滚到指定版本。 */
-export const VersionSnapshotSchema = z.object({
+const VersionSnapshotSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   objectKind: z.string(),
@@ -46,4 +46,4 @@ export const VersionSnapshotSchema = z.object({
   createdAt: z.number(),
 });
 /** 通过对象类型、对象 ID 和版本号定位可回滚的历史状态。 */
-export type VersionSnapshot = z.infer<typeof VersionSnapshotSchema>;
+type VersionSnapshot = z.infer<typeof VersionSnapshotSchema>;

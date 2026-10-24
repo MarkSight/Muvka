@@ -745,15 +745,6 @@ export function withPromptText(recipe: GenerationRecipe, text: string): Generati
   return { ...recipe, prompt: { ...recipe.prompt, text } };
 }
 
-/** 替换创作模式（不重映射参考；参考的角色由 catalog 模型负责）。 */
-export function withRecipeMode(
-  recipe: GenerationRecipe,
-  mode: CreationGenerationMode,
-): GenerationRecipe {
-  if (recipe.modality === "image") return { ...recipe, mode };
-  return { ...recipe, mode };
-}
-
 /** 替换 controls 整块（调用方负责传入完整的 controls）。 */
 export function withRecipeControls(
   recipe: GenerationRecipe,
@@ -876,50 +867,6 @@ export function modelOptionsForModality(
   modality: GenerationModality,
 ): ComposerModelOption[] {
   return options.filter((option) => option.kind === modality);
-}
-
-/** 按 provider 给目录行分组，组内与组间都保持首次出现的顺序。 */
-export function modelOptionsByProvider(
-  options: readonly ComposerModelOption[],
-): Array<{ providerId: string; providerName: string; models: ComposerModelOption[] }> {
-  const groups: Array<{ providerId: string; providerName: string; models: ComposerModelOption[] }> =
-    [];
-  const byId = new Map<
-    string,
-    { providerId: string; providerName: string; models: ComposerModelOption[] }
-  >();
-  for (const option of options) {
-    const existing = byId.get(option.providerId);
-    if (existing) {
-      existing.models.push(option);
-      continue;
-    }
-    const group = {
-      providerId: option.providerId,
-      providerName: option.providerName,
-      models: [option],
-    };
-    groups.push(group);
-    byId.set(option.providerId, group);
-  }
-  return groups;
-}
-
-/**
- * 草稿的 pinned 选择指向的目录行；`auto` 时返回 null。pinned 的行从目录里消失时同样返回 null——
- * 过期的 pin 仍留在 recipe 里可见，由能力冲突解释。
- */
-export function selectedModelOption(
-  recipe: GenerationRecipe,
-  options: readonly ComposerModelOption[],
-): ComposerModelOption | null {
-  const selection = recipe.selection;
-  if (selection.policy !== "pinned") return null;
-  const { providerId, modelName } = selection;
-  return (
-    options.find((option) => option.providerId === providerId && option.modelName === modelName) ??
-    null
-  );
 }
 
 /* --- 20260926 模型选择器重设计：家族级选项 ---------------------------------- */
@@ -1083,16 +1030,6 @@ export function resolutionTierQuality(resolution: string): ResolutionTierQuality
     default:
       return null;
   }
-}
-
-/** `1024x1024` → `{width: 1024, height: 1024}`；`768P`、`auto`、`2K` 这类命名档返回 null。 */
-export function parseResolutionSize(resolution: string): { width: number; height: number } | null {
-  const match = /^(\d{2,5})x(\d{2,5})$/.exec(resolution.trim());
-  if (!match) return null;
-  const width = Number.parseInt(match[1] ?? "", 10);
-  const height = Number.parseInt(match[2] ?? "", 10);
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
-  return { width, height };
 }
 
 /*

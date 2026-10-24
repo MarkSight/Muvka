@@ -43,7 +43,7 @@ export const NovelSetupSchema = z
 export type NovelSetup = z.infer<typeof NovelSetupSchema>;
 
 /** 章节正文及章节级写作、事件抽取状态；两个流程分别保留错误信息。 */
-export const ChapterSchema = z.object({
+const ChapterSchema = z.object({
   id: z.string(),
   novelId: z.string(),
   projectId: z.string(),
@@ -85,8 +85,6 @@ export const StoryBibleSchema = z.object({
   synopsis: z.string().min(1),
   styleNotes: z.string().min(1),
 });
-/** 适配时引用的核心事实集合，供后续骨架、大纲和剧本保持一致。 */
-export type StoryBible = z.infer<typeof StoryBibleSchema>;
 
 /** 单个章节大纲条目，标题与内容都必须非空。 */
 export const ChapterOutlineItemSchema = z.object({
@@ -95,8 +93,6 @@ export const ChapterOutlineItemSchema = z.object({
 });
 /** 至少包含一章的大纲；空数组不能表示有效的章节规划。 */
 export const ChapterOutlineSchema = z.array(ChapterOutlineItemSchema).min(1);
-/** 每个条目将章节标题与本章规划内容绑定在一起。 */
-export type ChapterOutlineItem = z.infer<typeof ChapterOutlineItemSchema>;
 
 /** 一章完成后写回长期记忆的增量，空集合表示本章没有对应变化。 */
 export const ChapterMemoryDeltaSchema = z.object({
@@ -109,8 +105,6 @@ export const ChapterMemoryDeltaSchema = z.object({
   timeline: z.array(z.string()).default([]),
   canon: z.array(z.string()).default([]),
 });
-/** 分别记录开放与已解决伏线、铺垫与回收、时间线和 canon 变化。 */
-export type ChapterMemoryDeltaJson = z.infer<typeof ChapterMemoryDeltaSchema>;
 
 /**
  * 从章节抽取的结构化事件是改编流程的输入单元；故事骨架、策略、分集大纲和剧本都以事件表为依据生成。
@@ -136,5 +130,3 @@ export const ChapterEventSchema = z.object({
   sourceStart: z.number().int().nonnegative().optional(),
   sourceEnd: z.number().int().nonnegative().optional(),
 });
-/** 保留事件评分与可选原文位置，供改编排序并回溯章节来源。 */
-export type ChapterEvent = z.infer<typeof ChapterEventSchema>;

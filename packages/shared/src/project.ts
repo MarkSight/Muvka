@@ -15,12 +15,12 @@ import {
 /** 宣传内容类型的稳定值域；校验入口与服务端策略共用此定义。 */
 export const PromoPurposeSchema = z.enum(["ua_creative", "social_short", "official_trailer"]);
 /** 项目和循环任务可声明的宣传内容类型。 */
-export type PromoPurpose = z.infer<typeof PromoPurposeSchema>;
+type PromoPurpose = z.infer<typeof PromoPurposeSchema>;
 /** 旧数据缺少宣传目的时按 UA 创意片处理，以保持现有生成前置条件。 */
 export const DEFAULT_PROMO_PURPOSE: PromoPurpose = "ua_creative";
 
 /** 每种宣传目的要求的内容证明与审核处理方式。 */
-export type PromoPurposePolicy = {
+type PromoPurposePolicy = {
   /** 是否必须提供真实玩法画面作为证明。 */
   gameplayProofRequired: boolean;
   /** 无法确定合规性时转人工审核或直接失败。 */
@@ -66,14 +66,14 @@ export function resolvePromoPurpose(input?: {
 }
 
 /** 用于硬性内容审核的风险标记；未设置视为未命中。 */
-export type PromoPurposeContentFlags = {
+type PromoPurposeContentFlags = {
   fakePlayerTestimonial?: boolean;
   impersonatedPerson?: boolean;
   syntheticFootageAsGameplay?: boolean;
 };
 
 /** 内容触犯的硬性禁止项，供调用方记录具体违规原因。 */
-export type PromoPurposeViolation =
+type PromoPurposeViolation =
   | "fake_player_testimonial"
   | "impersonated_person"
   | "synthetic_footage_as_gameplay";
@@ -93,7 +93,7 @@ export function validatePromoPurposeContent(
 }
 
 /** 登录用户的最小共享记录形状；密码字段始终只保存派生哈希。 */
-export const UserSchema = z.object({
+const UserSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
   /** scrypt 派生哈希；绝不保存原始密码。 */
@@ -151,4 +151,4 @@ export const ProjectCreateSchema = z.object({
   imageQuality: z.enum(RESOLUTION_OPTIONS).default(DEFAULT_RESOLUTION),
 });
 /** 通过 ProjectCreateSchema 校验并补齐默认值后的创建输入。 */
-export type ProjectCreateInput = z.infer<typeof ProjectCreateSchema>;
+type ProjectCreateInput = z.infer<typeof ProjectCreateSchema>;

@@ -130,9 +130,6 @@ export const STORYBOARD_COLUMNS: StoryboardColumnSpec[] = [
   },
 ];
 
-/** 按清单顺序生成的规范表头行。 */
-export const STORYBOARD_TABLE_HEADERS: string[] = STORYBOARD_COLUMNS.map((col) => col.header);
-
 /**
  * 将自由表头归类为规范列；未命中时返回 null。调用方传原始表头，本函数统一转小写并去除空白。
  */

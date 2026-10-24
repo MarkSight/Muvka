@@ -25,7 +25,8 @@
       ".markgate/backlogs/**/_*.tsv",
       ".tmp-*",
       "**/test-results",
-      "artifacts"
+      "artifacts",
+      ".zcode"
     ]
   },
   "formatter": {

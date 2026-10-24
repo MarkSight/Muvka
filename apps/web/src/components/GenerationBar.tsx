@@ -68,14 +68,6 @@ export interface GenerationBarSubmission {
   translateTo: "en" | "zh" | null;
 }
 
-/** 常驻可见的控件清单（其余在「更多」抽屉里）；测试与外部说明以此为准。 */
-export const GENERATION_BAR_VISIBLE_CONTROLS = [
-  "aspect",
-  "duration_or_count",
-  "model",
-  "candidateCount",
-] as const;
-
 /** 增强三态的展示顺序：自动（按长度阈值）/ 强制开 / 强制关。 */
 const ENHANCE_MODES: EnhanceMode[] = ["auto", "on", "off"];
 

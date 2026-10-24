@@ -13,8 +13,8 @@ import {
 import { NextResponse } from "next/server";
 
 /**
- * 音色克隆样本上限，单位字节（20 MiB）。设计稿 D-409：锚点 5～30 s，原始样本哪怕是无损 wav 也远小于它；
- * 低于 `AUDIO_REFERENCE_MAX_BYTES`（50 MiB）是因为这里只收时长受限的人声样本。
+ * 音色克隆样本上限，单位字节（20 MiB）。设计稿 D-409：锚点 5～30 s，原始样本哪怕是无损 wav
+ * 也远小于它——这里只收时长受限的人声样本，不需要音频参考级的更大上限。
  */
 export const VOICE_SAMPLE_MAX_BYTES = 20 * 1024 * 1024;
 /**

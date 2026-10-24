@@ -26,7 +26,7 @@ import {
  * skills 的 library 目录；缺任何一项都抛错，本函数不下载也不重建。
  * 这些 `layout` 字段都是宿主文件系统路径。
  */
-export function assertDesktopResources(layout) {
+function assertDesktopResources(layout) {
   const required = [layout.node, layout.nextBin, join(layout.webDir, ".next", "BUILD_ID")];
   const require = createRequire(join(layout.webDir, "package.json"));
   const dbRoot = resolve(require.resolve("@muvka/db"), "..", "..");
@@ -47,7 +47,7 @@ export function assertDesktopResources(layout) {
  * 并发：停止逻辑只跑一次；启动途中收到停止请求会在启动完成后立即停
  * （`desktop_closed_during_start`），不会留下孤儿服务。
  */
-export async function runDesktopRuntime({ send = (value) => process.send?.(value) } = {}) {
+async function runDesktopRuntime({ send = (value) => process.send?.(value) } = {}) {
   if (process.versions.electron)
     throw new Error("Desktop backend must run under standalone Node, not Electron");
   const layout = resolveRuntimeLayout();
@@ -90,7 +90,7 @@ export async function runDesktopRuntime({ send = (value) => process.send?.(value
   });
 }
 
-// 仅在作为入口直接运行时启动：被 import 时只暴露上面两个函数。
+// 仅在作为入口直接运行时启动。
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (!process.send) throw new Error("Desktop backend requires its parent IPC channel");
   // 启动失败也要让主进程拿到原因，而不是只留一个退出码；退出码置 1 供外层判断。

@@ -28,6 +28,21 @@
     "@muvka/skills#test": {
       "dependsOn": ["^build", "build"]
     },
+    "@muvka/shared#test": {
+      "dependsOn": ["^build", "build"]
+    },
+    "@muvka/db#test": {
+      "dependsOn": ["^build", "build"]
+    },
+    "@muvka/agent#test": {
+      "dependsOn": ["^build", "build"]
+    },
+    "@muvka/providers#test": {
+      "dependsOn": ["^build", "build"]
+    },
+    "@muvka/tasks#test": {
+      "dependsOn": ["^build", "build"]
+    },
     "dev": {
       "cache": false,
       "passThroughEnv": ["MUVKA_*", "NEXT_PUBLIC_MUVKA_*"],

@@ -4,7 +4,7 @@
  * 数据通道：`/api/projects/<项目 id>/agent-memory` 的四类动作（`resource=candidates`、
  * `resource=decisions` 两个查询，`candidate_edit` / `candidate_confirm` / `candidate_reject`
  * 三个写动作）→ 本组件。确认后的决策由服务端进召回，本组件只负责审阅界面。
- * 边界：本组件不是 i18n owner，文案由嵌入方（设置 → 记忆）按 {@link DECISION_LOG_I18N_KEYS} 注入。
+ * 边界：本组件不是 i18n owner，文案由嵌入方（设置 → 记忆）以 Props 注入。
  * 渲染状态：loading、empty、error、permission_denied，另有冲突待裁决（`version_conflict`）。
  * 不变量：`provisional` 是唯一可编辑状态，改/确认/驳回三个按钮只在候选处于该状态时出现；
  * 冲突态下正文照旧渲染（否则用户看不到冲突依据）。
@@ -15,34 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
-/**
- * 组件用到的字典键名，交给嵌入方映射成实际文案。
- *
- * 把映射留在接线边界，本组件就不会变成第二个字典 owner；键名本身由 i18n owner 维护。
- */
-export const DECISION_LOG_I18N_KEYS = {
-  title: "agentMemoryDecisionLog",
-  provisional: "agentMemoryDecisionProvisional",
-  confirmed: "agentMemoryDecisionConfirmed",
-  rejected: "agentMemoryDecisionRejected",
-  source: "agentMemoryDecisionSource",
-  decisionKey: "agentMemoryDecisionKey",
-  fingerprint: "agentMemoryDecisionFingerprint",
-  edit: "agentMemoryDecisionEdit",
-  save: "agentMemoryDecisionSave",
-  confirm: "agentMemoryDecisionConfirm",
-  reject: "agentMemoryDecisionReject",
-  merge: "agentMemoryDecisionMerge",
-  keepBoth: "agentMemoryDecisionKeepBoth",
-  conflict: "agentMemoryDecisionConflict",
-  empty: "agentMemoryDecisionEmpty",
-  error: "agentMemoryDecisionError",
-  permissionDenied: "agentMemoryDecisionPermissionDenied",
-  sourceSession: "agentMemoryDecisionSourceSession",
-  sourceTurn: "agentMemoryDecisionSourceTurn",
-} as const;
-
-/** 嵌入方要提供的文案集合；字段与 {@link DECISION_LOG_I18N_KEYS} 的键一一对应。 */
+/** 嵌入方要提供的文案集合；组件按字段名消费，不做字典查询。 */
 export interface DecisionLogLabels {
   title: string;
   provisional: string;

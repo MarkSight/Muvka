@@ -1,18 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "./dictionaries";
 
-const keys = [
-  "feedbackDismiss",
-  "feedbackRetry",
-  "feedbackViewDetails",
-  "feedbackAccept",
-  "feedbackKeepOnly",
-  "feedbackDiscard",
-  "feedbackAccepted",
-  "feedbackKeptOnly",
-  "feedbackDiscarded",
-  "feedbackStagingFailed",
-] as const;
+const keys = ["feedbackDismiss", "feedbackRetry", "feedbackViewDetails"] as const;
 
 describe("feedback dictionary lexicon", () => {
   it("keeps the feedback vocabulary complete and non-promotional in every locale", () => {

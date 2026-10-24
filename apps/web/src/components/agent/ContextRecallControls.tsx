@@ -3,7 +3,7 @@
  *
  * 数据通道：两个只读 query 与三个 mutation 全部打 `/api/projects/<项目 id>/agent-memory`
  * （`resource=archive` / `resource=pins`），不碰转写内容、不回填下一轮上下文。
- * 边界：本组件不是 i18n owner，文案由嵌入方通过 `CONTEXT_RECALL_CONTROLS_I18N_KEYS` 注入；
+ * 边界：本组件不是 i18n owner，文案由嵌入方（设置 → 记忆）以 Props 注入；
  * 归档正文的生成与元数据维护在 `lib/server/agentArchive.ts`。
  * 渲染状态：loading、empty、error、permission_denied（`unauthorized`/`forbidden` 单独提示）；
  * 归档区还有「已分页但本页为空」的常态。
@@ -17,37 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
-/**
- * 组件用到的字典键名，交给嵌入方（设置 → 记忆）映射成实际文案。
- *
- * 把这份映射留在接线边界，是为了不出现第二个字典 owner，也让「项目记忆」与「归档内容」
- * 在文案上能分开。
- */
-export const CONTEXT_RECALL_CONTROLS_I18N_KEYS = {
-  projectMemory: "agentMemoryProjectMemory",
-  archivedConversation: "agentMemoryArchivedConversation",
-  searchArchive: "agentMemorySearchArchive",
-  searchArchivePlaceholder: "agentMemorySearchArchivePlaceholder",
-  archiveResults: "agentMemoryArchiveResults",
-  readArchive: "agentMemoryReadArchive",
-  archiveUnavailable: "agentMemoryArchiveUnavailable",
-  archiveMetadataUnavailable: "agentMemoryArchiveMetadataUnavailable",
-  archiveFileUnavailable: "agentMemoryArchiveFileUnavailable",
-  archiveLegacyUnavailable: "agentMemoryArchiveLegacyUnavailable",
-  archiveSessionUnavailable: "agentMemoryArchiveSessionUnavailable",
-  pinnedMessages: "agentMemoryPinnedMessages",
-  unpinMessage: "agentMemoryUnpinMessage",
-  pinUnavailable: "agentMemoryPinUnavailable",
-  deletePin: "agentMemoryDeletePin",
-  deletePinConfirm: "agentMemoryDeletePinConfirm",
-  recallContext: "agentMemoryRecallContext",
-  recallTruncated: "agentMemoryRecallTruncated",
-  recallUnavailable: "agentMemoryRecallUnavailable",
-  recallTruncatedCount: "agentMemoryRecallTruncatedCount",
-  recallUnavailableCount: "agentMemoryRecallUnavailableCount",
-} as const;
-
-/** 嵌入方要提供的文案集合；字段与 {@link CONTEXT_RECALL_CONTROLS_I18N_KEYS} 的键一一对应。 */
+/** 嵌入方要提供的文案集合；组件按字段名消费，不做字典查询。 */
 export interface ContextRecallControlsLabels {
   projectMemory: string;
   archivedConversation: string;

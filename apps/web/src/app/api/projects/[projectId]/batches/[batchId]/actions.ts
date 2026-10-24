@@ -21,7 +21,7 @@ import { NextResponse } from "next/server";
 
 type Params = { params: Promise<{ projectId: string; batchId: string }> };
 /** 批次动作，与三个子路由一一对应。 */
-export type PromoBatchAction = "stop" | "resume" | "retry-failed";
+type PromoBatchAction = "stop" | "resume" | "retry-failed";
 
 /** 三个动作共用的操作上下文：actor 恒为 `user`（控制台只有人工操作），operationId 每次新生成。 */
 function actionContext(projectId: string) {

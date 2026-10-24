@@ -1,3 +1,4 @@
+import { isLocalEdition } from "@/lib/deployment";
 /**
  * 当前登录用户的自述接口，`AppProviders` 用它填用户上下文与权限位。
  *
@@ -7,7 +8,6 @@
 import { ADMIN_PREVIEW_COOKIE } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { isLocalEdition } from "@/lib/server/deployment";
 import { users } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";

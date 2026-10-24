@@ -115,9 +115,8 @@ export async function GET(req: Request) {
           () => discoverProviderModels(def, hydrated, kind, providerPolicyFetch),
           { forceRefresh },
         );
-        // 与注册表口径一致：非空 `enabledModels` 白名单恰好是这条连接服务的模型集
-        // （`ProviderRegistry.enabledModels` 在生成前用的同一条规则）——选择器不得提供一个
-        // 被逐模型开关停掉的模型。发现的静态兜底看不到白名单，所以在这里对列表补过滤。
+        // 与生成路径口径一致：非空 `enabledModels` 白名单恰好是这条连接服务的模型集——
+        // 选择器不得提供一个被逐模型开关停掉的模型。发现的静态兜底看不到白名单，所以在这里对列表补过滤。
         const inService = (modelName: string) => whitelist === null || whitelist.has(modelName);
         const discoveredNames = new Set(
           discovered.filter((model) => inService(model.modelName)).map((model) => model.modelName),
@@ -158,9 +157,8 @@ export async function GET(req: Request) {
  * 用户在这条连接上手工登记的模型。
  *
  * `enabledModels` 沿用无 kind 列的裸名语义，所以名字归到定义真正声明它的那个类别，不靠猜。
- * `fallbackToDeclared`（个人层连接）把空白名单当作「已声明的模型全部启用」——与
- * `ProviderRegistry.enabledModels` 服务生成时的语义一致，好让手工登记的模型不用先动逐模型
- * 开关就能进选择器。系统层连接保持严格读法：管理员维护的目录不得长出静态条目去遮蔽有价目的
+ * `fallbackToDeclared`（个人层连接）把空白名单当作「已声明的模型全部启用」，好让手工登记的
+ * 模型不用先动逐模型开关就能进选择器。系统层连接保持严格读法：管理员维护的目录不得长出静态条目去遮蔽有价目的
  * 远端列表。
  */
 function manualCatalogModels(

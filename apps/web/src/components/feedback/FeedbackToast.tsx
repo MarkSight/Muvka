@@ -4,8 +4,7 @@
  * 单条反馈的渲染 owner：中性外壳 + 只给状态图标上语义色的 toast。
  *
  * 数据通道：`FeedbackStack` → 本组件；entry 由 `feedbackStore` 组装（合并后的 `count`、`dismissAt`）。
- * 边界：不判断 action 的语义、不执行任何反馈策略；`onAction` 由调用方实现（例如先跑 undo
- * registry 再按结果再发一条反馈，见 `feedbackUndoComposition.test.tsx`）。
+ * 边界：不判断 action 的语义、不执行任何反馈策略；`onAction` 由调用方实现。
  * 状态集合：没有 loading / empty；`count > 1` 时多一行 ×N，`action` 存在时多一个按钮。
  * 响应式：固定布局，窄屏由栈容器的宽度约束。动画：无（改色靠 class，不做入场动画）。
  */

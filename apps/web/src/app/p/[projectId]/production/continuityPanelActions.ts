@@ -72,7 +72,7 @@ export async function retryContinuityConfirmationFailures(
 }
 
 /** 自动修复计划里生成类动作按既有生成路由分桶后的清单。 */
-export type ContinuityRepairDispatch = {
+type ContinuityRepairDispatch = {
   assetIds: string[];
   derivedAssetIds: string[];
   storyboardIds: string[];
@@ -99,7 +99,7 @@ export function splitGenerationActions(
 }
 
 /** 派发 seam：与 `api()` 的 init 形状对齐；测试用同形状的桩替换，不引网络。 */
-export type ContinuityRepairDispatchInvoke = (
+type ContinuityRepairDispatchInvoke = (
   path: string,
   init: { method?: string; json?: unknown },
 ) => Promise<unknown>;
@@ -164,14 +164,14 @@ export async function dispatchContinuityRepairGenerations(
 }
 
 /** 自动修复执行结果的投影：报告拼装只需要这几个计数。 */
-export type ContinuityRepairExecutionSummary = {
+type ContinuityRepairExecutionSummary = {
   freeActionResults: { kind: string; characterAssetId: string; reused: boolean }[];
   failures: { characterAssetId: string; code: string; message: string }[];
   plan: { manualItems: unknown[] };
 };
 
 /** 报告文案需要的字典切片；收窄成三把 key，测试不用备齐整本字典。 */
-export type ContinuityRepairReportText = {
+type ContinuityRepairReportText = {
   continuityAutoRepairReportOk: string;
   continuityAutoRepairReportFailures: string;
 };

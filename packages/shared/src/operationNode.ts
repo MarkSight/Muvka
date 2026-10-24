@@ -69,8 +69,6 @@ export function isOperationCategoryExecutable(category: OperationNodeCategory): 
 // ── 输入输出端口声明及媒体类型（D-002、D-006） ─────────────────────────────────────────────
 
 export const OPERATION_PORT_DIRECTIONS = ["input", "output"] as const;
-/** 端口的数据流方向。 */
-export type OperationPortDirection = (typeof OPERATION_PORT_DIRECTIONS)[number];
 
 /** 端口可传递的媒体类别；`any` 用于不受媒体类型限制的端口。 */
 export const OPERATION_PORT_MEDIA_TYPES = [
@@ -85,8 +83,6 @@ export const OPERATION_PORT_MEDIA_TYPES = [
   "timeline",
   "any",
 ] as const;
-/** 端口媒体类别的联合类型。 */
-export type OperationPortMediaType = (typeof OPERATION_PORT_MEDIA_TYPES)[number];
 
 export const OperationPortSchema = z
   .object({
@@ -107,8 +103,6 @@ export type OperationPort = z.infer<typeof OperationPortSchema>;
 
 /** 单个节点最多声明 50 个端口，限制协议载荷规模。 */
 export const OperationPortsSchema = z.array(OperationPortSchema).max(50);
-/** 节点的端口列表类型。 */
-export type OperationPorts = z.infer<typeof OperationPortsSchema>;
 
 // ── 节点身份与所有节点共用的外壳字段（D-005） ────────────────────────────────────────────────
 
@@ -143,8 +137,6 @@ export const ExecutorKindSchema = z.enum([
   "human",
   "skill",
 ]);
-/** 节点可绑定的 provider API、Comfy 工作流、本地命令、人工或 skill 执行器。 */
-export type ExecutorKind = z.infer<typeof ExecutorKindSchema>;
 
 export const CapabilityVariantSchema = z
   .object({
@@ -173,8 +165,6 @@ export const CapabilityVariantRevisionSchema = CapabilityVariantSchema.extend({
   /** 证明此变体有效的证据或文档引用。 */
   evidenceRef: z.string().max(500).nullable().default(null),
 });
-/** 带验证修订号及其依据的能力变体快照。 */
-export type CapabilityVariantRevision = z.infer<typeof CapabilityVariantRevisionSchema>;
 
 // ── deployment 绑定：变体对应的端点、账户与版本（D-003、D-016） ───────────────────────────────
 
@@ -240,8 +230,6 @@ export const OperationRevisionSchema = z
     state: z.enum(["draft", "valid", "stale", "archived"]).default("draft"),
   })
   .strict();
-/** 可独立修订和归档的操作定义快照。 */
-export type OperationRevision = z.infer<typeof OperationRevisionSchema>;
 
 // ── 工作流修订，容纳一组操作节点及其连线（D-002） ──────────────────────────────────────────────
 
@@ -307,8 +295,6 @@ export const ExecutionAttemptSchema = z
     updatedAtMs: z.number().int().nonnegative(),
   })
   .strict();
-/** 单次节点执行尝试及其远端任务、冻结输入和输出引用。 */
-export type ExecutionAttempt = z.infer<typeof ExecutionAttemptSchema>;
 
 // ── 提交给 provider 前冻结的调用载荷（D-004） ───────────────────────────────────────────
 
@@ -394,14 +380,3 @@ export function validatePortUniqueness(ports: OperationPort[]): ProductionResult
   }
   return productionOk(true);
 }
-
-/** 能力变体的生命周期状态（D-019）。 */
-export const CAPABILITY_LIFECYCLE_STATES = [
-  "draft",
-  "validated",
-  "active",
-  "deprecated",
-  "revoked",
-] as const;
-/** 能力变体生命周期状态的联合类型。 */
-export type CapabilityLifecycleState = (typeof CAPABILITY_LIFECYCLE_STATES)[number];

@@ -74,7 +74,7 @@ export const ContinuityObjectKind = z.enum([
 export type ContinuityObjectKind = z.infer<typeof ContinuityObjectKind>;
 
 /** 一条可执行处理的审计问题；调用方使用显式 id 定位，不应解析 `reason`。 */
-export const ContinuityAuditItemSchema = z.object({
+const ContinuityAuditItemSchema = z.object({
   code: ContinuityAuditCode,
   status: ContinuityAuditStatus.exclude(["pass"]),
   episodeId: z.string().min(1),
@@ -103,7 +103,7 @@ export const ContinuityAuditItemSchema = z.object({
 export type ContinuityAuditItem = z.infer<typeof ContinuityAuditItemSchema>;
 
 /** 一个剧集的审计状态及其问题列表。 */
-export const ContinuityAuditResultSchema = z.object({
+const ContinuityAuditResultSchema = z.object({
   episodeId: z.string().min(1),
   status: ContinuityAuditStatus,
   items: z.array(ContinuityAuditItemSchema),

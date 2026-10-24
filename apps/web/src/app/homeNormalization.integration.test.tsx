@@ -27,7 +27,6 @@ const mockQueryClient = vi.hoisted(() => ({ removeQueries: vi.fn(), clear: vi.fn
 const mockUseQueryClient = vi.hoisted(() => vi.fn(() => mockQueryClient));
 const mockRouterPush = vi.hoisted(() => vi.fn());
 const mockRouterReplace = vi.hoisted(() => vi.fn());
-const mockToggleTheme = vi.hoisted(() => vi.fn());
 const mockSetLocale = vi.hoisted(() => vi.fn());
 
 /**
@@ -114,7 +113,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 });
 
 vi.mock("@/lib/theme/provider", () => ({
-  useTheme: () => ({ theme: "dark", setTheme: vi.fn(), toggleTheme: mockToggleTheme }),
+  useTheme: () => ({ mode: "dark", resolved: "dark", themeId: "mal-dark", setMode: vi.fn() }),
 }));
 
 vi.mock("@/lib/i18n/provider", async (importOriginal) => {

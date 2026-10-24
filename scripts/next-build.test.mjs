@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -22,7 +23,9 @@ function buildFixture(
   t,
   { warm = false, fail = false, distDir = ".next", serving = false, servingElsewhere = false } = {},
 ) {
-  const webRoot = mkdtempSync(join(tmpdir(), "muvka-next-cache-"));
+  // macOS 上子进程 cwd 呈 /private/var/... 而 mkdtemp 返回 /var/...，两形态不一致会让
+  // 避让判定的目录比较漏配；创建时统一解析成同一形态。
+  const webRoot = realpathSync(mkdtempSync(join(tmpdir(), "muvka-next-cache-")));
   t.after(() => rmSync(webRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   // 数据根也隔离：否则开发机真有运行实例时，避让判定会让默认用例意外改道，用例结果随环境波动。
   const dataRoot = mkdtempSync(join(tmpdir(), "muvka-next-data-"));

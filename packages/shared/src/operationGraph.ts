@@ -3,7 +3,7 @@
  *
  * 本文件提供纯 Zod schema 与无副作用校验，不访问数据库或 provider。
  *
- * E04 增加了资源子角色、门禁类别、生产阶段顺序、备注节点限制和资源端口校验。
+ * E04 增加了生产阶段顺序、备注节点限制和资源端口校验。
  *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
@@ -24,67 +24,6 @@ import {
   validateNodeKindCategory,
   validatePortUniqueness,
 } from "./operationNode.js";
-
-// ── 资源节点的语义子角色（E04） ────────────────────────────────────────────────────────
-
-/**
- * 原生音画流程中资源节点的细分用途。
- *
- * - `audio_reference`：作为参考输入的独立音频片段。
- * - `video_reference.audioTrack`：视频参考素材中嵌入的音轨。
- * - `identity_ref`：角色或身份参考图。
- * - `style_ref`：风格参考图。
- * - `scene_ref`：场景或背景参考图。
- * - `pose_ref`：姿势参考图或视频。
- * - `depth_ref`：深度图参考素材。
- */
-export const RESOURCE_SUB_ROLES = [
-  "audio_reference",
-  "video_reference.audioTrack",
-  "identity_ref",
-  "style_ref",
-  "scene_ref",
-  "pose_ref",
-  "depth_ref",
-] as const;
-/** 资源节点可声明的语义用途。 */
-export type ResourceSubRole = (typeof RESOURCE_SUB_ROLES)[number];
-
-/**
- * 判断资源子角色是否涉及音频；H3/Seedance 编译器会特殊处理这类资源，并将其计入音频指纹。
- */
-export function isAudioResourceRole(role: ResourceSubRole): boolean {
-  return role === "audio_reference" || role === "video_reference.audioTrack";
-}
-
-// ── 流水线门禁类别（E04） ───────────────────────────────────────────────────────────
-
-/**
- * 新流水线拓扑中的门禁分类。
- *
- * - `material`：生成前检查素材是否齐全。
- * - `model`：检查模型与部署是否就绪。
- * - `review`：等待人工审核。
- * - `quality`：生成后自动检查质量。
- */
-export const GATE_SUB_TYPES = ["material", "model", "review", "quality"] as const;
-/** 门禁节点支持的子类型。 */
-export type GateSubType = (typeof GATE_SUB_TYPES)[number];
-
-/**
- * 将 gate kind 映射到门禁子类型；节点不是门禁或没有对应类型时返回 `null`。
- */
-export function kindToGateSubType(kind: OperationKind | null): GateSubType | null {
-  switch (kind) {
-    case "quality.check":
-    case "assess.quality":
-      return "quality";
-    case "human.handoff":
-      return "review";
-    default:
-      return null;
-  }
-}
 
 // ── 新流水线的阶段顺序（E04） ─────────────────────────────────────────────────────────
 
@@ -129,15 +68,6 @@ export function kindToPipelineStage(kind: OperationKind | null): PipelineStage |
     default:
       return null;
   }
-}
-
-/**
- * 返回 kind 对应阶段在 `PIPELINE_STAGES` 中的位置；越靠前表示越早，非流水线节点返回 `-1`。
- */
-export function pipelineStageIndex(kind: OperationKind | null): number {
-  const stage = kindToPipelineStage(kind);
-  if (stage === null) return -1;
-  return PIPELINE_STAGES.indexOf(stage);
 }
 
 // ── 连线的语义类别（D-006） ─────────────────────────────────────────────────────────
@@ -659,73 +589,4 @@ export function validateOperationGraph(
     valid: allIssues.length === 0,
     issues: allIssues,
   };
-}
-
-// ── 拓扑排序：生成稳定的 DAG 执行顺序（E04） ───────────────────────────────────────────────
-
-/**
- * 使用 Kahn 算法对 DAG 做拓扑排序。
- *
- * 返回按依赖优先排列的节点 ID。图中有环时仍返回部分顺序，并附带环检测问题。
- *
- * 输入中的所有 `nodeIds` 都会保留；没有连线关联的节点按原顺序追加到末尾。
- *
- * @param nodeIds 图中的全部节点 ID。
- * @param edges 图中的全部连线。
- * @returns 排序后的 `ordered` 节点 ID 与发现的 `cycleIssues`。
- */
-export function topologicalSort(
-  nodeIds: string[],
-  edges: OperationEdge[],
-): { ordered: string[]; cycleIssues: GraphValidationIssue[] } {
-  const executionEdgeTypes: EdgeType[] = ["data", "depends_on", "review_required"];
-  const relevantEdges = edges.filter((e) => executionEdgeTypes.includes(e.type));
-  const nodeSet = new Set(nodeIds);
-
-  const adjacency = new Map<string, string[]>();
-  const inDegree = new Map<string, number>();
-  const successors = new Map<string, string[]>();
-
-  for (const id of nodeIds) {
-    adjacency.set(id, []);
-    inDegree.set(id, 0);
-    successors.set(id, []);
-  }
-
-  for (const edge of relevantEdges) {
-    if (!nodeSet.has(edge.sourceNodeId) || !nodeSet.has(edge.targetNodeId)) continue;
-    adjacency.get(edge.sourceNodeId)?.push(edge.targetNodeId);
-    successors.get(edge.sourceNodeId)?.push(edge.targetNodeId);
-    inDegree.set(edge.targetNodeId, (inDegree.get(edge.targetNodeId) ?? 0) + 1);
-  }
-
-  const queue: string[] = [];
-  for (const [id, degree] of inDegree) {
-    if (degree === 0) queue.push(id);
-  }
-
-  const ordered: string[] = [];
-  for (const node of queue) {
-    ordered.push(node);
-    for (const neighbor of adjacency.get(node) ?? []) {
-      const newDegree = (inDegree.get(neighbor) ?? 1) - 1;
-      inDegree.set(neighbor, newDegree);
-      if (newDegree === 0) queue.push(neighbor);
-    }
-  }
-
-  const unvisited = nodeIds.filter((id) => !ordered.includes(id));
-  const cycleIssues: GraphValidationIssue[] = [];
-
-  if (unvisited.length > 0) {
-    cycleIssues.push({
-      code: "cycle_detected",
-      message: `Graph contains a cycle involving nodes: ${unvisited.join(", ")}`,
-      details: { unvisitedNodes: unvisited },
-    });
-    // 尽力排序：将仍未访问的节点放到末尾。
-    ordered.push(...unvisited);
-  }
-
-  return { ordered, cycleIssues };
 }

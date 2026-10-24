@@ -21,24 +21,10 @@ import type { Locale } from "./dictionaries";
  */
 export const COMMERCE_STRINGS = {
   apiConnections: { en: "API Connections", zh: "API 连接", ja: "API 接続" },
-  /** 密钥已保存的替换标记；服务端不回传明文，只回这个标记。 */
-  savedSecret: { en: "saved", zh: "已保存", ja: "保存済み" },
   clear: { en: "Clear", zh: "清除", ja: "クリア" },
   discoverModels: { en: "Fetch models", zh: "拉取模型", ja: "モデル取得" },
-  /** 连接探测三态：无法判定 / 通过 / 未通过。 */
+  /** 连接探测态：无法判定。 */
   stateUnknown: { en: "Unknown", zh: "未知", ja: "不明" },
-  stateConnected: { en: "Connected", zh: "已连接", ja: "接続済み" },
-  stateDisconnected: { en: "Disconnected", zh: "已断开", ja: "切断" },
-  saveFirstHint: {
-    en: "Save your changes before testing.",
-    zh: "请先保存修改再测试。",
-    ja: "テストの前に変更を保存してください。",
-  },
-  missingRequiredInputs: {
-    en: "Missing required inputs",
-    zh: "缺少必填项",
-    ja: "必須項目が未入力です",
-  },
   invalidInput: { en: "Invalid input", zh: "输入无效", ja: "入力が無効です" },
   /** 全局默认模型绑定：设置为默认的动作 / 已经是默认的状态。 */
   setDefault: { en: "Set default", zh: "设为默认", ja: "デフォルトに設定" },
@@ -58,7 +44,6 @@ export const COMMERCE_STRINGS = {
   currentTier: { en: "Plan", zh: "当前套餐", ja: "現在のプラン" },
   expiresAt: { en: "Expires", zh: "到期时间", ja: "有効期限" },
   neverExpires: { en: "Never", zh: "永不", ja: "無期限" },
-  planPrices: { en: "Monthly plans", zh: "月度套餐", ja: "月額プラン" },
   /** 套餐额度单位：积分 / 月。 */
   planCredits: { en: "credits / month", zh: "积分 / 月", ja: "クレジット / 月" },
   /** 价格与额度均为 0 的占位套餐卡：配置保留，只在展示上标为未开放。 */

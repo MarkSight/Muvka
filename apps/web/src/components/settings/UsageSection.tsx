@@ -12,7 +12,7 @@
  * 边界：本组件只读看板，不发起记账；记账在 `lib/server/usage.ts`（只追加）。
  */
 
-import { formatCost, formatTokens } from "@/components/agent/AgentChatPanel";
+import { formatCost, formatTokens } from "@/components/agent/AgentConversation";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
 import { commerceText } from "@/lib/i18n/commerce";

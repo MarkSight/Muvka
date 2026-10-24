@@ -32,13 +32,6 @@ export const PRODUCTION_SERVICE_FAMILIES = [
 /** `PRODUCTION_SERVICE_FAMILIES` 的取值。 */
 export type ProductionServiceFamily = (typeof PRODUCTION_SERVICE_FAMILIES)[number];
 
-/** MiniMax H3 云端可选时长，单位 ms（4–15 秒整秒）。 */
-const H3_CLOUD_DURATION_MS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((s) => s * 1000);
-/** Hailuo v1 旧声明只支持 6 秒与 10 秒，单位 ms。 */
-const HAILUO_V1_DURATION_MS = [6_000, 10_000];
-/** Volcengine Ark（Seedance 2.5）可选时长，单位 ms，4–30 秒整秒。 */
-const ARK_DURATION_MS = Array.from({ length: 27 }, (_, index) => (index + 4) * 1000);
-
 /** 一个服务族的官方契约基线；`resolveCapabilityProfile` 以它为上限做准入。 */
 interface ServiceBaseline {
   minDurationMs: number;
@@ -55,8 +48,6 @@ interface ServiceBaseline {
   promptStage: PromptStage;
   /** 官方支持的画幅字面量；顺序即界面展示顺序。 */
   aspectRatios: readonly string[];
-  /** 为 true 时表示这些模式/服务不得在新工作流图里新建，只为老项目的历史与 API 兼容保留。 */
-  legacyOnly?: boolean;
 }
 
 /** 各服务族精确匹配的 provider wire model id；不在名单里的模型不得借用该族基线。 */
@@ -119,7 +110,7 @@ const HAILUO_V1_BASELINE: ServiceBaseline = {
  * - 必须有明确的参考视频（要编辑或续写的源片）
  * - `durationSec` 必须是 -1（从源片自动识别），由 `vendorVideo.ts` 的
  *   `validateVendorVideoParams` 校验
- * - 这两个模式只在能力探针确认后才对外声明；未探针的账号拿到的是不含 edit/extend 的模式集
+ * - 基线照官方契约声明这两个模式；是否对外可用由准入阶段的 `implementedModes` 再收窄
  */
 const ARK_BASELINE: ServiceBaseline = {
   minDurationMs: 4000,
@@ -384,76 +375,6 @@ export function resolveCapabilityProfile(
 
   return { status: "available", profile, gaps: [], profileVersion: PRODUCTION_PROFILE_VERSION };
 }
-
-// ── Seedance 2.5 能力快照 ─────────────────────────────────────────────────────
-
-/**
- * 探测 Seedance 2.5（Volcengine Ark）账号得到的能力证据。账号首次配置时跑一次，之后定期刷新。
- * 未知或未探到的能力不对外声明为可用。
- */
-export interface SeedanceProbeEvidence {
-  /** 是否已用真实 API 调用成功探过这个账号。 */
-  accountProbed: boolean;
-  /** 探针确认可用的模式。 */
-  verifiedModes: readonly GenerationMode[];
-  /** 一次成功生成观测到的最大时长，单位秒。 */
-  maxObservedDurationSec?: number;
-}
-
-/**
- * 当前 Seedance 2.5 能力状态的快照：官方契约基线与账号探针确认结果的交集。调用方据此填
- * `implementedModes`，并收窄 `ResolveCapabilityProfileInput` 里的时长上限。
- * 返回可用模式、生效最大时长（ms）与基线参考上限，后四者直接来自 `ARK_BASELINE`。
- *
- * @param probe 该账号的最新探针证据
- */
-export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
-  modes: readonly GenerationMode[];
-  maxDurationMs: number;
-  maxImages: number;
-  maxVideos: number;
-  maxAudios: number;
-  maxTotalReferences: number;
-  editExtendAvailable: boolean;
-} {
-  // 常驻模式先放进去：text 与单帧模式属 Seedance 核心契约，不是可选特性。
-  const modes: GenerationMode[] = ["text", "first", "last", "first_last"];
-
-  // reference 同样常驻：图/视频/音频参考是 Seedance 2.5 的基本能力。
-  modes.push("reference");
-
-  // edit/extend 必须有探针确认——它们取决于具体 API 通道与账号权限。
-  const verifiedSet = new Set(probe.verifiedModes);
-  const editExtendAvailable =
-    probe.accountProbed && verifiedSet.has("edit") && verifiedSet.has("extend");
-  if (editExtendAvailable) {
-    modes.push("edit", "extend");
-  }
-
-  // 时长取探针观测到的最大值，并以基线契约（30 秒 / 30000 ms）为上限。
-  const maxDurationSec = Math.min(
-    probe.maxObservedDurationSec ?? ARK_BASELINE.maxDurationMs / 1000,
-    ARK_BASELINE.maxDurationMs / 1000,
-  );
-
-  return {
-    modes,
-    maxDurationMs: Math.round(maxDurationSec * 1000),
-    maxImages: ARK_BASELINE.maxImages,
-    maxVideos: ARK_BASELINE.maxVideos,
-    maxAudios: ARK_BASELINE.maxAudios,
-    maxTotalReferences: ARK_BASELINE.maxTotalReferences,
-    editExtendAvailable,
-  };
-}
-
-/** 各服务族的可选时长枚举，值单位 ms；本地族与云端 H3 共用同一套秒数。 */
-export const DURATION_MS_BY_SERVICE = {
-  minimax_h3_v2: H3_CLOUD_DURATION_MS,
-  minimax_video_v1: HAILUO_V1_DURATION_MS,
-  volcengine_ark: ARK_DURATION_MS,
-  comfyui_local: H3_CLOUD_DURATION_MS,
-} as const;
 
 // ── 创建页组合能力 profile（首页会话式生成与项目选择 D-018）────────────────────
 //

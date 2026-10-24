@@ -15,7 +15,7 @@ import { ModelKind } from "./enums.js";
  */
 
 /** 一份输入素材及其在本次生成中的角色。 */
-export const IntentMaterialSchema = z.object({
+const IntentMaterialSchema = z.object({
   role: SlotRole,
   /** 文件路径、URL，或 voice_text／voice_id 使用的字面文本。 */
   value: z.string(),
@@ -26,15 +26,15 @@ export const IntentMaterialSchema = z.object({
 export type IntentMaterial = z.infer<typeof IntentMaterialSchema>;
 
 /** 项目或集数希望遵循的目标美术风格。 */
-export const StyleTargetSchema = z.object({
+const StyleTargetSchema = z.object({
   domain: z.string(),
   descriptors: z.array(z.string()).default([]),
 });
 /** 目标风格的领域和描述词。 */
-export type StyleTarget = z.infer<typeof StyleTargetSchema>;
+type StyleTarget = z.infer<typeof StyleTargetSchema>;
 
 /** 用户明确选择的执行上限；模型能力更大时也不能擅自增加素材数量或音频输出。 */
-export const IntentRequestSchema = z
+const IntentRequestSchema = z
   .object({
     /** 每种素材角色允许实际使用的数量上限。 */
     maxByRole: z.record(z.number().int().nonnegative()).default({}),
@@ -45,7 +45,7 @@ export const IntentRequestSchema = z
   })
   .default({});
 /** 用户对素材数量和音频行为的约束。 */
-export type IntentRequest = z.infer<typeof IntentRequestSchema>;
+type IntentRequest = z.infer<typeof IntentRequestSchema>;
 
 /** 归一化生成请求；旧调用可省略新增的固定控制与方案关联字段。 */
 export const GenerationIntentSchema = z.object({

@@ -22,9 +22,6 @@ vi.mock("@/lib/theme/provider", () => ({
     resolved: "dark",
     themeId: "mal-dark",
     setMode: mocks.setMode,
-    theme: "dark",
-    setTheme: vi.fn(),
-    toggleTheme: vi.fn(),
   }),
 }));
 vi.mock("@tanstack/react-query", () => ({

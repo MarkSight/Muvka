@@ -10,7 +10,7 @@ import {
 const NonEmptyTextSchema = z.string().trim().min(1);
 
 /** 模型对原生音频输出的承诺；optional 与 none 的区别用于拒绝无声配置。 */
-export const GenerationAudioOutputPolicySchema = z.enum(["none", "optional", "always"]);
+const GenerationAudioOutputPolicySchema = z.enum(["none", "optional", "always"]);
 /** 模型声明的音频输出策略。 */
 export type GenerationAudioOutputPolicy = z.infer<typeof GenerationAudioOutputPolicySchema>;
 
@@ -45,7 +45,7 @@ export const GenerationAspectPolicySchema = z
   });
 
 /** 单种素材角色的数量与时长限制；min 和 max 共同描述必需性及容量。 */
-export const GenerationInputRoleCapabilitySchema = z
+const GenerationInputRoleCapabilitySchema = z
   .object({
     role: GenerationInputRoleSchema,
     /** 至少需要的素材数；默认 0 表示该角色可以省略。 */
@@ -61,7 +61,7 @@ export const GenerationInputRoleCapabilitySchema = z
     message: "input_role_min_exceeds_max",
   });
 
-export const GenerationResolutionDurationSchema = z
+const GenerationResolutionDurationSchema = z
   .object({
     resolution: NonEmptyTextSchema.max(32),
     /** 此分辨率允许的整数时长，单位为秒；请求须命中其中一项。 */
@@ -160,14 +160,14 @@ export const GenerationCapabilityProfileSchema = z
 export type GenerationCapabilityProfile = z.infer<typeof GenerationCapabilityProfileSchema>;
 
 /** 输入素材的已知时长；缺少时长时校验器不会臆测并拒绝输入。 */
-export const GenerationInputFactSchema = z
+const GenerationInputFactSchema = z
   .object({
     mediaVersionId: NonEmptyTextSchema.max(128),
     durationSec: z.number().nonnegative().optional(),
   })
   .strict();
 /** 按媒体版本关联时长元数据；它不负责解析或验证媒体文件。 */
-export type GenerationInputFact = z.infer<typeof GenerationInputFactSchema>;
+type GenerationInputFact = z.infer<typeof GenerationInputFactSchema>;
 
 /** 能力校验返回的稳定冲突码，供界面翻译并定位到字段。 */
 export const GenerationCapabilityConflictCodeSchema = z.enum([
@@ -190,9 +190,7 @@ export const GenerationCapabilityConflictCodeSchema = z.enum([
 /** 创作首页每次请求最多生成的输出数量；旧冻结配方仍由 recipe schema 读取。 */
 export const CREATION_GENERATION_OUTPUT_COUNT_MAX = 4;
 /** validator 返回并由界面翻译的冲突码联合。 */
-export type GenerationCapabilityConflictCode = z.infer<
-  typeof GenerationCapabilityConflictCodeSchema
->;
+type GenerationCapabilityConflictCode = z.infer<typeof GenerationCapabilityConflictCodeSchema>;
 
 /** 一条能力冲突及其输入路径和实际/允许值，保持可序列化供 UI 展示。 */
 export type GenerationCapabilityConflict = {
@@ -213,7 +211,7 @@ function conflict(
 }
 
 /** 按模式查找能力声明；未声明表示不支持，不作默认推断。 */
-export function findGenerationModeCapability(
+function findGenerationModeCapability(
   profile: GenerationCapabilityProfile,
   mode: CreationGenerationMode,
 ) {

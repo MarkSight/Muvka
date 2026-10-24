@@ -13,12 +13,12 @@
  * @see docs/designs/2026-09-11-api-billing-roles.md（D-005、D-007、D-008）
  */
 
+import { isLocalEdition } from "@/lib/deployment";
 import { type MuvkaDb, eq, projects, settings, users } from "@muvka/db";
 import { OpenAiImageRejectedError } from "@muvka/providers";
 import { newId, now } from "@muvka/shared";
 import { z } from "zod";
 import { ComfySubmissionError, submissionFailureReleasesReservation } from "./comfySubmissionError";
-import { isLocalEdition } from "./deployment";
 
 /** 订阅等级；与安全角色 `users.role`（admin/user）是两套概念。 */
 export const Tier = z.enum(["free", "plus", "pro", "ultra"]);

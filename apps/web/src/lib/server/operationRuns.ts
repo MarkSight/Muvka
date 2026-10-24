@@ -222,14 +222,6 @@ export const AdvanceNodeRunInputSchema = z
   .strict();
 export type AdvanceNodeRunInput = z.infer<typeof AdvanceNodeRunInputSchema>;
 
-/** 取运行摘要的输入。 */
-export const GetWorkflowRunSummaryInputSchema = z
-  .object({
-    runId: PlanIdSchema,
-  })
-  .strict();
-export type GetWorkflowRunSummaryInput = z.infer<typeof GetWorkflowRunSummaryInputSchema>;
-
 // ── 输出类型 ───────────────────────────────────────────────────────────────────
 
 /** 单个节点的运行状态。 */
@@ -259,22 +251,6 @@ export interface WorkflowRunState {
   createdAtMs: number;
   /** 运行最后更新时间戳，毫秒。 */
   updatedAtMs: number;
-}
-
-/** 运行摘要：不返回图，只给状态与计数。 */
-export interface WorkflowRunSummary {
-  runId: string;
-  status: RunStatus;
-  /** 由节点状态聚合出的结论，与 `status` 不是同一维度。 */
-  workflowStatus: "succeeded" | "partial_failed" | "failed" | "cancelled" | "waiting";
-  totalNodes: number;
-  succeededNodes: number;
-  failedNodes: number;
-  /** `ready` 与 `waiting_dependencies` 都算在这里。 */
-  waitingNodes: number;
-  runningNodes: number;
-  blockedNodes: number;
-  nodeStates: { nodeId: string; state: NodeRunState }[];
 }
 
 /** 一次推进的结果。 */
@@ -1123,90 +1099,6 @@ function advanceNodeRunInTransaction(
 }
 
 /**
- * 取一次工作流运行的聚合摘要。
- *
- * 返回运行状态、工作流级结论与各状态节点计数，不返回图本身，也不写任何数据。
- * 失败语义：运行不存在报 `not_found`；图快照缺失报 `operation_failed`（运行行在但事件丢了，
- * 属于数据不一致而不是调用方的问题）。
- * 说明：只按 `runId` 查询，没有 `projectId` 参数；调用方必须先自行确认该运行可被当前用户
- * 访问（路由层用 `requireProject` 做隔离）。
- */
-export function getWorkflowRunSummary(
-  db: MuvkaDb,
-  input: unknown,
-): DomainResult<WorkflowRunSummary> {
-  const parsed = GetWorkflowRunSummaryInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return domainFailure("invalid_input", "invalid getWorkflowRunSummary input", {
-      retryable: false,
-      details: { issues: parsed.error.issues.slice(0, 10).map((i) => i.message) },
-    });
-  }
-  const cmd = parsed.data;
-
-  const run = db.select().from(productionRuns).where(eq(productionRuns.id, cmd.runId)).get();
-  if (!run) return domainFailure("not_found", "workflow run not found");
-
-  const graph = readGraphSnapshot(db, cmd.runId);
-  if (!graph) {
-    return domainFailure("operation_failed", "workflow run graph snapshot not found");
-  }
-
-  const { nodeIds, edges } = graph;
-  const operationStates = loadNodeOperationStates(db, cmd.runId, nodeIds);
-  const computedStates = evaluateDagReadiness(nodeIds, edges, operationStates);
-  const leafIds = findLeafNodes(nodeIds, edges);
-  const workflowStatus = computeWorkflowStatus(computedStates, leafIds);
-
-  // 按状态计数；取消被计入 failed（对外表现为失败的一类）
-  let succeededNodes = 0;
-  let failedNodes = 0;
-  let waitingNodes = 0;
-  let runningNodes = 0;
-  let blockedNodes = 0;
-  const nodeStateEntries: { nodeId: string; state: NodeRunState }[] = [];
-
-  for (const nodeId of nodeIds) {
-    const state = computedStates.get(nodeId) ?? "waiting_dependencies";
-    nodeStateEntries.push({ nodeId, state });
-    switch (state) {
-      case "succeeded":
-        succeededNodes++;
-        break;
-      case "failed":
-      case "exhausted":
-        failedNodes++;
-        break;
-      case "waiting_dependencies":
-      case "ready":
-        waitingNodes++;
-        break;
-      case "running":
-        runningNodes++;
-        break;
-      case "blocked":
-        blockedNodes++;
-        break;
-      case "cancelled":
-        failedNodes++;
-        break;
-    }
-  }
-
-  return domainSuccess({
-    runId: cmd.runId,
-    status: run.status as RunStatus,
-    workflowStatus,
-    totalNodes: nodeIds.length,
-    succeededNodes,
-    failedNodes,
-    waitingNodes,
-    runningNodes,
-    blockedNodes,
-    nodeStates: nodeStateEntries,
-  });
-}
-/**
  * 在事务里启动工作流运行；业务逻辑见 {@link startWorkflowRunInTransaction}。
  *
  * 事务的写法：领域失败要回滚，但 `db.transaction` 不能靠返回值表达失败，所以先把失败结果存到
@@ -1265,51 +1157,10 @@ export function advanceNodeRun(
 // ── 原生音画追踪（E04） ────────────────────────────────────────────────────────────
 
 /**
- * 判断一个操作种类是否属于原生音画合并生成（H3 FL2VA/Ref2VA、Seedance 文本/参考等）。
- *
- * 原生音画操作一次产出同时含视频与音频，与遗留的拆分管线（TTS + 对口型 + 视频，各产出一种
- * 模态）相对。
- * `video.generate` 同时覆盖遗留的纯视频与新的原生音画，具体区分要靠部署绑定的能力快照和
- * 有没有音频参考素材；`null`/空值一律返回 `false`。
- */
-export function isNativeAudioVideoKind(kind: string | null | undefined): boolean {
-  if (!kind) return false;
-  switch (kind) {
-    case "video.generate.native":
-    case "video.generate":
-      // `video.generate` 既可能是遗留的纯视频，也可能是原生音画；
-      // 区分依据是部署绑定的能力快照与有没有音频参考素材。
-      return true;
-    case "audio.generate":
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
  * 判断一个任务类型名是否对应原生音画生成步骤，用于运行状态追踪与产物校验。
- * 入参是任务/步骤类型名（例如 `generate_media`、`repair_media`），与
- * {@link isNativeAudioVideoKind} 读的操作种类不是同一套词表。
+ * 入参是任务/步骤类型名（例如 `generate_media`、`repair_media`），与操作种类（operation kind）
+ * 不是同一套词表。
  */
 export function isNativeAudioVideoOperation(operationType: string): boolean {
   return operationType === "generate_media" || operationType === "repair_media";
-}
-
-/**
- * 判断一次运行是否有原生音画产物：只要有任一已成功的叶子操作属于原生音画生成即为真。
- *
- * 下游（compose、deliver）据此决定产物是否已自带音轨、还需不需要单独处理音频。
- * 只看 `succeeded` 的操作；没有成功操作时返回 `false`。
- */
-export function computeRunHasNativeAudioVideo(
-  operationStates: Map<string, { state: string; attempt: number } | null>,
-  operationKinds: Map<string, string>,
-): boolean {
-  for (const [nodeId, op] of operationStates) {
-    if (!op || op.state !== "succeeded") continue;
-    const kind = operationKinds.get(nodeId);
-    if (kind && isNativeAudioVideoKind(kind)) return true;
-  }
-  return false;
 }

@@ -33,9 +33,9 @@ export const AssetFeatureCardSchema = z
 export type AssetFeatureCard = z.infer<typeof AssetFeatureCardSchema>;
 
 /** structured 中允许的来源值；未识别旧值由补全逻辑回退到 imported。 */
-export const AssetProvenanceSchema = z.enum(["imported", "synthesized"]);
+const AssetProvenanceSchema = z.enum(["imported", "synthesized"]);
 /** `imported` 表示已有外部资产，`synthesized` 表示由本产品生成流程创建。 */
-export type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
+type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
 
 /**
  * 遗留资产的 structured 内容保持开放。
@@ -46,7 +46,7 @@ export const AssetStructuredSchema = z.record(z.unknown()).default({});
 export type AssetStructured = z.infer<typeof AssetStructuredSchema>;
 
 /** 可为资产视觉规格提供持久事实的来源类别；新增类别须能稳定定位并计算内容哈希。 */
-export const AssetVisualSourceTypeSchema = z.enum([
+const AssetVisualSourceTypeSchema = z.enum([
   "story_setting",
   "character_setting",
   "world_setting",
@@ -140,7 +140,7 @@ const clampedVisualListFields = [
 ] as const;
 
 /** 一次截断的报告：字段路径、模型给的原条数、保留条数。 */
-export interface TruncatedVisualList {
+interface TruncatedVisualList {
   path: string;
   originalCount: number;
   keptCount: number;
@@ -196,7 +196,7 @@ export const SceneVisualSpecSchema = z
   .strict();
 
 /** 道具的外观、归属角色及交互约束。 */
-export const PropVisualSpecSchema = z
+const PropVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
     kind: z.literal("prop"),
@@ -277,7 +277,7 @@ export const AssetVisualSpecSchema = z
 export type AssetVisualSpec = z.infer<typeof AssetVisualSpecSchema>;
 
 /** 读取规格时区分缺失、格式错误和未来版本，调用方可据此选择安全降级。 */
-export type AssetVisualSpecReadResult =
+type AssetVisualSpecReadResult =
   | { status: "available"; value: AssetVisualSpec }
   | { status: "unavailable"; reason: "missing" | "invalid" | "unsupported_version" };
 
@@ -338,7 +338,7 @@ export function withAssetProvenance(
  * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
  * 持久化资产的共享结构，供资产、生成与媒体工作流复用。
  */
-export const AssetSchema = z.object({
+const AssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   type: AssetType,
@@ -367,7 +367,7 @@ export const AssetSchema = z.object({
 export type Asset = z.infer<typeof AssetSchema>;
 
 /** 角色设定板确认判定的最小输入，数据库行与共享 schema 都满足。 */
-export type CharacterSheetState = {
+type CharacterSheetState = {
   type: string;
   generatedImagePath: string | null;
   referenceImagePath: string | null;
@@ -396,7 +396,7 @@ export function isCharacterSheetUnconfirmed(asset: CharacterSheetState): boolean
  * 基础资产的变体，例如更换服装、受伤状态或夜间版本。
  * 变体独立保存提示词、参考图和生成结果，以便跨分镜保持角色与镜头连续性。
  */
-export const DerivedAssetSchema = z.object({
+const DerivedAssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   baseAssetId: z.string(),
@@ -418,7 +418,7 @@ export type DerivedAsset = z.infer<typeof DerivedAssetSchema>;
  * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
  * 已保存的图片工作流运行：参考图、提示词、模型与风格生成一张图片。
  */
-export const ImageFlowSchema = z.object({
+const ImageFlowSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   name: z.string().default(""),
@@ -437,4 +437,4 @@ export const ImageFlowSchema = z.object({
   createdAt: z.number(),
 });
 /** 图片生成配置与可空结果路径；尚未生成时 resultImagePath 为 null。 */
-export type ImageFlow = z.infer<typeof ImageFlowSchema>;
+type ImageFlow = z.infer<typeof ImageFlowSchema>;

@@ -18,8 +18,8 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { normalizedAccountName } from "./accountName";
 export { normalizedAccountName } from "./accountName";
+import { isLocalEdition } from "@/lib/deployment";
 import { serverContext } from "./context";
-import { isLocalEdition } from "./deployment";
 
 const COOKIE = "mal_uid";
 /** 会话有效期，单位秒（7 天）；`maxAge` 与 `expires` 都用它。 */

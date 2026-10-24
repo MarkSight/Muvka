@@ -1,4 +1,3 @@
-export * from "./registry.js";
 export * from "./baseUrl.js";
 export * from "./builtin.js";
 export * from "./specialize.js";
@@ -9,7 +8,6 @@ export * from "./asyncJob.js";
 export * from "./openaiImage.js";
 export * from "./tts.js";
 export * from "./project.js";
-export * from "./fit.js";
 export * from "./contractFromModel.js";
 export * from "./comfy.js";
 export * from "./voiceMatch.js";

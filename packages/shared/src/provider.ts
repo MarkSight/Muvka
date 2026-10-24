@@ -36,7 +36,7 @@ export const TransportKind = z.enum([
 export type TransportKind = z.infer<typeof TransportKind>;
 
 /** 传输策略发起 HTTP 请求时使用的路径与认证头映射。 */
-export const EndpointsSchema = z.object({
+const EndpointsSchema = z.object({
   baseUrl: z.string().default(""),
   submitPath: z.string().default(""),
   pollPath: z.string().default(""),
@@ -155,7 +155,7 @@ export const ModelDefSchema = z.discriminatedUnion("kind", [
 ]);
 // 运行时 schema 会补 supportsVision=false；公共声明类型仍允许省略，以兼容已有 provider 定义。
 /** provider 定义中可声明的文本模型输入类型，保留历史省略 supportsVision 的兼容性。 */
-export type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVision"> & {
+type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVision"> & {
   supportsVision?: boolean;
 };
 /** provider 定义允许的模型联合类型。 */
@@ -340,7 +340,7 @@ export const ProviderConfigSchema = z.object({
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
 /** 将能力槽位绑定到具体 provider 与模型。 */
-export const ModelBindingSchema = z.object({
+const ModelBindingSchema = z.object({
   id: z.string(),
   /** null 表示全局绑定；非 null 时仅覆盖指定项目。 */
   projectId: z.string().nullable().default(null),
@@ -351,10 +351,10 @@ export const ModelBindingSchema = z.object({
   modelName: z.string(),
 });
 /** 能力槽位绑定记录；`projectId` 为 null 时是全局绑定，非 null 只覆盖指定项目。 */
-export type ModelBinding = z.infer<typeof ModelBindingSchema>;
+type ModelBinding = z.infer<typeof ModelBindingSchema>;
 
 /** 已登记的 ComfyUI API workflow 文件；允许同一 provider 保存多个文件。 */
-export const ComfyApiFileSchema = z.object({
+const ComfyApiFileSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
   /** 此 workflow 处理的模型类别。 */
@@ -365,7 +365,7 @@ export const ComfyApiFileSchema = z.object({
   createdAt: z.number(),
 });
 /** 用户登记的 ComfyUI API workflow 文件；`json` 是导出原文，登记后不改写。 */
-export type ComfyApiFile = z.infer<typeof ComfyApiFileSchema>;
+type ComfyApiFile = z.infer<typeof ComfyApiFileSchema>;
 
 /**
  * 存储在 settings 表中的全局 Agent 编排配置。

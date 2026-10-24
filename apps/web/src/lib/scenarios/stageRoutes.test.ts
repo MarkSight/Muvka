@@ -32,7 +32,6 @@ describe("scenario stage route policy", () => {
           labelKey: "promoBatch",
           icon: "layers",
           defaultPanel: false,
-          renderMode: "builtin",
           countKey: "tasks",
         }),
         expect.objectContaining({
@@ -40,7 +39,6 @@ describe("scenario stage route policy", () => {
           labelKey: "delivery",
           icon: "package-check",
           defaultPanel: false,
-          renderMode: "builtin",
         }),
       ]),
     );

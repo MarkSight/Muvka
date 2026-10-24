@@ -15,9 +15,9 @@ export const PromptTargetKind = z.enum([
 export type PromptTargetKind = z.infer<typeof PromptTargetKind>;
 
 /** 当前生成请求的写入方式：`generate` 用于目标还没提示词，`regenerate` 用于覆盖已有提示词。 */
-export const PromptGenerationMode = z.enum(["generate", "regenerate"]);
+const PromptGenerationMode = z.enum(["generate", "regenerate"]);
 /** 由调用入口按目标当前是否已有提示词选定。 */
-export type PromptGenerationMode = z.infer<typeof PromptGenerationMode>;
+type PromptGenerationMode = z.infer<typeof PromptGenerationMode>;
 
 /** 依赖项对提示词生成的约束强度。 */
 export const PromptDependencyRequirement = z.enum([
@@ -44,7 +44,7 @@ export const PromptDependencyConsumption = z.enum([
 export type PromptDependencyConsumption = z.infer<typeof PromptDependencyConsumption>;
 
 /** 生成提示词时冻结的一项输入依赖及其审计摘要。 */
-export const PromptDependencyNodeSchema = z.object({
+const PromptDependencyNodeSchema = z.object({
   /** 稳定节点标识，供收据引用。 */
   id: z.string(),
   /** 依赖数据的来源标识。 */
@@ -67,7 +67,7 @@ export const PromptDependencyNodeSchema = z.object({
 export type PromptDependencyNode = z.infer<typeof PromptDependencyNodeSchema>;
 
 /** 一项依赖在生成结果中的消费证据。 */
-export const PromptDependencyReceiptSchema = z.object({
+const PromptDependencyReceiptSchema = z.object({
   /** 对应 PromptDependencyNode 的 id。 */
   nodeId: z.string(),
   consumption: z.array(PromptDependencyConsumption).min(1),
@@ -78,7 +78,7 @@ export const PromptDependencyReceiptSchema = z.object({
 export type PromptDependencyReceipt = z.infer<typeof PromptDependencyReceiptSchema>;
 
 /** 一次生成所依据的完整依赖快照及其整体指纹。 */
-export const PromptDependencyManifestSchema = z.object({
+const PromptDependencyManifestSchema = z.object({
   /** manifest 结构版本，固定为 1；改结构时递增，读取方按版本分支。 */
   version: z.literal(1),
   target: z.object({
@@ -120,4 +120,4 @@ export const GenerateObjectPromptInputSchema = z.object({
   translateTo: z.enum(["en", "zh"]).nullable().default(null),
 });
 /** 通过生成请求 schema 校验并补齐默认值后的输入。 */
-export type GenerateObjectPromptInput = z.infer<typeof GenerateObjectPromptInputSchema>;
+type GenerateObjectPromptInput = z.infer<typeof GenerateObjectPromptInputSchema>;

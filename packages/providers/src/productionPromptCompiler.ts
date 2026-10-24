@@ -179,10 +179,6 @@ const IMAGE_ROLES = new Set([
   "last_frame",
 ]);
 
-function contentType(material: MaterialRef): "image" | "video" | "audio" | "text" {
-  return material.modality;
-}
-
 /**
  * 素材 → vendor provider 角色的映射。首帧/末帧按语义角色优先判定（与模态无关），
  * 其余按模态落到 `reference_audio`/`reference_video`/`reference_image`；文字素材也会落到

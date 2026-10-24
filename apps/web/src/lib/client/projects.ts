@@ -7,7 +7,6 @@
  * 相关决定见 `docs/designs/2026-09-13-首页规范与owner回归.md`（D-007、D-008、D-016）。
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
@@ -164,13 +163,6 @@ export function projectEntryHref(projectId: string, projectType: string): string
       ? scenario.entryStageId
       : DEFAULT_ENTRY_STAGE_ID;
   return `/p/${encodeURIComponent(projectId)}/${encodeURIComponent(stage)}`;
-}
-
-// ── React hook 订阅 ──────────────────────────────────────────────────────────
-
-/** 订阅项目列表；key 固定为 `projectSummariesKey`，与 `invalidateProjectSummaries` 对应。 */
-export function useProjectSummaries() {
-  return useQuery(projectSummariesQueryOptions());
 }
 
 // ── mutation 失效 ────────────────────────────────────────────────────────────

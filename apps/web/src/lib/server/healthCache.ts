@@ -133,16 +133,6 @@ function cacheKey(def: ProviderDef, config: ProviderConfig): string {
   return `${def.id}:${JSON.stringify(config.inputValues ?? {})}`;
 }
 
-/** 探测一次连接状态并等结果（2.5s 超时，走 TTL 缓存）；状态灯走的是不等待的 {@link cachedConnectionSnapshot}。 */
-export function cachedCheckConnection(
-  def: ProviderDef,
-  config: ProviderConfig,
-): Promise<ConnectionStatus> {
-  return sharedHealthCache.get(cacheKey(def, config), () =>
-    checkConnection(def, config, undefined, Number(process.env.MUVKA_HEALTH_TIMEOUT_MS ?? 2500)),
-  );
-}
-
 /**
  * 同步拿一份连接状态快照：命中缓存直接返回，否则先返回占位（首次）或旧值（有过结果）并在后台刷新。
  * 状态灯走这条路径，页面渲染不被探测拖住。

@@ -1,8 +1,8 @@
 /**
  * 单行分镜的原地编辑入口，分镜表格里改一行就发一次请求。
  *
- * 边界：写入委托 `lib/server/storyboardWrite.ts` 的 `applyStoryboardEdit`——本层只做归属检查与旧字段名
- * 归一，不校验各字段取值域。
+ * 边界：写入委托 `lib/server/storyboardWrite.ts` 的 `applyStoryboardEdit`——本层只做归属检查，
+ * 不校验各字段取值域。
  * 鉴权与隔离：`requireProject`；`applyStoryboardEdit` 按 `projectId` + `storyboardId` 复查，跨项目按
  * 「分镜不存在」处理。
  */
@@ -38,16 +38,8 @@ export async function PATCH(req: Request, ctx: Params) {
       { status: 400 },
     );
 
-  // 旧拼写的字段名在这里归一到规范名：只在调用方没给新名时才回填，让 applyStoryboardEdit 只需处理一种写法。
-  const patch = {
-    ...parsed.data,
-    ...("associateAssetsIds" in parsed.data && !("associatedAssetsIds" in parsed.data)
-      ? { associatedAssetsIds: parsed.data.associateAssetsIds }
-      : {}),
-  };
-
   const { db } = serverContext();
-  const result = applyStoryboardEdit(db, projectId, storyboardId, patch);
+  const result = applyStoryboardEdit(db, projectId, storyboardId, parsed.data);
   if ("error" in result) {
     const notFound = result.error === "Storyboard not found";
     return NextResponse.json(

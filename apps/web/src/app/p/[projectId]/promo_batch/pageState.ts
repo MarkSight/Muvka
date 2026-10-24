@@ -24,7 +24,7 @@ export interface PromoTaskRow {
 }
 
 /** 本页的五个渲染状态；同一时刻只有一个，`ready` 才渲染控制台正文。 */
-export type PromoBatchPageState = "loading" | "empty" | "error" | "permission_denied" | "ready";
+type PromoBatchPageState = "loading" | "empty" | "error" | "permission_denied" | "ready";
 
 /**
  * 由加载标记、任务条数与错误折算页面状态。

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +34,9 @@ let dataDir = "";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.currentUserId.mockResolvedValue("usr_1");
-  dataDir = mkdtempSync(join(tmpdir(), "media-versions-"));
+  // macOS 上 tmpdir() 呈 /var/... 而路由的允许根取 realpath（/private/var/...），未解析的
+  // Data Root 会让遏制判定误 403；创建时统一解析成同一形态。
+  dataDir = realpathSync(mkdtempSync(join(tmpdir(), "media-versions-")));
   process.env.MUVKA_DATA_DIR = dataDir;
 });
 

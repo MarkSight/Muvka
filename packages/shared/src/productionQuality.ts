@@ -14,7 +14,7 @@ import type { ProductionResult } from "./creativePlan.js";
  */
 
 /** 质量检查只能通过、失败或因证据不足而不确定。 */
-export const QualityVerdictSchema = z.enum(["pass", "fail", "uncertain"]);
+const QualityVerdictSchema = z.enum(["pass", "fail", "uncertain"]);
 /** 质量检查的最终判定；uncertain 不等于 pass。 */
 export type QualityVerdict = z.infer<typeof QualityVerdictSchema>;
 
@@ -30,7 +30,7 @@ export const QualityCheckKindSchema = z.enum([
 export type QualityCheckKind = z.infer<typeof QualityCheckKindSchema>;
 
 /** 质量检查使用的媒体时间区间；结束时间不得早于开始时间。 */
-export const QualityTimeRangeSchema = z
+const QualityTimeRangeSchema = z
   .object({
     /** 区间起点，单位 ms。 */
     startMs: z.number().int().nonnegative(),
@@ -40,7 +40,7 @@ export const QualityTimeRangeSchema = z
   .strict()
   .refine(({ startMs, endMs }) => endMs >= startMs, { message: "timeRange end before start" });
 /** 按毫秒表示的媒体时间范围。 */
-export type QualityTimeRange = z.infer<typeof QualityTimeRangeSchema>;
+type QualityTimeRange = z.infer<typeof QualityTimeRangeSchema>;
 
 /** 与具体候选媒体、计划、策略和检查器版本绑定的质量证据。 */
 export const QualityEvidenceSchema = z
@@ -132,7 +132,7 @@ export function canGatePassOnEvidence(options: {
 // ── 修复提案：单次、具体且可审计的生产决策 ──────────────────────────────────
 
 /** 修复提案可作用的计划、素材或生成结果类别。 */
-export const RepairChangeTargetSchema = z.enum([
+const RepairChangeTargetSchema = z.enum([
   "plan",
   "anchor",
   "materials",

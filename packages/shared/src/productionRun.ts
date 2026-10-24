@@ -33,22 +33,18 @@ export const RunStatusSchema = z.enum([
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
 /** 运行开始时选择的执行交互方式。 */
-export const ExecutionModeSchema = z.enum(["auto", "preview", "interactive"]);
+const ExecutionModeSchema = z.enum(["auto", "preview", "interactive"]);
 /** 自动、预览或交互执行方式。 */
-export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
+type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
 
 /** 固定运行引用的计划修订，防止运行隐式跟随后续计划变更。 */
-export const RunRefSchema = z
-  .object({ planId: PlanIdSchema, revision: NonNegativeIntSchema })
-  .strict();
-/** 指向特定计划修订，避免运行隐式跟随计划后续修改。 */
-export type RunRef = z.infer<typeof RunRefSchema>;
+const RunRefSchema = z.object({ planId: PlanIdSchema, revision: NonNegativeIntSchema }).strict();
 
 /**
  * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
  * 生产首页（I）与 Agent（C）共享的运行读取模型。
  */
-export const RunViewSchema = z
+const RunViewSchema = z
   .object({
     runId: PlanIdSchema,
     projectId: PlanIdSchema,
@@ -95,7 +91,7 @@ export const OperationTypeSchema = z.enum([
 export type OperationType = z.infer<typeof OperationTypeSchema>;
 
 /** 逻辑操作身份由运行、计划修订、目标、操作类型和输入哈希共同组成。 */
-export const OperationKeySpec = z
+const OperationKeySpec = z
   .object({
     runId: PlanIdSchema,
     planRevision: NonNegativeIntSchema,
@@ -123,7 +119,7 @@ export function operationInputHash(
 }
 
 /** 单次操作尝试的登记、排队、运行和终态。 */
-export const OperationAttemptStateSchema = z.enum([
+const OperationAttemptStateSchema = z.enum([
   "registered",
   "queued",
   "running",
@@ -137,7 +133,7 @@ export type OperationAttemptState = z.infer<typeof OperationAttemptStateSchema>;
 /**
  * 同一 operationKey 下可有多次尝试；taskId 和 jobId 属于尝试，不属于逻辑操作。
  */
-export const OperationRecordSchema = z
+const OperationRecordSchema = z
   .object({
     operationKey: z.string().min(1),
     attempt: PositiveIntSchema,
@@ -156,7 +152,7 @@ export const OperationRecordSchema = z
 export type OperationRecord = z.infer<typeof OperationRecordSchema>;
 
 /** 判断重复操作时复用已成功结果、开启新尝试或返回冲突。 */
-export type OperationIdempotency =
+type OperationIdempotency =
   | { action: "reuse"; record: OperationRecord }
   | { action: "new_attempt"; reason: "no_record" | "previous_failed" | "user_regenerate" }
   | { action: "conflict"; reason: "input_mismatch" | "in_flight" };
@@ -259,7 +255,7 @@ export type RunEvent = z.infer<typeof RunEventSchema>;
 // ── 创作决策：与工具批准和预算凭证分开 ──────────────────────────────────────
 
 /** 运行需要用户回答的创作决策类别。 */
-export const DecisionKindSchema = z.enum([
+const DecisionKindSchema = z.enum([
   "direction",
   "fact_revision",
   "preview_approval",
@@ -267,8 +263,6 @@ export const DecisionKindSchema = z.enum([
   "voice",
   "scope_change",
 ]);
-/** 创作决策类别。 */
-export type DecisionKind = z.infer<typeof DecisionKindSchema>;
 
 /** 用户对一项创作决策的追加回答。 */
 export const DecisionAnswerSchema = z
@@ -345,18 +339,16 @@ export function applyDecisionAnswer(input: {
 // ── 预算凭证：金额只追加，纠正项引用原凭证 ──────────────────────────────────
 
 /** 预算账本记录的授权、预留、实扣、释放或纠正类别。 */
-export const BudgetEventTypeSchema = z.enum([
+const BudgetEventTypeSchema = z.enum([
   "authorization",
   "reservation",
   "actual",
   "release",
   "correction",
 ]);
-/** 预算凭证类别。 */
-export type BudgetEventType = z.infer<typeof BudgetEventTypeSchema>;
 
 /** 货币最小单位的非负整数，或明确字符串 `unknown`；未知金额不能当作 0。 */
-export const BudgetAmountSchema = z.union([z.number().int().nonnegative(), z.literal("unknown")]);
+const BudgetAmountSchema = z.union([z.number().int().nonnegative(), z.literal("unknown")]);
 /** 货币最小单位的非负整数，或明确的 unknown。 */
 export type BudgetAmount = z.infer<typeof BudgetAmountSchema>;
 
@@ -662,7 +654,7 @@ export const StartProductionRunInputSchema = z
 export type StartProductionRunInput = z.infer<typeof StartProductionRunInputSchema>;
 
 /** 回答决策时携带展示快照哈希，以拒绝过期页面提交。 */
-export const ResolveRunDecisionInputSchema = z
+const ResolveRunDecisionInputSchema = z
   .object({
     runId: PlanIdSchema,
     decisionId: PlanIdSchema,
@@ -686,20 +678,16 @@ export const ControlRunInputSchema = z
 export type ControlRunInput = z.infer<typeof ControlRunInputSchema>;
 
 /** 为运行关联计划提交一个新修订补丁。 */
-export const ProposeRevisionInputSchema = z
+const ProposeRevisionInputSchema = z
   .object({
     runId: PlanIdSchema,
     patch: PlanPatchSchema,
     actor: z.string().min(1).max(200),
   })
   .strict();
-/** 已校验的计划修订提案命令。 */
-export type ProposeRevisionInput = z.infer<typeof ProposeRevisionInputSchema>;
 
 /** 读取指定运行的命令输入。 */
-export const ReadRunInputSchema = z.object({ runId: PlanIdSchema }).strict();
-/** 已校验的运行读取命令。 */
-export type ReadRunInput = z.infer<typeof ReadRunInputSchema>;
+const ReadRunInputSchema = z.object({ runId: PlanIdSchema }).strict();
 
 const RUN_COMMAND_SCHEMAS = {
   start: StartProductionRunInputSchema,

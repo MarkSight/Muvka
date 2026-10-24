@@ -5,9 +5,7 @@ import {
   FEEDBACK_MAX_VISIBLE,
   useFeedbackStore,
 } from "./feedbackStore";
-import { transitionStaging } from "./stagingBuffer";
 import { useStatusAnnouncerStore } from "./statusAnnouncerStore";
-import { registerUndoAction, resetUndoRegistry, runUndoAction } from "./undoRegistry";
 
 describe("feedback primitives", () => {
   beforeEach(() => {
@@ -15,7 +13,6 @@ describe("feedback primitives", () => {
     vi.setSystemTime(1_000);
     useFeedbackStore.getState().reset();
     useStatusAnnouncerStore.getState().reset();
-    resetUndoRegistry();
   });
 
   it("enforces visible and queued capacity, counts drops, and promotes with a fresh expiry", () => {
@@ -77,44 +74,5 @@ describe("feedback primitives", () => {
     announcer.announce("   ");
     expect(useStatusAnnouncerStore.getState().nonce).toBe(firstNonce + 1);
     expect(() => announcer.announce("x", "loud" as never)).toThrow(TypeError);
-  });
-
-  it("enforces staging terminal transitions", () => {
-    expect(transitionStaging("staged", "accept")).toBe("accepted");
-    expect(transitionStaging("staged", "keepOnly")).toBe("keptOnly");
-    expect(transitionStaging("staged", "discard")).toBe("discarded");
-    expect(() => transitionStaging("accepted", "discard")).toThrow();
-  });
-
-  it("registers, consumes, expires, and contains undo commands", async () => {
-    const execute = vi.fn(async () => ({ ok: true as const }));
-    registerUndoAction({ id: "one", scope: "test", label: "Undo", execute });
-    expect(await runUndoAction("missing")).toEqual({ ok: false, reason: "not_found" });
-    expect(await runUndoAction("one")).toEqual({ ok: true });
-    expect(await runUndoAction("one")).toEqual({ ok: false, reason: "not_found" });
-    expect(execute).toHaveBeenCalledTimes(1);
-
-    registerUndoAction({ id: "expired", scope: "test", label: "Undo", execute, expiresAt: 2_000 });
-    vi.setSystemTime(3_000);
-    expect(await runUndoAction("expired")).toEqual({ ok: false, reason: "expired" });
-    expect(() =>
-      registerUndoAction({ id: "duplicate", scope: "test", label: "Undo", execute }),
-    ).not.toThrow();
-    expect(() =>
-      registerUndoAction({ id: "duplicate", scope: "test", label: "Undo", execute }),
-    ).toThrow();
-    expect(() =>
-      registerUndoAction({ id: "past", scope: "test", label: "Undo", execute, expiresAt: 999 }),
-    ).toThrow();
-
-    registerUndoAction({
-      id: "throws",
-      scope: "test",
-      label: "Undo",
-      execute: async () => {
-        throw new Error("business failure");
-      },
-    });
-    expect(await runUndoAction("throws")).toEqual({ ok: false, reason: "execute_threw" });
   });
 });

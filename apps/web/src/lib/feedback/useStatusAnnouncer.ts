@@ -5,8 +5,6 @@
  *
  * 不变量：`mounted` 为 false 时 `announce` 抛 `Error("announcer:not_mounted")`——播报没人渲染就是
  * 静默丢失，宁可让调用点当场失败。
- * 被 `apps/web/src/components/feedback/feedbackUndoComposition.test.tsx` 按源码文本扫描：
- * `Error("announcer:not_mounted")` 这个调用字面必须保留。
  */
 
 import { useStatusAnnouncerStore } from "./statusAnnouncerStore";

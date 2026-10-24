@@ -619,9 +619,3 @@ export function workflowAnchorDescription(
       return fallback;
   }
 }
-
-/** 把任意输入（路由请求体、旧持久化值）过一遍 `WorkflowSessionSchema`，不通过就返回空会话。 */
-export function normalizeWorkflowSession(input: unknown): WorkflowSession {
-  const parsed = WorkflowSessionSchema.safeParse(input);
-  return parsed.success ? parsed.data : emptySession();
-}

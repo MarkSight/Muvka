@@ -73,7 +73,6 @@ export function resolveStoryboardAssetRefs(
     row.assetRefs,
     row.assetIds,
     row.relatedAssetIds,
-    row.associateAssetsIds,
     row.associatedAssetsIds,
     row.assets,
   ]) {

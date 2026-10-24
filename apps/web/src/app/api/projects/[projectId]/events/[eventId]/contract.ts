@@ -21,6 +21,3 @@ export const PatchBody = z.object({
   adaptationValue: z.number().min(0).max(10).optional(),
   notes: z.string().optional(),
 });
-
-/** {@link PatchBody} 的推断类型，供命令层的 `ChapterEventPatchInput` 收口。 */
-export type EventPatchInput = z.infer<typeof PatchBody>;

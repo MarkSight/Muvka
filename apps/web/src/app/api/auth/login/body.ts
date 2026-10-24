@@ -11,6 +11,3 @@ export const loginBody = z.object({
   name: z.string().trim().min(1).max(128),
   password: z.string().min(4).max(1024),
 });
-
-/** 经 `loginBody` 校验的登录请求体。 */
-export type LoginBody = z.infer<typeof loginBody>;

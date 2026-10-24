@@ -5,7 +5,6 @@
  * 只读事件行，不写库；过期判断用调用方传入的 `now`（epoch ms），便于同一事务内共享一个时间点。
  * 事件按 `createdAt` 升序、同毫秒再按 id 排序，保证同一批事件在任何调用点得到同一结论。
  */
-import type { approvalEvents } from "./schema.js";
 
 /** 审批事件的合法状态；与 `schema.ts` 的 `approval_events_status_check`、`legacySchema.ts` 的建表 CHECK 保持一致。 */
 export const APPROVAL_EVENT_STATUSES = [
@@ -19,11 +18,9 @@ export const APPROVAL_EVENT_STATUSES = [
 /** 单条审批事件的状态。 */
 export type ApprovalEventStatus = (typeof APPROVAL_EVENT_STATUSES)[number];
 /** 聚合结果比单条事件多一个 `missing`：该 requestId 在库里一行事件都没有。 */
-export type ApprovalAggregateStatus = ApprovalEventStatus | "missing";
-/** `approval_events` 表的整行类型。 */
-export type ApprovalEventRow = typeof approvalEvents.$inferSelect;
+type ApprovalAggregateStatus = ApprovalEventStatus | "missing";
 /** 聚合只需要这几个字段，调用方与测试可以传轻量对象。 */
-export interface ApprovalEventForAggregation {
+interface ApprovalEventForAggregation {
   id: string;
   requestId: string;
   /** 用 `string` 而不是联合类型，兼容从 SQLite 原样读回的裸值。 */
@@ -35,7 +32,7 @@ export interface ApprovalEventForAggregation {
 }
 
 /** 一次审批请求的聚合结论。 */
-export interface ApprovalAggregate {
+interface ApprovalAggregate {
   /** 终态，或 `missing`（没有任何事件行）。 */
   status: ApprovalAggregateStatus;
   /** 事件所属请求 id；`missing` 时为 null。 */

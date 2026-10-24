@@ -13,7 +13,6 @@
  *   1. `applyTheme` 是唯一写 DOM 的地方，且必须同时改 `<html>` 的 class、`data-theme`
  *      （`mal-dark`/`mal-light`）与 `color-scheme` 三处——CSS 变量与原生控件配色各认其中一部分。
  *   2. `mode === "system"` 时监听 `prefers-color-scheme` 变化并重解析，其余模式不监听。
- * 遗留：`Theme`、`theme`、`setTheme`、`toggleTheme` 保留给既有调用方，替代物与移除条件见各自标注。
  */
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
@@ -25,10 +24,7 @@ import {
   themeIdFor,
 } from "./themes";
 
-/** @deprecated 改用 `ResolvedTheme`；`useTheme` 的兼容成员清空后一起删除。 */
-export type Theme = ResolvedTheme;
-
-/** context 值；前四项是当前契约，后三项是兼容成员。 */
+/** context 值；当前契约四项。 */
 interface ThemeValue {
   /** 用户持久化的选择："system" | "dark" | "light"。 */
   mode: ThemeMode;
@@ -37,12 +33,6 @@ interface ThemeValue {
   /** `resolved` 对应的注册主题 id（如 "mal-dark"），写进 `data-theme`。 */
   themeId: string;
   setMode: (mode: ThemeMode) => void;
-  /** @deprecated 改用 `resolved`。 */
-  theme: Theme;
-  /** @deprecated 改用 `setMode`；只接受 "dark" | "light"。 */
-  setTheme: (theme: Theme) => void;
-  /** @deprecated 改用 `setMode`；只在暗亮之间切换。 */
-  toggleTheme: () => void;
 }
 
 /** 默认值是「深色 + 空函数」：脱离 Provider 使用不抛错，只是改了不生效。 */
@@ -51,9 +41,6 @@ const ThemeContext = createContext<ThemeValue>({
   resolved: "dark",
   themeId: themeIdFor("dark"),
   setMode: () => {},
-  theme: "dark",
-  setTheme: () => {},
-  toggleTheme: () => {},
 });
 
 /** 取 `prefers-color-scheme: dark` 媒体查询；没有 `window` 或浏览器不支持 `matchMedia` 时返回 null。 */
@@ -119,19 +106,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     applyTheme(nextResolved);
   }, []);
 
-  /** 兼容成员：把 `setTheme` 的调用转成 `setMode`（只接受暗/亮）。 */
-  const setTheme = useCallback(
-    (next: Theme) => {
-      setMode(next);
-    },
-    [setMode],
-  );
-
-  /** 兼容成员：只在暗/亮之间切换，不会切到 `system`。 */
-  const toggleTheme = useCallback(() => {
-    setMode(resolved === "dark" ? "light" : "dark");
-  }, [resolved, setMode]);
-
   return (
     <ThemeContext.Provider
       value={{
@@ -139,9 +113,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         resolved,
         themeId: themeIdFor(resolved),
         setMode,
-        theme: resolved,
-        setTheme,
-        toggleTheme,
       }}
     >
       {children}

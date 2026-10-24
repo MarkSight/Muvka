@@ -21,10 +21,6 @@ import { useEffect, useState } from "react";
 import { AgentConversation } from "./AgentConversation";
 import { useAgentSurfaceContext } from "./AgentSurfaceContext";
 
-// 用量格式化函数已经归到对话组件里，这里转出去是为了让既有引用方
-// （如设置里的用量区块）不用改 import 路径。
-export { formatTokens, formatCost } from "./AgentConversation";
-
 /**
  * 可折叠的右侧聊天面板。
  *

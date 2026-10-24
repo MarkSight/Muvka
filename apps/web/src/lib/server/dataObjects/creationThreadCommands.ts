@@ -569,22 +569,3 @@ export function forkCreationThread(
     forkedFromThreadId: input.sourceThreadId,
   });
 }
-
-/**
- * 数该用户私人作用域下未删除的会话数，供测试与工具使用；刻意保持轻量，不读转写。
- * 没有私人作用域时返回 0（不建行）。
- */
-export function countUserCreationThreads(db: MuvkaDb, userId: string): number {
-  const privateScope = db
-    .select({ id: creationScopes.id })
-    .from(creationScopes)
-    .where(and(eq(creationScopes.kind, "private"), eq(creationScopes.ownerUserId, userId)))
-    .get();
-  if (!privateScope) return 0;
-  const row = db
-    .select({ count: sql<number>`count(*)` })
-    .from(creationThreads)
-    .where(and(eq(creationThreads.scopeId, privateScope.id), eq(creationThreads.deletedAt, 0)))
-    .get();
-  return row?.count ?? 0;
-}

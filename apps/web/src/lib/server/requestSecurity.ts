@@ -1,6 +1,6 @@
 /**
- * 变更请求的入口防线：Host/Origin 校验、请求体大小上限、Content-Type 白名单、原生音视频 MIME
- * 白名单、客户端 IP 解析，以及一个统一的有界 body 读取器。
+ * 变更请求的入口防线：Host/Origin 校验、请求体大小上限、Content-Type 白名单、客户端 IP 解析，
+ * 以及一个统一的有界 body 读取器。
  *
  * 防的是什么：应用没有 CSRF token 体系，真正的边界是「只有 loopback 能访问这个服务」；远端部署要由运维
  * 显式配置 `MUVKA_ALLOWED_HOSTS` 才放宽，而且不能变成默认值——一旦默认放开，这道边界就不成立了。
@@ -23,49 +23,10 @@ export const LOGIN_ATTEMPT_LIMIT = 5;
 /** 登录限流窗口，单位 ms（5 分钟）；从该维度第一次尝试起算的固定窗口。 */
 export const LOGIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
 
-/**
- * 原生音视频参考的上限（2026-09-11）：音频参考（人声样本、BGM、音效）50 MB，带音轨的视频参考 200 MB
- * （参考片段更长）。
- *
- * 它们与 `maxBytesForMediaKind` 一起供端点按媒体种类选上限，是 `API_MUTATION_MAX_BYTES` 之外的补充；
- * 旧的变更接口仍用 32 MB 默认。
- */
-export const AUDIO_REFERENCE_MAX_BYTES = 50 * 1024 * 1024;
-/** 带音轨的视频参考上限，单位字节（200 MB）。 */
-export const VIDEO_REFERENCE_MAX_BYTES = 200 * 1024 * 1024;
-
-/**
- * 允许的原生音频 MIME 类型（比较前先 trim + 转小写）。
- * 补齐原有 application/json 与 multipart/form-data 检查之外的音视频形态。
- */
-export const NATIVE_AUDIO_MIME_TYPES = [
-  "audio/mpeg",
-  "audio/wav",
-  "audio/ogg",
-  "audio/flac",
-  "audio/aac",
-  "audio/x-m4a",
-  "audio/mp4",
-] as const;
-
-/** 允许的原生视频 MIME 类型（可能带音轨）；比较前先 trim + 转小写。 */
-export const NATIVE_VIDEO_MIME_TYPES = [
-  "video/mp4",
-  "video/webm",
-  "video/ogg",
-  "video/quicktime",
-  "video/x-matroska",
-] as const;
-
 /** 统一的拒绝结果：`code` 稳定可断言，`status` 是对应 HTTP 状态，调用方直接照它构造响应。 */
 export type RequestSecurityError = {
-  code:
-    | "invalid_host"
-    | "invalid_origin"
-    | "invalid_content_type"
-    | "payload_too_large"
-    | "invalid_media_type";
-  status: 400 | 403 | 413 | 415;
+  code: "invalid_host" | "invalid_origin" | "invalid_content_type" | "payload_too_large";
+  status: 400 | 403 | 413;
 };
 
 /** 需要元数据校验的变更方法；GET/HEAD 等无副作用方法直接放行。 */
@@ -267,50 +228,6 @@ export class RequestBodyError extends Error {
     readonly status: 400 | 413,
   ) {
     super(code);
-  }
-}
-
-// ── 原生音视频媒体类型校验（2026-09-11） ─────────────────────────────────────────────
-
-/**
- * 校验 MIME 是不是允许的原生音频类型；通过返回 `null`，否则返回 415 `invalid_media_type`。
- *
- * 比较前对入参 trim 并转小写，所以调用方不用自己归一。
- */
-export function validateNativeAudioMime(mimeType: string): RequestSecurityError | null {
-  const normalized = mimeType.toLowerCase().trim();
-  if ((NATIVE_AUDIO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
-  return {
-    code: "invalid_media_type",
-    status: 415,
-  };
-}
-
-/**
- * 校验 MIME 是不是允许的原生视频类型（可能带音轨）；通过返回 `null`，否则返回 415 `invalid_media_type`。
- */
-export function validateNativeVideoMime(mimeType: string): RequestSecurityError | null {
-  const normalized = mimeType.toLowerCase().trim();
-  if ((NATIVE_VIDEO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
-  return {
-    code: "invalid_media_type",
-    status: 415,
-  };
-}
-
-/**
- * 按媒体种类选上传上限，单位字节：`audio` → 50 MB、`video` → 200 MB、其余 → 默认 32 MB。
- *
- * 未知 kind 走默认值，不会因为拼错而放开上限。
- */
-export function maxBytesForMediaKind(mediaKind: string): number {
-  switch (mediaKind) {
-    case "audio":
-      return AUDIO_REFERENCE_MAX_BYTES;
-    case "video":
-      return VIDEO_REFERENCE_MAX_BYTES;
-    default:
-      return API_MUTATION_MAX_BYTES;
   }
 }
 

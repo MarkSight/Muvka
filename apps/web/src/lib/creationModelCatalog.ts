@@ -14,7 +14,7 @@
  * 能力断言一律以 `packages/providers/src/productionProfiles.ts` 的 profile 条目与上面那个契约测试为准。
  */
 
-import type { GenerationModality, projectGenerationCapabilityForUi } from "@muvka/shared";
+import type { projectGenerationCapabilityForUi } from "@muvka/shared";
 
 /** 目录里一条 profile 的 UI 能力投影，来自共享层的 `projectGenerationCapabilityForUi`。 */
 export type CatalogCapability = ReturnType<typeof projectGenerationCapabilityForUi>;
@@ -277,9 +277,6 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
   },
 ];
 
-/** i18n 字典里有展示名的族 id；新增族要同时补字典条目。 */
-export const KNOWN_CREATION_MODEL_FAMILIES = FAMILY_DECLARATIONS.map((family) => family.id);
-
 /**
  * 查一条具体 profile 属于哪个族。
  *
@@ -337,18 +334,6 @@ export function sortCatalog(entries: readonly CreationModelCatalogEntry[]) {
       availabilityOrder[left.availability] - availabilityOrder[right.availability] ||
       left.rank - right.rank,
   );
-}
-
-/**
- * 取某个模态的目录条目，保持传入顺序。
- *
- * 只是过滤，不重新排序——顺序由 {@link sortCatalog} 负责，调用方两者配合使用。
- */
-export function catalogForModality(
-  entries: readonly CreationModelCatalogEntry[],
-  modality: GenerationModality,
-): CreationModelCatalogEntry[] {
-  return entries.filter((entry) => entry.capability.modality === modality);
 }
 
 /**

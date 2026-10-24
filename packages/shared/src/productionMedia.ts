@@ -9,7 +9,6 @@
 import { z } from "zod";
 import {
   GenerationModeSchema,
-  type ProductionErrorCode,
   type ProductionResult,
   RationalFpsSchema,
   productionError,
@@ -818,25 +817,3 @@ export const GenerationOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 /** 提交、生成成功、失败及提交状态未知的显式结果分支。 */
 export type GenerationOutcome = z.infer<typeof GenerationOutcomeSchema>;
-
-/** 判断结果是否已进入成功或失败终态；accepted 与 submission_unknown 仍需继续恢复。 */
-export function isOutcomeTerminal(
-  outcome: GenerationOutcome,
-): outcome is Extract<
-  GenerationOutcome,
-  { state: "succeeded" | "generated_with_audio" | "failed" }
-> {
-  return (
-    outcome.state === "succeeded" ||
-    outcome.state === "generated_with_audio" ||
-    outcome.state === "failed"
-  );
-}
-
-/**
- * 把失败结果折算成统一错误码：`failed` 一律返回 `invalid_input`，不读取 `outcome.code`。
- * `accepted`、`succeeded`、`generated_with_audio` 与 `submission_unknown` 返回 null，表示还要继续恢复。
- */
-export function outcomeErrorCode(outcome: GenerationOutcome): ProductionErrorCode | null {
-  return outcome.state === "failed" ? "invalid_input" : null;
-}

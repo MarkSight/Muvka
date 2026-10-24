@@ -11,8 +11,6 @@
  * `feedback:not_mounted`、`announcer:not_mounted`，所以本组件必须包住所有会发反馈的页面；
  * 卸载时把两个 store 都置回未挂载——此后调用 `notify`/`announce` 会直接抛错，而不是把内容塞进一个
  * 没人渲染的队列。
- * 被 `feedbackUndoComposition.test.tsx` 按源码文本扫描：`setFeedbackMounted(true)` 与
- * `setAnnouncerMounted(true)` 这两处调用字面必须保留。
  * 响应式：无。动画：无。
  */
 

@@ -15,4 +15,15 @@ describe("storyboard row PATCH contract (D-009)", () => {
     expect(PatchBody.safeParse({ cameraIntensity: "extreme" }).success).toBe(false);
     expect(PatchBody.safeParse({ shotSize: "close_up" }).success).toBe(true);
   });
+
+  it("no longer recognises the retired associateAssetsIds spelling", () => {
+    // 旧拼写的归一化分支已退役：字段被当作未知键剥离，body 里只剩它时不产生任何关联资产字段，
+    // 调用方必须改发新拼写 `associatedAssetsIds`。
+    const parsed = PatchBody.safeParse({ associateAssetsIds: ["ast_a"] });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect("associateAssetsIds" in parsed.data).toBe(false);
+      expect("associatedAssetsIds" in parsed.data).toBe(false);
+    }
+  });
 });

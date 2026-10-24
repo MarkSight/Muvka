@@ -103,7 +103,7 @@ type PromoAspect = (typeof PROMO_ASPECT_OPTIONS)[number];
 type PromoLocale = (typeof PROMO_LOCALE_OPTIONS)[number];
 
 /** 建项目表单的默认值；按场景给两套，见下面两个常量。 */
-export type ProjectCreateDefaults = {
+type ProjectCreateDefaults = {
   /** 集数（game_promo 下作为片段数）。 */
   episodeCount: number;
   /** 单集时长，单位秒。 */

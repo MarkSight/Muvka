@@ -11,7 +11,7 @@
  * 类别由模型声明的能力和传输协议矩阵推导，不按 vendor 名称或连接测试结果猜测（D-002）。
  */
 import { z } from "zod";
-import { ModelKind, VideoPromptFormat } from "./enums.js";
+import { VideoPromptFormat } from "./enums.js";
 import {
   type Endpoints,
   type ModelDef,
@@ -91,27 +91,16 @@ export function connectionKindsForDefinition(def: {
   return CONNECTION_KINDS.filter((kind) => out.has(kind));
 }
 
-/** 判断定义是否包含指定类别且至少声明了一个可路由模型。 */
-export function definitionOffersKind(
-  def: {
-    transport: TransportKind;
-    models: readonly { kind: ConnectionKind; transport?: TransportKind }[];
-  },
-  kind: ConnectionKind,
-): boolean {
-  return connectionKindsForDefinition(def).includes(kind);
-}
-
 // ── D-008 值域 ─────────────────────────────────────────────────────────────
 
 /** 连接名称去除首尾空白后的最短长度，单位字符。 */
-export const CONNECTION_NAME_MIN_LENGTH = 1;
+const CONNECTION_NAME_MIN_LENGTH = 1;
 /** 连接名称去除首尾空白后的最大长度，单位字符。 */
 export const CONNECTION_NAME_MAX_LENGTH = 80;
 /** 连接描述的最大长度，单位字符。 */
-export const CONNECTION_DESCRIPTION_MAX_LENGTH = 500;
+const CONNECTION_DESCRIPTION_MAX_LENGTH = 500;
 /** modelName 和显示名称的最大长度，单位字符。 */
-export const CONNECTION_MODEL_NAME_MAX_LENGTH = 200;
+const CONNECTION_MODEL_NAME_MAX_LENGTH = 200;
 /** 每个个人连接最多可声明的模型数量。 */
 export const CONNECTION_MAX_MODELS = 200;
 /**
@@ -122,26 +111,6 @@ export const CONNECTION_MAX_MODELS = 200;
  * 截断会让设置页显示一个假的「模型上限」。
  */
 export const CONNECTION_MODEL_TOKEN_MAX = 10_000_000;
-/** 单个 definition id 或模型引用的最大长度，单位字符。 */
-export const CONNECTION_PROVIDER_ID_MAX_LENGTH = 128;
-
-/** 连接路由返回的稳定错误码集合（D-008）。 */
-export const CONNECTION_ERROR_CODES = [
-  "unauthorized",
-  "invalid_input",
-  "unsupported_transport_kind",
-  "unsupported_definition_version",
-  "unknown_provider",
-  "provider_in_use",
-  "revision_conflict",
-  "request_conflict",
-  "missing_required_inputs",
-  "not_configured",
-  "invalid_kind",
-  "provider_response_invalid",
-] as const;
-/** 连接路由返回的稳定错误码联合类型。 */
-export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[number];
 
 /**
  * 拒绝 model id 中的控制字符，避免其污染日志、provider URL 或 ComfyUI 节点名；按码点检测，不在源码中放控制字节。
@@ -161,7 +130,7 @@ function trimmedLengthBetween(value: string, min: number, max: number): boolean 
 }
 
 /** 连接显示名称去除首尾空白后须为 1–80 个字符（D-008）。 */
-export const ConnectionDisplayNameSchema = z
+const ConnectionDisplayNameSchema = z
   .string()
   .refine(
     (value) => trimmedLengthBetween(value, CONNECTION_NAME_MIN_LENGTH, CONNECTION_NAME_MAX_LENGTH),
@@ -171,13 +140,10 @@ export const ConnectionDisplayNameSchema = z
   );
 
 /** 自由描述最多 500 个字符，缺省为空串。 */
-export const ConnectionDescriptionSchema = z
-  .string()
-  .max(CONNECTION_DESCRIPTION_MAX_LENGTH)
-  .default("");
+const ConnectionDescriptionSchema = z.string().max(CONNECTION_DESCRIPTION_MAX_LENGTH).default("");
 
 /** 至少包含一类且不得重复，解析后按稳定展示顺序排列。 */
-export const ConnectionCapabilitiesSchema = z
+const ConnectionCapabilitiesSchema = z
   .array(ConnectionKind)
   .min(1)
   .superRefine((kinds, ctx) => {
@@ -225,8 +191,6 @@ export const ManualConnectionModelSchema = z
     maxOutputTokens: z.number().int().positive().max(CONNECTION_MODEL_TOKEN_MAX).optional(),
   })
   .strict();
-/** 通过手动模型 schema 校验后的定义。 */
-export type ManualConnectionModel = z.infer<typeof ManualConnectionModelSchema>;
 
 /**
  * POST /api/me/providers 的定义请求体（D-008）。严格拒绝未知字段，防止类别标签或夹带凭证被静默存储；
@@ -293,8 +257,6 @@ export const CreatePersonalProviderBodySchema = z
     enabled: z.boolean().default(false),
   })
   .strict();
-/** 创建个人 provider 的请求体类型。 */
-export type CreatePersonalProviderBody = z.infer<typeof CreatePersonalProviderBodySchema>;
 
 /**
  * 更新请求体。类别只从 definition 读取，避免重复字段失同步。纯启用开关或清空凭证不修改定义，因此无需 expectedRevision；
@@ -310,13 +272,11 @@ export const UpdatePersonalProviderBodySchema = z
     enabledModels: z.array(ConnectionModelNameSchema).max(CONNECTION_MAX_MODELS).optional(),
   })
   .strict();
-/** 更新个人 provider 的请求体类型。 */
-export type UpdatePersonalProviderBody = z.infer<typeof UpdatePersonalProviderBodySchema>;
 
 // ── D-002 定义校验 ─────────────────────────────────────────────────────────
 
 /** 连接定义校验失败时返回的错误码、消息和字段路径。 */
-export type DefinitionValidationError =
+type DefinitionValidationError =
   | { code: "invalid_input"; message: string; path: string[] }
   | { code: "unsupported_transport_kind"; message: string; path: string[] };
 
@@ -642,7 +602,7 @@ export function withPersonalProviderEndpointDefaults(
 }
 
 /** 输入值与清空 key 校验共用的 provider 能力摘要。 */
-export interface PersonalProviderValidationProfile {
+interface PersonalProviderValidationProfile {
   inputs: ProviderDef["inputs"];
   models: readonly { kind: ConnectionKind; modelName: string }[];
 }
@@ -765,11 +725,3 @@ export type PersonalEndpointOverrides = Pick<
   Endpoints,
   "submitPath" | "pollPath" | "authHeader" | "authPrefix"
 >;
-
-/** 将连接类别解析为相同值域的 ModelKind。 */
-export function connectionKindToModelKind(kind: ConnectionKind): ModelKind {
-  return ModelKind.parse(kind);
-}
-
-/** 手动添加模型草稿时使用的模型数上限。 */
-export const CONNECTION_DRAFT_ENABLED_MODELS_LIMIT = CONNECTION_MAX_MODELS;
