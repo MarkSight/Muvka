@@ -3,7 +3,7 @@
  */
 import { DOCUMENT_MAX_CHARS, DOCUMENT_ZIP_LIMITS } from "@muvka/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildPdf } from "./__fixtures__/documents/pdfFixture";
+import { buildCjkPdf, buildPdf } from "./__fixtures__/documents/pdfFixture";
 import { buildZip } from "./__fixtures__/documents/zipFixture";
 import {
   DocumentTextError,
@@ -376,6 +376,33 @@ describe("PDF", () => {
       { title: "Chapter Two", blockIndex: 3, source: "outline" },
     ]);
     expect(result.metadata).toEqual({ title: "Pdf Title", author: "Pdf Author" });
+  });
+
+  it("extracts CJK text from composite-font PDFs via the embedded ToUnicode CMap", async () => {
+    const bytes = buildCjkPdf({
+      title: "小说样本",
+      pages: [
+        [{ text: "第一章幕启" }, { text: "雨夜的城市像一块浸透的墨。", gap: 30 }],
+        [{ text: "第二章転機" }, { text: "手紙の差出人は誰だ。", gap: 30 }],
+      ],
+      outline: [
+        { title: "第一章幕启", page: 1 },
+        { title: "第二章転機", page: 2 },
+      ],
+    });
+    const result = await extractDocumentText({ bytes, fileName: "novel.pdf" });
+    expect(result.format).toBe("pdf");
+    expect(result.blocks.map((block) => block.text)).toEqual([
+      "第一章幕启",
+      "雨夜的城市像一块浸透的墨。",
+      "第二章転機",
+      "手紙の差出人は誰だ。",
+    ]);
+    expect(result.structure).toEqual([
+      { title: "第一章幕启", blockIndex: 0, source: "outline" },
+      { title: "第二章転機", blockIndex: 2, source: "outline" },
+    ]);
+    expect(result.metadata).toEqual({ title: "小说样本" });
   });
 
   it("warns for pages without text but keeps the rest", async () => {
