@@ -1,6 +1,6 @@
 {
   "name": "muvka",
-  "version": "0.2.131",
+  "version": "0.2.132",
   "private": true,
   "description": "Muvka — local, cache-first AI comic-drama creation agent workspace",
   "packageManager": "pnpm@10.34.5",
