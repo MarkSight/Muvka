@@ -18,10 +18,13 @@ import {
   and,
   assets,
   chapterEvents,
+  type characterBios,
+  type episodeOutlines,
   eq,
   versionSnapshots,
   videoTrackStoryboards,
   videoTracks,
+  type worldbuilding,
 } from "@muvka/db";
 import { type ProjectChange, newId, now, projectChange } from "@muvka/shared";
 import { asc, desc } from "drizzle-orm";
@@ -157,6 +160,156 @@ function editedColumns(
   return columns;
 }
 
+/**
+ * 故事 bible 三域（character_bio / worldbuilding / episode_outline）的行重建：替换只改登记过的文本
+ * 叶子，其余字段必须从原行原样透传。`row` / `columns` 在类型上是宽松记录（`Row`），这里按各表
+ * `$inferInsert` 的字段类型做运行时校验收窄，任一字段类型不符返回 `undefined`，由 case 臂回
+ * `invalid_input`——不做类型断言混过编译。列值只会来自原行或替换文本，校验是防御不是常规路径。
+ */
+function textColumn(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = columns[key] ?? row[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberColumn(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = columns[key] ?? row[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function booleanColumn(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+  key: string,
+): boolean | undefined {
+  const value = columns[key] ?? row[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function stringArrayColumn(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = columns[key] ?? row[key];
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return undefined;
+  return value;
+}
+
+function rebuildCharacterBioInsert(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+): typeof characterBios.$inferInsert | undefined {
+  const id = textColumn(row, columns, "id");
+  const projectId = textColumn(row, columns, "projectId");
+  const name = textColumn(row, columns, "name");
+  const gender = textColumn(row, columns, "gender");
+  const age = textColumn(row, columns, "age");
+  const identity = textColumn(row, columns, "identity");
+  const personality = textColumn(row, columns, "personality");
+  const appearance = textColumn(row, columns, "appearance");
+  const arc = textColumn(row, columns, "arc");
+  const speechStyle = textColumn(row, columns, "speechStyle");
+  const bio = textColumn(row, columns, "bio");
+  if (
+    id === undefined ||
+    projectId === undefined ||
+    name === undefined ||
+    gender === undefined ||
+    age === undefined ||
+    identity === undefined ||
+    personality === undefined ||
+    appearance === undefined ||
+    arc === undefined ||
+    speechStyle === undefined ||
+    bio === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    id,
+    projectId,
+    name,
+    gender,
+    age,
+    identity,
+    personality,
+    appearance,
+    arc,
+    speechStyle,
+    bio,
+  };
+}
+
+function rebuildWorldbuildingInsert(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+): typeof worldbuilding.$inferInsert | undefined {
+  const id = textColumn(row, columns, "id");
+  const projectId = textColumn(row, columns, "projectId");
+  const title = textColumn(row, columns, "title");
+  const category = textColumn(row, columns, "category");
+  const content = textColumn(row, columns, "content");
+  const updatedAt = numberColumn(row, columns, "updatedAt");
+  if (
+    id === undefined ||
+    projectId === undefined ||
+    title === undefined ||
+    category === undefined ||
+    content === undefined ||
+    updatedAt === undefined
+  ) {
+    return undefined;
+  }
+  return { id, projectId, title, category, content, updatedAt };
+}
+
+function rebuildEpisodeOutlineInsert(
+  row: Record<string, unknown>,
+  columns: Record<string, unknown>,
+): typeof episodeOutlines.$inferInsert | undefined {
+  const id = textColumn(row, columns, "id");
+  const projectId = textColumn(row, columns, "projectId");
+  const episode = numberColumn(row, columns, "episode");
+  const title = textColumn(row, columns, "title");
+  const summary = textColumn(row, columns, "summary");
+  const hook = textColumn(row, columns, "hook");
+  const paywallPoint = booleanColumn(row, columns, "paywallPoint");
+  const coveredEventIds = stringArrayColumn(row, columns, "coveredEventIds");
+  const durationSec = numberColumn(row, columns, "durationSec");
+  if (
+    id === undefined ||
+    projectId === undefined ||
+    episode === undefined ||
+    title === undefined ||
+    summary === undefined ||
+    hook === undefined ||
+    paywallPoint === undefined ||
+    coveredEventIds === undefined ||
+    durationSec === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    id,
+    projectId,
+    episode,
+    title,
+    summary,
+    hook,
+    paywallPoint,
+    coveredEventIds,
+    durationSec,
+  };
+}
+
 /** 名称 / 标题类字段不允许被替换成空：命令层没有统一的空名校验，边界在这里兜住。 */
 function emptiesRequiredField(
   state: TextObjectState,
@@ -222,15 +375,27 @@ function writeObject(
     case "upsertNovelMemory":
       result = upsertNovelMemory(tx, plain, { novelId: String(row.novelId), ...columns });
       break;
-    case "upsertCharacterBio":
-      result = upsertCharacterBio(tx, plain, { ...row, ...columns } as never);
+    case "upsertCharacterBio": {
+      const insert = rebuildCharacterBioInsert(row, columns);
+      result = insert
+        ? upsertCharacterBio(tx, plain, insert)
+        : { ok: false, code: "invalid_input" };
       break;
-    case "upsertWorldbuilding":
-      result = upsertWorldbuilding(tx, plain, { ...row, ...columns } as never);
+    }
+    case "upsertWorldbuilding": {
+      const insert = rebuildWorldbuildingInsert(row, columns);
+      result = insert
+        ? upsertWorldbuilding(tx, plain, insert)
+        : { ok: false, code: "invalid_input" };
       break;
-    case "upsertEpisodeOutline":
-      result = upsertEpisodeOutline(tx, plain, { ...row, ...columns } as never);
+    }
+    case "upsertEpisodeOutline": {
+      const insert = rebuildEpisodeOutlineInsert(row, columns);
+      result = insert
+        ? upsertEpisodeOutline(tx, plain, insert)
+        : { ok: false, code: "invalid_input" };
       break;
+    }
     case "saveScriptWorkspace":
       result = saveScriptWorkspace(tx, versioned, {
         kind: String(row.kind),

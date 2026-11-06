@@ -7,7 +7,9 @@ import {
   assets,
   chapterEvents,
   chapters,
+  characterBios,
   createDb,
+  episodeOutlines,
   novels,
   projects,
   runMigrations,
@@ -17,6 +19,7 @@ import {
   versionSnapshots,
   videoTrackStoryboards,
   videoTracks,
+  worldbuilding,
 } from "@muvka/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -303,6 +306,72 @@ describe("undoProjectTextReplacement (D-615)", () => {
       confirmState: "confirmed",
       confirmedAt: 1234,
     });
+  });
+
+  /** 故事 bible 三域夹具：登记文本字段里埋 "Mia"，登记外字段（gender/updatedAt/episode…）留类型各异的原值。 */
+  function seedStoryBibleRows(db: TestDb) {
+    db.insert(characterBios)
+      .values({
+        id: "chr_1",
+        projectId: "prj_1",
+        name: "Mia",
+        gender: "female",
+        age: "17",
+        identity: "detective",
+        personality: "stubborn",
+        appearance: "red coat",
+        arc: "Mia grows",
+        speechStyle: "terse",
+        bio: "Mia grew up alone",
+      } as never)
+      .run();
+    db.insert(worldbuilding)
+      .values({
+        id: "wld_1",
+        projectId: "prj_1",
+        title: "Mia City",
+        category: "location",
+        content: "Mia City is rainy",
+        updatedAt: 42,
+      } as never)
+      .run();
+    db.insert(episodeOutlines)
+      .values({
+        id: "eps_1",
+        projectId: "prj_1",
+        episode: 1,
+        title: "Mia arrives",
+        summary: "Mia lands in the city",
+        hook: "Mia sees the letter",
+        paywallPoint: true,
+        coveredEventIds: ["evt_1"],
+        durationSec: 120,
+      } as never)
+      .run();
+  }
+
+  it("undo restores story-bible rows (character bio, worldbuilding, episode outline) byte-for-byte", () => {
+    const db = makeDb();
+    seedStoryBibleRows(db);
+    const original = {
+      bio: db.select().from(characterBios).get(),
+      world: db.select().from(worldbuilding).get(),
+      outline: db.select().from(episodeOutlines).get(),
+    };
+    const applied = replace(
+      db,
+      selectAll(db, "Mia", (objectId) => ["chr_1", "wld_1", "eps_1"].includes(objectId)),
+    );
+    if (!applied.ok) throw new Error(`apply failed: ${JSON.stringify(applied)}`);
+    expect(db.select().from(characterBios).get()?.name).toBe("Lina");
+    expect(db.select().from(worldbuilding).get()?.title).toBe("Lina City");
+    expect(db.select().from(episodeOutlines).get()?.summary).toBe("Lina lands in the city");
+
+    const undone = undoProjectTextReplacement(db, context(), applied.value.batchId);
+    expect(undone.ok).toBe(true);
+    expect(db.select().from(characterBios).get()).toEqual(original.bio);
+    expect(db.select().from(worldbuilding).get()).toEqual(original.world);
+    expect(db.select().from(episodeOutlines).get()).toEqual(original.outline);
   });
 
   it("undo restores every replaced field byte-for-byte and appends an undo record", () => {
