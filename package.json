@@ -1,6 +1,6 @@
 {
   "name": "muvka",
-  "version": "0.2.129",
+  "version": "0.2.130",
   "private": true,
   "description": "Muvka — local, cache-first AI comic-drama creation agent workspace",
   "packageManager": "pnpm@10.34.5",
@@ -12,7 +12,7 @@
     "package:portable": "node scripts/package-portable.mjs",
     "dev": "turbo run dev",
     "typecheck": "turbo run typecheck",
-    "test": "node scripts/run-script-tests.mjs && turbo run test",
+    "test": "node scripts/run-script-tests.mjs && turbo run test --concurrency=2",
     "normalize-line-endings": "node scripts/repository-policy.mjs --fix",
     "validate": "pnpm normalize-line-endings && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "lint": "biome check .",

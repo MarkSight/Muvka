@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalEnv": ["CALLIOPE_TEMP_ROOT"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
