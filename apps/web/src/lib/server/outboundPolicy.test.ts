@@ -98,30 +98,83 @@ describe("outbound URL policy", () => {
     },
   );
 
-  it("同源 provider 重定向保留认证和请求体", async () => {
+  it("带体 provider 请求遇同源 3xx 直接拒绝，不重放不转发体", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         new Response(null, { status: 307, headers: { location: "/jobs/new" } }),
       )
+      .mockResolvedValueOnce(new Response("leaked"));
+    await expect(
+      fetchWithOutboundPolicy("https://provider.test/jobs", {
+        purpose: "provider",
+        init: {
+          method: "POST",
+          headers: { Authorization: "Bearer test-secret" },
+          body: "private prompt",
+        },
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
+    // 第二跳零请求：请求体与认证头绝不离开原请求
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("无体的非幂等方法遇 3xx 直接拒绝", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/next" } }));
+    await expect(
+      fetchWithOutboundPolicy("https://provider.test/jobs", {
+        purpose: "provider",
+        init: { method: "DELETE" },
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("HEAD 同源 302 以 HEAD 继续", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/next" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const result = await fetchWithOutboundPolicy("https://provider.test/jobs", {
+      purpose: "provider",
+      init: { method: "HEAD" },
+      fetchImpl,
+    });
+    expect(result.status).toBe(200);
+    expect(fetchImpl.mock.calls[1]?.[1]).toMatchObject({ method: "HEAD" });
+  });
+
+  it("303 之后下一跳一律以 GET 继续（HEAD→303→GET）", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 303, headers: { location: "/next" } }))
       .mockResolvedValueOnce(new Response("ok"));
     const result = await fetchWithOutboundPolicy("https://provider.test/jobs", {
       purpose: "provider",
-      init: {
-        method: "POST",
-        headers: { Authorization: "Bearer test-secret" },
-        body: "private prompt",
-      },
+      init: { method: "HEAD" },
       fetchImpl,
     });
     expect(await result.text()).toBe("ok");
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(String(fetchImpl.mock.calls[1]?.[0])).toBe("https://provider.test/jobs/new");
-    expect(fetchImpl.mock.calls[1]?.[1]).toMatchObject({
-      method: "POST",
-      body: "private prompt",
-      headers: { Authorization: "Bearer test-secret" },
-    });
+    expect(fetchImpl.mock.calls[1]?.[1]).toMatchObject({ method: "GET" });
+  });
+
+  it("跳数超限仍抛 redirect_limit", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(
+        async () => new Response(null, { status: 302, headers: { location: "/loop" } }),
+      );
+    await expect(
+      fetchWithOutboundPolicy("https://provider.test/a", {
+        purpose: "provider",
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: "redirect_limit" });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
   it("allows public media and explicitly configured local providers", async () => {

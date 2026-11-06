@@ -245,7 +245,8 @@ export async function resolveSafeOutboundTarget(
  * 模型调用就是这种情况，它的 signal 是空闲窗口而非固定计时器，不能被这里的默认值替换）。
  * 若同时给了调用方 signal 与超时，用 `AbortSignal.any` 合并。
  * 重定向：任何用途跨源跳转（含 https→http 降级）一律拒绝（`redirect_cross_origin_blocked`），
- * URL、请求头与请求体绝不发给另一源；同源跳转每一跳重新做地址校验并重新选路。
+ * URL、请求头与请求体绝不发给另一源；带请求体或非幂等方法不跟随任何重定向（含同源，不重放）；
+ * 同源跳转仅 GET / HEAD 允许，303 之后下一跳一律以 GET 继续，且每一跳重新做地址校验并重新选路。
  * 跳转响应体会主动取消，避免连接悬着。
  */
 export async function fetchWithOutboundPolicy(
@@ -278,6 +279,11 @@ export async function fetchWithOutboundPolicy(
       : callerSignal
     : timeout;
   let current = raw;
+  // 带请求体或非幂等方法的请求不跟随任何重定向（含同源）：不重放、不把体发给任何地址。
+  const method = (options.init?.method ?? "GET").toUpperCase();
+  const hasBody = options.init?.body != null;
+  // 303 之后下一跳一律以 GET 继续（只有 GET / HEAD 能走到跳转，所以只影响 HEAD）。
+  let followMethod: string | undefined;
 
   for (let redirect = 0; redirect <= maxRedirects; redirect++) {
     const target = await resolveSafeOutboundTarget(
@@ -305,6 +311,7 @@ export async function fetchWithOutboundPolicy(
     const init = {
       ...options.init,
       ...(headers === undefined ? {} : { headers }),
+      ...(followMethod ? { method: followMethod } : {}),
       redirect: "manual" as const,
       signal,
     };
@@ -318,6 +325,10 @@ export async function fetchWithOutboundPolicy(
     );
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     if (redirect === maxRedirects) throw new OutboundPolicyError("redirect_limit");
+    if (hasBody || (method !== "GET" && method !== "HEAD")) {
+      throw new OutboundPolicyError("redirect_cross_origin_blocked");
+    }
+    if (response.status === 303) followMethod = "GET";
     const location = response.headers.get("location");
     if (!location) return response;
     await response.body?.cancel().catch(() => {});
