@@ -153,6 +153,32 @@ export function decideNavigation(url, origin) {
 }
 
 /**
+ * 桌面壳的权限策略（fail-closed）：只放行本窗口 origin 的系统通知与纯音频采集，其余一律拒绝。
+ *
+ * `requestingUrlOrOrigin` 是 Electron 给出的请求方地址（请求处理器的 `details.requestingUrl`、
+ * 查询处理器的 `requestingOrigin`），只比较解析后的 origin，路径不影响判定。
+ * `details` 同时兼容请求处理器的 `mediaTypes` 数组与查询处理器的单数 `mediaType`；两者都缺失、
+ * 为空、含视频或未知类型都拒绝，所以摄像头与音视频混合请求不会被放行。
+ * `origin` 是后端就绪后窗口加载的 origin；未就绪（空值）或请求方 URL 解析失败一律拒绝。
+ */
+export function decidePermission(permission, requestingUrlOrOrigin, origin, details) {
+  try {
+    if (!origin || !requestingUrlOrOrigin) return false;
+    if (new URL(requestingUrlOrOrigin).origin !== origin) return false;
+  } catch {
+    return false;
+  }
+  if (permission === "notifications") return true;
+  if (permission !== "media") return false;
+  const types = Array.isArray(details?.mediaTypes)
+    ? details.mediaTypes
+    : details?.mediaType
+      ? [details.mediaType]
+      : [];
+  return types.length > 0 && types.every((type) => type === "audio");
+}
+
+/**
  * 读锁文件；只有文件不存在才返回 null，无法识别的现存锁必须中止启动并保留原样。
  *
  * 不能把产品不符、损坏或读取失败当作没有锁，否则原子预约会不断遇到 EEXIST 并饿死事件循环。

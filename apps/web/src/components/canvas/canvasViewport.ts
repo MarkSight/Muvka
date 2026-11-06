@@ -107,6 +107,31 @@ export function fitCanvasBounds(
 }
 
 /**
+ * 把单个节点包围盒的中心放到视口中心：缩放取 `scale`（夹在合法范围内），搜索定位与返回节点共用。
+ * 包围盒或视口尺寸非法时返回默认视口 `{ x: 0, y: 0, scale: 1 }`，与其它入口一样不抛异常。
+ */
+export function centerCanvasOn(
+  bounds: NodeBounds,
+  surface: { width: number; height: number },
+  scale: number,
+): CanvasViewport {
+  if (
+    ![bounds.x, bounds.y, bounds.width, bounds.height, surface.width, surface.height, scale].every(
+      Number.isFinite,
+    ) ||
+    surface.width <= 0 ||
+    surface.height <= 0
+  )
+    return { x: 0, y: 0, scale: 1 };
+  const next = Math.min(CANVAS_MAX_SCALE, Math.max(CANVAS_MIN_SCALE, scale));
+  return {
+    scale: next,
+    x: surface.width / 2 - (bounds.x + bounds.width / 2) * next,
+    y: surface.height / 2 - (bounds.y + bounds.height / 2) * next,
+  };
+}
+
+/**
  * 在 `surface` 上挂原生 `wheel` 监听并在回调前 `preventDefault`，返回解绑函数。
  * 必须用原生监听且显式 `passive: false`：React 的合成 wheel 监听是 passive 的，
  * 拦不住浏览器把 Ctrl+滚轮当成页面缩放，画布缩放会连带整页放大。

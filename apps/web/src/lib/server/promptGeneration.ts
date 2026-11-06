@@ -55,6 +55,8 @@ import {
   type CapabilityProfile,
   GenerateObjectPromptInputSchema,
   type GenerationSnapshot,
+  type LightingSpec,
+  LightingSpecSchema,
   type MaterialManifest,
   type PlanSlice,
   type PromptDependencyConsumption,
@@ -66,13 +68,16 @@ import {
   StoryboardBlockingSchema,
   type StoryboardReferenceAlias,
   VideoDescSchema,
+  type ViewAngleSpec,
+  ViewAngleSpecSchema,
+  canonicalizeAssetMentionTokens,
   canonicalizeStoryboardReferences,
   newId,
   now,
   parseAssetMentions,
 } from "@muvka/shared";
 import type { TaskCenter, TaskRow } from "@muvka/tasks";
-import { asc } from "drizzle-orm";
+import { asc, inArray } from "drizzle-orm";
 import {
   characterSheetAnchors,
   characterSheetStandard,
@@ -86,6 +91,10 @@ import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { projectBlockingToPromptText } from "./promptBlockingProjection";
+import {
+  projectLightingToPromptText,
+  projectViewAngleToPromptText,
+} from "./promptVisualDirectionProjection";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
@@ -1211,7 +1220,20 @@ export function resolveObjectPrompt(
           "角色外观锚点",
         );
       }
-      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}${characterAnchors ? `\n${characterSheetStandard(characterAnchors)}` : ""}`;
+      // 场景资产自身也带光影基准，让场景参考图与引用它的分镜一致；未设置时不加节点。
+      const sceneLighting = row.type === "scene" ? collectSceneLighting([row]) : null;
+      if (sceneLighting) {
+        add(
+          "scene_lighting",
+          "assets:lighting_baseline",
+          "required",
+          sceneLighting.value,
+          ["constrain"],
+          "场景光影基准",
+          sceneLighting.lines.join("\n"),
+        );
+      }
+      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}${characterAnchors ? `\n${characterSheetStandard(characterAnchors)}` : ""}${sceneLighting ? `\n场景光影基准（确定性输入，直接采用不得重新解释）：${sceneLighting.lines.join("\n")}` : ""}`;
     } else if (row.type === "clip") {
       // clip = 单分镜级视频片段资产；落点 assets.prompt。没有专属 pack 小节，
       // 用每个 pack 必有的视频风格标签作风格约束，走 LLM 生成镜头级视频提示词。
@@ -1283,14 +1305,30 @@ export function resolveObjectPrompt(
         "风格 Skill 缺少该衍生资产的小节。",
       );
     const profile = imagePromptProfile(db, projectId);
-    const templateDefault =
-      DERIVED_TEMPLATE_DEFAULTS[row.kind as keyof typeof DERIVED_TEMPLATE_DEFAULTS];
+    // 视角衍生行的变化方向由确定性视角文本承担，不能再回落 `pose` 的「转身三视图」模板。
+    const viewSpec = readStoredViewSpec(row.viewSpec);
+    const templateDefault = viewSpec
+      ? undefined
+      : DERIVED_TEMPLATE_DEFAULTS[row.kind as keyof typeof DERIVED_TEMPLATE_DEFAULTS];
     // 一键派生出来的行 usageScenario 常为空，用该 kind 的模板文案补上，否则提示词没有变化方向可写。
     const derivedFacts = {
       ...pickDerived(row),
       usageScenario: row.usageScenario || templateDefault || "",
     };
     add("target", "derived_assets", "required", derivedFacts, ["emit", "validate"], "衍生变化量");
+    // 无视角的既有行不加节点，清单、指纹与 source 与引入视角衍生前逐字节一致。
+    const viewText = viewSpec ? projectViewAngleToPromptText(viewSpec, "zh") : "";
+    if (viewSpec) {
+      add(
+        "view_spec",
+        "derived_assets:view_spec",
+        "required",
+        { viewSpec, text: viewText, contentHash: hash(stableJson(viewSpec)) },
+        ["constrain"],
+        "视角",
+        viewText,
+      );
+    }
     add(
       "base_asset",
       "assets",
@@ -1311,7 +1349,7 @@ export function resolveObjectPrompt(
     currentPrompt = row.prompt;
     assetType = base.type as "character" | "scene" | "prop";
     system = promptSystem(section, profile);
-    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(derivedFacts)}`;
+    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(derivedFacts)}${viewText ? `\n视角（确定性输入，直接采用不得重新解释）：${viewText}` : ""}`;
   } else if (target.kind === "storyboard") {
     // 分镜：提示词只写本行事实；父剧本仅作一致性校验，同场兄弟行提供连续性。
     const row = db
@@ -1543,6 +1581,45 @@ export function resolveObjectPrompt(
         blockingPromptText,
       );
     }
+    // 引用闭包里的场景资产（直接引用，或经衍生资产引用其基础场景）按 id 排序，取光影基准非空者；
+    // 都没设置时不加节点，既有清单与指纹逐字节不变。
+    const refIds = refs.map((ref) => ref.id);
+    const derivedBaseIds =
+      refIds.length > 0
+        ? db
+            .select({ baseAssetId: derivedAssets.baseAssetId })
+            .from(derivedAssets)
+            .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.id, refIds)))
+            .all()
+            .map((item) => item.baseAssetId)
+        : [];
+    const closureIds = [...new Set([...refIds, ...derivedBaseIds])];
+    const closureScenes =
+      closureIds.length > 0
+        ? db
+            .select()
+            .from(assets)
+            .where(
+              and(
+                eq(assets.projectId, projectId),
+                eq(assets.type, "scene"),
+                inArray(assets.id, closureIds),
+              ),
+            )
+            .all()
+        : [];
+    const sceneLighting = collectSceneLighting(closureScenes);
+    if (sceneLighting) {
+      add(
+        "scene_lighting",
+        "assets:lighting_baseline",
+        "required",
+        sceneLighting.value,
+        ["constrain"],
+        "场景光影基准",
+        sceneLighting.lines.join("\n"),
+      );
+    }
     add(
       "script_episode",
       "script_episodes",
@@ -1610,7 +1687,7 @@ export function resolveObjectPrompt(
     const referenceRule = refsText
       ? "关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。"
       : "当前分镜没有引用映射；禁止输出任何 @图N 标记，也不要虚构或猜测引用对象。";
-    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。${referenceRule}\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}${blockingPromptText ? `\n空间走位（确定性输入，直接采用不得重新解释）：${blockingPromptText}` : ""}`;
+    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。${referenceRule}\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}${blockingPromptText ? `\n空间走位（确定性输入，直接采用不得重新解释）：${blockingPromptText}` : ""}${sceneLighting ? `\n场景光影基准（确定性输入，直接采用不得重新解释）：${sceneLighting.lines.join("\n")}` : ""}`;
   } else if (target.kind === "image_flow") {
     // 图片流：没有风格小节，风格约束来自 pack 的图片锚点（positive），另有可选的行内风格备注。
     const row = db
@@ -2270,6 +2347,14 @@ function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: st
     names: ref.aliases,
   }));
   const canonical = (value: string) => canonicalizeStoryboardReferences(value, aliases);
+  // 模型写的 `@[asset:名称]` 先落成 id，否则按名称替换会把它包成 `@[asset:@[asset:id]]`
+  const referenceCatalog = resolved.referenceMap.map((ref) => ({
+    assetId: ref.id,
+    assetKind: ref.assetKind,
+    name: ref.name,
+    type: "",
+  }));
+  const tokenized = canonicalizeAssetMentionTokens(modelOutput, referenceCatalog).text;
   const references = resolved.referenceMap.map((ref) => `@[asset:${ref.id}]`);
   return [
     references.length ? `参考图：${references.join("、")}` : "",
@@ -2278,7 +2363,7 @@ function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: st
           references.length ? `；关联对象：${references.join("、")}` : ""
         }`
       : "",
-    canonical(modelOutput),
+    canonical(tokenized),
   ]
     .filter(Boolean)
     .join("\n");
@@ -2527,13 +2612,76 @@ function audioPromptProfile() {
 /** 三模板 kind → 默认 usageScenario 模板文案（D-011~D-015 配置项）。
  * 一键派生创建的衍生行 usageScenario 为空时，用对应 kind 的模板指导生成变化。 */
 export const DERIVED_TEMPLATE_DEFAULTS: Record<
-  "pose" | "expression_grid" | "costume_prop_sheet",
+  "pose" | "expression" | "expression_grid" | "costume_prop_sheet",
   string
 > = {
   pose: "转身三视图：保持角色身份、材质与配色一致，按名称指定的身位生成全身设定图",
+  expression: "单一表情：保持角色身份与造型一致，面部特写，情绪按名称",
   expression_grid: "表情网格：同一角色多格情绪表情变化，保持身份与造型一致，面部特写",
   costume_prop_sheet: "服装道具表：清晰展示角色穿戴结构与随身道具细节，保持身份与配色一致",
 };
+
+/**
+ * 读衍生行存库的视角规格；空值返回 null。存库内容非法时失败关闭（`prompt_view_spec_invalid`），
+ * 不回退成「无视角」，否则会悄悄生成一张与用户所选视角无关的图。
+ */
+function readStoredViewSpec(raw: string | null): ViewAngleSpec | null {
+  if (!raw) return null;
+  let parsed: ReturnType<typeof ViewAngleSpecSchema.safeParse> | undefined;
+  try {
+    parsed = ViewAngleSpecSchema.safeParse(JSON.parse(raw));
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed?.success) {
+    throw new PromptGenerationError(
+      "prompt_view_spec_invalid",
+      "衍生资产的视角数据无效，已保留原提示词。",
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * 汇总一组场景资产的光影基准：按资产 id 排序，只取基准非空者；一个都没有返回 null（调用方不加节点）。
+ * `lines` 逐场景一行（`场景名：投影文本`）。存库基准非法时失败关闭（`prompt_lighting_invalid`）。
+ */
+function collectSceneLighting(rows: (typeof assets.$inferSelect)[]) {
+  const scenes: {
+    assetId: string;
+    lighting: LightingSpec;
+    text: string;
+    contentHash: string;
+    name: string;
+  }[] = [];
+  for (const row of [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    if (!row.lightingBaseline) continue;
+    let parsed: ReturnType<typeof LightingSpecSchema.safeParse> | undefined;
+    try {
+      parsed = LightingSpecSchema.safeParse(JSON.parse(row.lightingBaseline));
+    } catch {
+      parsed = undefined;
+    }
+    if (!parsed?.success) {
+      throw new PromptGenerationError(
+        "prompt_lighting_invalid",
+        "场景光影基准数据无效，已保留原提示词。",
+      );
+    }
+    scenes.push({
+      assetId: row.id,
+      lighting: parsed.data,
+      text: projectLightingToPromptText(parsed.data, "zh"),
+      contentHash: hash(stableJson(parsed.data)),
+      name: row.name,
+    });
+  }
+  if (scenes.length === 0) return null;
+  return {
+    value: { scenes: scenes.map(({ name: _name, ...rest }) => rest) },
+    lines: scenes.map((scene) => `${scene.name}：${scene.text}`),
+  };
+}
 
 /** 取衍生资产参与提示词的事实集；`usageScenario` 为空时由调用方用模板补。 */
 function pickDerived(row: typeof derivedAssets.$inferSelect) {
@@ -2725,6 +2873,38 @@ export interface VoiceDescriptionFacts {
   speechStyle: string;
   /** 角色资产描述。 */
   description: string;
+}
+
+/** 精修提示词的输入：三种模式各自只带自己需要的字段。 */
+export type RefinePromptInput =
+  | { mode: "inpaint"; prompt: string }
+  | { mode: "mark_edit"; instruction: string; hasMarkup: boolean; sourceIncluded: boolean }
+  | { mode: "view_relight"; lighting: LightingSpec };
+
+/**
+ * 精修提示词的确定性模板（D-708）：局部重绘、标记重绘、光影重生成三种模式。
+ *
+ * 纯函数，不调模型、不读库；同输入恒产同字节。用户文本（已 trim、限长）原样嵌入，不转义、不改写；
+ * 项目风格锚点不注入——参考图已经承载风格。光影文本只取英文投影，供应商侧提示词统一用英文。
+ */
+export function composeRefinePrompt(input: RefinePromptInput): string {
+  switch (input.mode) {
+    case "inpaint":
+      return `${input.prompt}
+
+Only change the masked region. Match the surrounding lighting, perspective, texture and art style.`;
+    case "mark_edit": {
+      if (!input.hasMarkup) {
+        return `Edit the reference image: ${input.instruction}. Keep everything else unchanged.`;
+      }
+      const marked = `Picture 1 shows the image with edit annotations. Apply exactly these edits: ${input.instruction}. Remove every annotation mark (strokes, arrows, text labels) from the result. Keep everything that is not annotated unchanged.`;
+      return input.sourceIncluded
+        ? `${marked} Picture 2 is the original image without annotations.`
+        : marked;
+    }
+    case "view_relight":
+      return `Relight the reference image without changing composition, characters, poses, costume or camera. Lighting: ${projectLightingToPromptText(input.lighting, "en")}`;
+  }
 }
 
 /**

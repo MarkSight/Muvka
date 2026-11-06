@@ -15,9 +15,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { type MuvkaDb, agentContextPins, agentSessions, projects, scriptEpisodes } from "@muvka/db";
+import {
+  type DbTransaction,
+  type MuvkaDb,
+  agentContextPins,
+  agentSessions,
+  projects,
+  scriptEpisodes,
+} from "@muvka/db";
 import { newId, now, projectChange } from "@muvka/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { type AgentTranscriptMessage, normalizeAgentTranscript } from "../agentTranscript";
 import {
   type DomainFailure,
@@ -381,4 +388,43 @@ export function deleteContextPin(
   return domainSuccess({ deleted: deleted > 0, id }, deleted > 0 ? pinChange(projectId, id) : [], {
     reused: deleted === 0,
   });
+}
+
+/** 会话复制 / 项目克隆写入的钉行：由调用方（会话复制契约）算好全部字段。 */
+export type CopiedContextPinRow = typeof agentContextPins.$inferInsert;
+
+/**
+ * 把已重映射的钉行写进调用方事务，返回写入行数。
+ * 不校验作用域、不广播变更：调用方（`prepareAgentSessionCopy` 的 `commit`）负责行内容与事务边界。
+ */
+export function copyContextPins(
+  tx: MuvkaDb | DbTransaction,
+  rows: readonly CopiedContextPinRow[],
+): number {
+  if (rows.length === 0) return 0;
+  tx.insert(agentContextPins)
+    .values([...rows])
+    .run();
+  return rows.length;
+}
+
+/**
+ * 删除落在一批转写消息上的钉（编辑重发截断会话时，被截消息上的钉随之失效），返回删除行数。
+ * 只按 `projectId + sessionId + messageId` 删；在调用方事务内执行。
+ */
+export function deleteContextPinsForMessages(
+  tx: MuvkaDb | DbTransaction,
+  input: { projectId: string; sessionId: string; messageIds: readonly string[] },
+): number {
+  if (input.messageIds.length === 0) return 0;
+  return tx
+    .delete(agentContextPins)
+    .where(
+      and(
+        eq(agentContextPins.projectId, input.projectId),
+        eq(agentContextPins.sessionId, input.sessionId),
+        inArray(agentContextPins.messageId, [...input.messageIds]),
+      ),
+    )
+    .run().changes;
 }

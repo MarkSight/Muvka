@@ -14,13 +14,14 @@ import {
 } from "@muvka/db";
 import { normalizeStoryboardInput, resolveStoryboardAssetRefs } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { assetMentionCatalog } from "./assetMentionCatalog";
 import {
   type PlanShot,
   type StoryboardPlanFinding,
   type StoryboardPlanFindingCode,
   validateStoryboardPlan,
 } from "./storyboardPlanValidator";
-import { assetMentionCatalog, rowCarriesAssetRefs } from "./storyboardWrite";
+import { rowCarriesAssetRefs } from "./storyboardWrite";
 import { loadAudioRoster } from "./trackAudioPlan";
 
 type PlanRow = {

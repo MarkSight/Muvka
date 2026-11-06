@@ -3,7 +3,9 @@ import { createDb, eq, projects, runMigrations, scriptWorkspaces, users } from "
 import { TaskCenter } from "@muvka/tasks";
 import { describe, expect, it } from "vitest";
 import {
+  createImportShellProject,
   createProject,
+  markProjectImportState,
   purgeOwnedProject,
   restoreTrashedProject,
   trashProject,
@@ -117,5 +119,57 @@ describe("project commands", () => {
     expect(restoreTrashedProject(db, "u1", "p1").ok).toBe(true);
     expect(purgeOwnedProject(db, center, "u1", "p1", []).ok).toBe(true);
     expect(db.select().from(projects).where(eq(projects.id, "p1")).get()).toBeUndefined();
+  });
+
+  it("createImportShellProject 建 importing 项目壳且不预建工作区，markProjectImportState 三态可切（含事务句柄）", () => {
+    const db = makeDb();
+    const shell = createImportShellProject(db, context, { name: "Imported", ownerUserId: "u1" });
+    expect(shell).toMatchObject({
+      userId: "u1",
+      name: "Imported",
+      importState: "importing",
+      deletedAt: 0,
+    });
+    expect(shell.id).toMatch(/^prj_/);
+    expect(
+      db.select().from(scriptWorkspaces).where(eq(scriptWorkspaces.projectId, shell.id)).all(),
+    ).toHaveLength(0);
+
+    markProjectImportState(db, shell.id, "failed");
+    expect(db.select().from(projects).where(eq(projects.id, shell.id)).get()?.importState).toBe(
+      "failed",
+    );
+    db.transaction((tx) => markProjectImportState(tx, shell.id, "ready"));
+    expect(db.select().from(projects).where(eq(projects.id, shell.id)).get()?.importState).toBe(
+      "ready",
+    );
+    markProjectImportState(db, shell.id, "importing");
+    expect(db.select().from(projects).where(eq(projects.id, shell.id)).get()?.importState).toBe(
+      "importing",
+    );
+  });
+
+  it("createProject 与 createImportShellProject 共用项目字段默认值", () => {
+    const db = makeDb();
+    const created = createProject(db, context, {
+      userId: "u1",
+      name: "N",
+      projectType: "comic_drama",
+    });
+    if (!created.ok) throw new Error("create failed");
+    const shell = createImportShellProject(db, context, { name: "N", ownerUserId: "u1" });
+    for (const key of [
+      "intro",
+      "promoPurpose",
+      "artStyle",
+      "genre",
+      "episodeCount",
+      "episodeDurationSec",
+      "videoRatio",
+      "imageQuality",
+      "projectType",
+    ] as const) {
+      expect(shell[key], key).toEqual(created.value[key]);
+    }
   });
 });

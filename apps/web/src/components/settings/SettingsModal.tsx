@@ -20,6 +20,7 @@
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
+import { isLocalEdition } from "@/lib/deployment";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
@@ -105,6 +106,10 @@ export function SettingsModal({
   // open 变真、元素挂载后调用。不要在这条 return 之后再加 hook。
   if (!open) return null;
   const isAdmin = me.data?.user?.role === "admin";
+  // 网络代理的入口口径（出站网络代理设计 D-911，用户裁决 U-901）：本地 / 试用发行的已登录用户就是设备主人，
+  // 服务器部署只给系统管理员；预览态不给。服务端守卫是 `requireNetworkSettingsManager`，这里只决定是否渲染。
+  const user = me.data?.user;
+  const canManageServerNetwork = Boolean(user) && !user?.preview && (isLocalEdition() || isAdmin);
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
     // 顺序即导航顺序；项目绑定项与管理员项按上下文整段拼进来。
@@ -183,7 +188,7 @@ export function SettingsModal({
           >
             <X size={22} />
           </button>
-          {activeSection === "general" && <GeneralSection />}
+          {activeSection === "general" && <GeneralSection serverNetwork={canManageServerNetwork} />}
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
           {activeSection === "persona" && projectId && <PersonaSection projectId={projectId} />}
           {activeSection === "memory" && projectId && <MemorySection projectId={projectId} />}
@@ -401,7 +406,7 @@ function ConnectionsSection() {
 // ── 模型服务（全局默认绑定） ──────────────────────────────────────────────────
 
 interface Binding {
-  /** 模型类别：text | image | video | tts。 */
+  /** 模型类别：text | image | video | tts | transcription。 */
   kind: string;
   /** 绑定槽位；这里是全局默认，固定 `default`。 */
   slot: string;
@@ -474,6 +479,7 @@ function ServicesSection() {
     { kind: "image" as const, label: t.slot_image },
     { kind: "video" as const, label: t.slot_video },
     { kind: "tts" as const, label: t.slot_tts },
+    { kind: "transcription" as const, label: t.slot_transcription },
   ];
 
   return (

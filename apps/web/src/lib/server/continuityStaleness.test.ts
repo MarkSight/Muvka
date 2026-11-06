@@ -37,6 +37,7 @@ import {
   resolveContinuityStaleness,
 } from "./continuityStaleness";
 import { freezeTrackGenerationSnapshot } from "./dataObjects/generationStateTransitions";
+import { recordDerivedMediaCandidate, selectMediaCandidate } from "./mediaCandidates";
 import { snapshotInputFingerprint } from "./videoRemoteRecovery";
 
 const PROJECT_ID = VISUAL_CONTINUITY_FIXTURE.projectId;
@@ -1206,6 +1207,133 @@ describe("continuity staleness read model", () => {
 
       expect(result.status).toBe("stale");
       expect(result.reasons).toEqual(["material_added"]);
+    });
+  });
+});
+
+describe("D-715 精修候选选用后的下游过期判定", () => {
+  const INPAINT = {
+    kind: "inpaint",
+    prompt: "把雨衣改成红色",
+    featherPx: 4,
+    model: "mock::edit",
+  } as const;
+
+  function registerRefinedBytes(db: MuvkaDb, dataRef: string, sha256: string): void {
+    db.insert(mediaAssetVersions)
+      .values({
+        id: `media-${dataRef}`,
+        ownerUserId: "usr_visual",
+        dataRef,
+        sha256,
+        byteLength: 9,
+        mediaKind: "image",
+        mediaType: "image/png",
+        createdAt: 3,
+      })
+      .run();
+  }
+
+  function refineAndSelect(
+    db: MuvkaDb,
+    input: {
+      target: { kind: "storyboard" | "derived_asset"; id: string };
+      parentId: string;
+      ref: string;
+    },
+  ): void {
+    const recorded = recordDerivedMediaCandidate(db, {
+      projectId: PROJECT_ID,
+      targetKind: input.target.kind,
+      targetId: input.target.id,
+      mediaKind: "image",
+      filePath: input.ref,
+      derivation: { params: INPAINT, key: `refine:${input.target.id}` },
+      sources: [
+        {
+          role: "base",
+          sourceCandidateId: input.parentId,
+          sourceRef: VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01,
+        },
+        { role: "mask", sourceCandidateId: null, sourceRef: "storage/images/mask.png" },
+      ],
+      snapshot: "parent_snapshot",
+    });
+    if ("error" in recorded) throw new Error(recorded.error);
+    const selected = selectMediaCandidate(db, {
+      projectId: PROJECT_ID,
+      candidateId: recorded.candidate.id,
+      // 精修候选的视觉门证据不会是 pass，选用走人工确认覆盖（与界面「确认选用」一致）。
+      confirmation: { confirmed: true, actor: "usr_visual", reason: "精修结果已目检" },
+    });
+    if ("error" in selected) throw new Error(`select failed: ${selected.error}`);
+  }
+
+  it("选用分镜精修候选后，引用该分镜的视频轨判 stale，变化材料为该分镜图", () => {
+    const { db } = setup({ candidateId: "cand_parent" });
+    const trackSnapshot = freezeTrackSnapshot(db, TRACK_ID);
+    storeVideoCandidate(db, { id: "vcand_done", snapshotJson: trackSnapshot });
+    db.update(videoTracks)
+      .set({ selectedCandidateId: "vcand_done", generationSnapshotRef: trackSnapshot })
+      .where(eq(videoTracks.id, TRACK_ID))
+      .run();
+    const refined = "https://assets.test/shot-ep1-01-refined.png";
+    registerRefinedBytes(db, refined, "sha256-shot-ep1-01-refined");
+
+    refineAndSelect(db, {
+      target: { kind: "storyboard", id: SHOT_ID },
+      parentId: "cand_parent",
+      ref: refined,
+    });
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_track", videoTrackId: TRACK_ID },
+    });
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toContain("material_changed");
+    expect(result.changedMaterialIds).toHaveLength(1);
+    expect(result.deltas[0]).toMatchObject({
+      kind: "changed",
+      semanticRole: "first_frame",
+      source: { kind: "storyboard", id: SHOT_ID },
+    });
+  });
+
+  it("选用资产精修候选后，引用该资产的分镜判 stale", () => {
+    const { db } = setup();
+    const assetId = VISUAL_CONTINUITY_FIXTURE.derivedCostumeId;
+    const refined = "https://assets.test/lin-raincoat-refined.png";
+    registerRefinedBytes(db, refined, "sha256-raincoat-refined");
+    const parent = db
+      .insert(mediaCandidates)
+      .values({
+        id: "cand_asset_parent",
+        projectId: PROJECT_ID,
+        targetKind: "derived_asset",
+        targetId: assetId,
+        mediaKind: "image",
+        filePath: VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01,
+        state: "succeeded",
+        selected: true,
+        createdAt: 4,
+        selectedAt: 4,
+      })
+      .returning()
+      .get();
+
+    refineAndSelect(db, {
+      target: { kind: "derived_asset", id: assetId },
+      parentId: parent.id,
+      ref: refined,
+    });
+
+    const result = storyboardResult(db);
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toContain("material_changed");
+    expect(result.deltas[0]).toMatchObject({
+      kind: "changed",
+      source: { kind: "derived_asset", id: assetId },
     });
   });
 });

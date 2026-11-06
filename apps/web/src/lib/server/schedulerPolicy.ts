@@ -6,7 +6,7 @@
  * 宁可让真正连不上的后端快速失败，也不要静默挂住。
  * 本地端点（LM Studio / ComfyUI）共用本机算力，由进程级的 `LocalEndpointLease` 串行化。
  */
-import { type MuvkaDb, chapters, modelBindings, providerConfigs } from "@muvka/db";
+import { type MuvkaDb, chapters, modelBindings, providerConfigs, providerTrials } from "@muvka/db";
 import { type ProviderDef, resolveEffectiveConcurrency } from "@muvka/shared";
 import type { PoolPolicy, TaskRow } from "@muvka/tasks";
 import { and, eq, isNull } from "drizzle-orm";
@@ -17,7 +17,7 @@ import {
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 
 /** 任务类型消费的 provider 能力；`null` = 不进任何 provider 池（如 export）。 */
-const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
+const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | "transcription" | null> = {
   creative_document_generation: "text",
   story_bible_generation: "text",
   chapter_outline_generation: "text",
@@ -41,6 +41,15 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   voice_clone_prepare: "tts",
   sound_recipe_render: null,
   export: null,
+  // 精修调图片模型；宫格切分与配音剪辑、归档导入、兼容预览是纯本地处理，不进 provider 池。
+  image_refinement: "image",
+  image_grid_split: null,
+  // 视觉说明与节奏小结走文本模型；解析不到文本连接时进共享本地池。
+  reference_breakdown: "text",
+  speech_transcription: "transcription",
+  project_archive_import: null,
+  media_compat_preview: null,
+  audio_candidate_edit: null,
 };
 
 /** 派发优先级：数字越小越先派发（先放行便宜的文本，再图片，最后长视频）；数值只有顺序含义。 */
@@ -58,11 +67,17 @@ const TYPE_PRIORITY: Record<string, number> = {
   voice_design: 1,
   voice_clone_prepare: 1,
   sound_recipe_render: 1,
+  speech_transcription: 1,
+  audio_candidate_edit: 1,
+  image_refinement: 2,
+  image_grid_split: 2,
   asset_image_generation: 2,
   derived_asset_generation: 2,
   storyboard_image_generation: 2,
   image_flow_generation: 2,
   video_generation: 3,
+  // 拉片是长时本地处理，排在视频生成之后、导出之前，不挤占交互性生成。
+  reference_breakdown: 4,
   export: 5,
 };
 
@@ -80,6 +95,13 @@ const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined>
   voice_design: "audio",
   voice_clone_prepare: "audio",
   sound_recipe_render: "audio",
+  // 写同一目标的任务接入既有 media 序列键：精修 / 宫格与该目标的常规出图互斥，
+  // 剪辑与 tts 同键，拉片与识别按拉片 id 各自一把。
+  image_refinement: "image",
+  image_grid_split: "image",
+  reference_breakdown: "video",
+  speech_transcription: "audio",
+  audio_candidate_edit: "audio",
 };
 
 /** 本地端点种类；两种服务都跑在本机，共用同一把租约。 */
@@ -286,7 +308,7 @@ function decodePoolKey(poolKey: string): { providerId: string; configId: string 
  */
 function resolveProviderConfigForTask(
   db: MuvkaDb,
-  kind: "image" | "video" | "tts" | "text",
+  kind: "image" | "video" | "tts" | "text" | "transcription",
   ownerId: string | null,
   modelRef?: string | null,
 ): { providerId: string; configId: string } | null {
@@ -378,6 +400,21 @@ export function startHealthLoop(_db: MuvkaDb, _intervalMs = 15_000): () => void 
   return () => {};
 }
 
+/** 取试生成任务背后的连接：试生成行冻结了 provider 与配置行，不重新解析模型引用。 */
+function trialConnection(
+  db: MuvkaDb,
+  task: TaskRow,
+): { providerId: string; configId: string } | null {
+  const trialId = task.relatedObject?.kind === "provider_trial" ? task.relatedObject.id : null;
+  if (!trialId) return null;
+  const row = db
+    .select({ providerId: providerTrials.providerId, configId: providerTrials.providerConfigId })
+    .from(providerTrials)
+    .where(eq(providerTrials.id, trialId))
+    .get();
+  return row ?? null;
+}
+
 /**
  * 装配调度策略。每个方法都是即时查询、没有缓存，因此配置改动在下一个调度 tick 生效。
  * 返回 `Partial<PoolPolicy>`，由任务中心与默认值合并。
@@ -398,6 +435,11 @@ export function buildPoolPolicy(db: MuvkaDb): Partial<PoolPolicy> {
       const resolved = resolveProviderConfigForTask(db, "text", ownerId, null);
       if (!resolved) return null;
       return `${resolved.providerId}${POOL_KEY_SEPARATOR}${resolved.configId}`;
+    }
+    // 试生成不属于任何项目（projectId 是空哨兵）：池按试生成行冻结的连接配置行计。
+    if (task.type === "provider_trial") {
+      const trial = trialConnection(db, task);
+      return trial ? `${trial.providerId}${POOL_KEY_SEPARATOR}${trial.configId}` : null;
     }
     const kind = TYPE_KIND[task.type];
     if (!kind) return null;
@@ -420,6 +462,17 @@ export function buildPoolPolicy(db: MuvkaDb): Partial<PoolPolicy> {
     const mediaKind = MEDIA_SERIAL_KIND[task.type];
     if (mediaKind && task.relatedObject) {
       return `media:${mediaKind}:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;
+    }
+    // 同一连接同一时刻只跑一个试生成，序列键与池键用同一个配置行。
+    if (task.type === "provider_trial") {
+      const trial = trialConnection(db, task);
+      return trial ? `provider-trial:${trial.configId}` : null;
+    }
+    // 项目包导入按目标项目互斥；兼容预览按缓存键互斥，同一份预览不会并发生成两次。
+    if (task.type === "project_archive_import") return `project-import:${task.projectId}`;
+    if (task.type === "media_compat_preview") {
+      const cacheKey = task.payload?.cacheKey;
+      return typeof cacheKey === "string" && cacheKey ? `media-preview:${cacheKey}` : null;
     }
     if (task.type !== "chapter_writing" || task.relatedObject?.kind !== "chapter") return null;
     // 同一本小说同时只写一章；payload 里的 novelId 优先，老任务行回落到查章节表。

@@ -221,7 +221,7 @@ describe("category tabs render and switch (D-001/D-002)", () => {
     const text = screen.getByRole("tab", { name: /t:connectionKind_text/ });
     text.focus();
     fireEvent.keyDown(text, { key: "ArrowLeft" });
-    const speech = screen.getByRole("tab", { name: /t:connectionKind_tts/ });
+    const speech = screen.getByRole("tab", { name: /t:connectionKind_transcription/ });
     expect(speech).toHaveFocus();
     expect(speech).toHaveAttribute("aria-selected", "true");
     expect(text).toHaveAttribute("tabindex", "-1");
@@ -234,10 +234,10 @@ describe("category tabs render and switch (D-001/D-002)", () => {
     expect(speech).toHaveFocus();
   });
 
-  it("renders all four category tabs and shows only the text category's connections", () => {
+  it("renders all five category tabs and shows only the text category's connections", () => {
     render(<ClassifiedConnections />);
 
-    for (const key of ["text", "image", "video", "tts"]) {
+    for (const key of ["text", "image", "video", "tts", "transcription"]) {
       expect(
         screen.getByRole("tab", { name: new RegExp(`t:connectionKind_${key}`) }),
       ).toBeVisible();
@@ -271,6 +271,16 @@ describe("category tabs render and switch (D-001/D-002)", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_tts/ }));
     expect(screen.getByText("t:connectionsTabHint")).toBeVisible();
+    expect(screen.queryByText("t:connectionsTabHintTranscription")).not.toBeInTheDocument();
+  });
+
+  it("shows the speech recognition hint only on the recognition tab", () => {
+    render(<ClassifiedConnections />);
+    expect(screen.queryByText("t:connectionsTabHintTranscription")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_transcription/ }));
+    expect(screen.getByText("t:connectionsTabHintTranscription")).toBeVisible();
+    expect(screen.queryByText("t:connectionsTabHint")).not.toBeInTheDocument();
   });
 });
 

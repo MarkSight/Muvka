@@ -207,6 +207,161 @@
       "en": "Shot",
       "translations": { "zh": "镜头", "ja": "ショット" },
       "note": "Shot 与 Camera（运镜槽位）在中文都可译「镜头」，由 key 语境决定；待裁决是否给 Camera 另定译法。"
+    },
+    {
+      "id": "dictation",
+      "status": "proposed",
+      "en": "Dictation",
+      "translations": { "zh": "语音输入", "ja": "音声入力" },
+      "note": "输入框旁的录音按钮：录音交给识别连接转成文本插入光标处，不自动提交；与字幕 / 拉片的「语音识别」是同一识别连接的不同入口。"
+    },
+    {
+      "id": "proxy",
+      "status": "proposed",
+      "en": "Proxy",
+      "whenEn": "\\bprox(y|ies)\\b",
+      "translations": { "zh": "代理", "ja": "プロキシ" },
+      "note": "网络代理；与 Agent（智能体）区分，见 agent 条目。"
+    },
+    {
+      "id": "speech-recognition",
+      "status": "proposed",
+      "en": "Speech recognition",
+      "translations": { "zh": "语音识别", "ja": "音声認識" },
+      "note": "设置页第五个连接类别：把音频转成文本的识别连接；字幕、拉片台词与语音输入共用同一连接。"
+    },
+    {
+      "id": "refine",
+      "status": "proposed",
+      "en": "Refine",
+      "translations": { "zh": "精修", "ja": "レタッチ" },
+      "note": "图片候选上的局部修改入口总称，涵盖局部重绘、标记重绘、光影重生成与宫格切分。"
+    },
+    {
+      "id": "inpaint",
+      "status": "proposed",
+      "en": "Inpaint",
+      "translations": { "zh": "局部重绘", "ja": "部分再描画" },
+      "note": "只重绘蒙版涂出的区域，其余像素保持原图。"
+    },
+    {
+      "id": "mark-edit",
+      "status": "proposed",
+      "en": "Mark-up edit",
+      "translations": { "zh": "标记重绘", "ja": "マークアップ修正" },
+      "note": "在图上标出位置并写修改说明，由模型整图重出。"
+    },
+    {
+      "id": "mask",
+      "status": "proposed",
+      "en": "Mask",
+      "translations": { "zh": "蒙版", "ja": "マスク" },
+      "note": "局部重绘时涂出的编辑区域，白色为编辑区。"
+    },
+    {
+      "id": "grid-split",
+      "status": "proposed",
+      "en": "Grid split",
+      "translations": { "zh": "宫格切分", "ja": "グリッド分割" },
+      "note": "把一张宫格图按行列切开，回填到用户指派的目标。"
+    },
+    {
+      "id": "relight",
+      "status": "proposed",
+      "en": "Relight",
+      "translations": { "zh": "光影重生成", "ja": "ライティング変更" },
+      "note": "按光影参数让模型整图重出，保持构图与主体。"
+    },
+    {
+      "id": "lighting-baseline",
+      "status": "proposed",
+      "en": "Lighting baseline",
+      "translations": { "zh": "光影基准", "ja": "ライティング基準" },
+      "note": "场景资产上设置的默认光影，分镜以它为起点。"
+    },
+    {
+      "id": "camera-angle",
+      "status": "proposed",
+      "en": "Camera angle",
+      "translations": { "zh": "视角", "ja": "アングル" },
+      "note": "资产的水平角、俯仰角、景别与焦距组合，用于新增视角衍生。"
+    },
+    {
+      "id": "steer",
+      "status": "proposed",
+      "en": "Steer",
+      "translations": { "zh": "引导", "ja": "割り込み" },
+      "note": "回复进行中插入的用户补充，不是重新开始。"
+    },
+    {
+      "id": "branch",
+      "status": "proposed",
+      "en": "Branch",
+      "translations": { "zh": "分支", "ja": "分岐" },
+      "note": "从对话某一轮复制出的新对话，源对话不变。"
+    },
+    {
+      "id": "project-package",
+      "status": "proposed",
+      "en": "Project package",
+      "translations": { "zh": "项目包", "ja": "プロジェクトパッケージ" },
+      "note": "包含项目切片与媒体的便携归档包。"
+    },
+    {
+      "id": "duplicate",
+      "status": "proposed",
+      "en": "Duplicate",
+      "translations": { "zh": "复制", "ja": "複製" },
+      "note": "克隆项目并共享底层媒体存储。"
+    },
+    {
+      "id": "compatible-preview",
+      "status": "proposed",
+      "en": "Compatible preview",
+      "translations": { "zh": "兼容预览", "ja": "互換プレビュー" },
+      "note": "浏览器不支持原生解码时按需生成的兼容性预览副本。"
+    },
+    {
+      "id": "reference-breakdown",
+      "status": "proposed",
+      "en": "Reference breakdown",
+      "translations": { "zh": "拉片", "ja": "参考映像の分解" },
+      "note": "参考片拉片"
+    },
+    {
+      "id": "reference-suggestion",
+      "status": "proposed",
+      "en": "Suggested",
+      "translations": { "zh": "参考建议", "ja": "参考提案" },
+      "note": "分镜上的参考建议"
+    },
+    {
+      "id": "trial",
+      "status": "proposed",
+      "en": "Trial",
+      "translations": { "zh": "试生成", "ja": "試し生成" },
+      "note": "连接设置中的付费试生成测试台"
+    },
+    {
+      "id": "model-settings",
+      "status": "proposed",
+      "en": "Model settings",
+      "translations": { "zh": "模型参数", "ja": "モデル設定" },
+      "note": "模型专属参数"
+    },
+    {
+      "id": "audio-edit",
+      "status": "proposed",
+      "en": "Audio edit",
+      "translations": { "zh": "音频剪辑", "ja": "音声編集" },
+      "note": "音频候选的剪辑与变速"
+    },
+    {
+      "id": "note",
+      "status": "proposed",
+      "en": "Note",
+      "translations": { "zh": "备注", "ja": "ノート" },
+      "note": "画布备注（用户批注，不对 provider / Agent 可见）"
     }
   ]
 }

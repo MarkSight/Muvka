@@ -36,6 +36,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { StateChip } from "./StateChip";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
 import {
   GLOBAL_VIDEO_PLAYBACK_GROUP,
@@ -43,6 +44,7 @@ import {
   registerPlaybackMember,
 } from "./mediaPlaybackGroup";
 import { previewAspect } from "./mediaPreviewLayout";
+import { useCompatPreview } from "./useCompatPreview";
 
 /** 预览的媒体类型。音频没有画面，只渲染播放器或状态行。 */
 export type MediaKind = "image" | "video" | "audio";
@@ -204,6 +206,7 @@ export function MediaPreview({
   // 图片尚未解码完成：此时画框背后是黑色 letterbox 底，用骨架占位而不是一块纯黑；换 URL 时重置。
   const [imageLoaded, setImageLoaded] = useState(false);
   const url = authorizedSrc ? (src ?? null) : projectId ? resolveSrc(projectId, src) : null;
+  const compat = useCompatPreview({ url, state });
   /** 已上报过尺寸的 URL，保证每个 URL 只上报一次。 */
   const naturalSizeReportedForUrlRef = useRef<string | null>(null);
   // 换媒体地址就清掉失败标记、重试计数与尺寸上报记录；依赖只列 url，重试计数变化不该重置这些。
@@ -229,11 +232,32 @@ export function MediaPreview({
     return () => clearTimeout(timer);
   }, [failed, kind, retryKey, state, url]);
 
-  const mediaUrl = url ? urlWithRetryToken(url, retryKey) : null;
+  // 图片在自动重试耗尽后请求兼容预览（D-1118）
+  useEffect(() => {
+    if (kind === "image" && failed && retryKey >= MAX_MEDIA_LOAD_RETRIES) {
+      if (url?.startsWith("/api/") && state !== "failed" && compat.status === "idle") {
+        compat.requestCompat();
+      }
+    }
+  }, [kind, failed, retryKey, url, state, compat]);
+
+  const mediaUrl =
+    compat.isCompat && compat.compatUrl
+      ? compat.compatUrl
+      : url
+        ? urlWithRetryToken(url, retryKey)
+        : null;
   const renderMode = resolveMediaRenderMode({ state, hasSrc: !!mediaUrl, loadFailed: failed });
   const ok = renderMode === "media" && mediaUrl;
   const handleLoad = () => setFailed(false);
-  const handleError = () => setFailed(true);
+  const handleError = (mediaError?: MediaError | null) => {
+    const isDecodeOrUnsupported = mediaError && (mediaError.code === 3 || mediaError.code === 4);
+    if (isDecodeOrUnsupported && url?.startsWith("/api/") && state !== "failed") {
+      compat.requestCompat();
+      return;
+    }
+    setFailed(true);
+  };
   /** 上报原始尺寸；无回调、尺寸非正、或该 URL 已上报过时都不发。 */
   const reportNaturalSize = (width: number, height: number) => {
     if (!onNaturalSize || !url) return;
@@ -281,7 +305,7 @@ export function MediaPreview({
         src={mediaUrl}
         className={`w-full ${className}`}
         onCanPlay={handleLoad}
-        onError={handleError}
+        onError={(event) => handleError(event.currentTarget.error)}
       />
     ) : (
       <div
@@ -309,7 +333,14 @@ export function MediaPreview({
       className={`relative overflow-hidden border border-line bg-letterbox ${FRAME_RADIUS_CLASS[frame]} ${className}`}
       style={{ aspectRatio: viewport === "square" ? "1" : aspectRatio(ratio) }}
     >
-      {ok ? (
+      {compat.status === "queued" ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-panel text-fg">
+          <StateChip state="running" showSpinner />
+          <span className="select-none px-1 text-center text-11 text-fg-muted">
+            {t.compatPreviewPreparing}
+          </span>
+        </div>
+      ) : ok ? (
         kind === "video" ? (
           <VideoPreview
             src={mediaUrl}
@@ -353,7 +384,7 @@ export function MediaPreview({
                   event.currentTarget.naturalHeight,
                 );
               }}
-              onError={handleError}
+              onError={() => handleError()}
             />
             {onClick && (
               <button
@@ -417,6 +448,19 @@ export function MediaPreview({
           labels={{ preview: t.previewLabel, expired: t.state_expired }}
         />
       )}
+
+      {compat.isCompat && (
+        <span
+          data-testid="compat-preview-badge"
+          className="pointer-events-none absolute left-1.5 bottom-1.5 z-10 flex h-5 select-none items-center gap-1 rounded-full px-1.5 text-10 font-semibold backdrop-blur-sm"
+          style={{
+            color: "rgb(var(--mal-media-overlay-fg))",
+            background: "var(--mal-media-scrim)",
+          }}
+        >
+          {t.compatPreviewBadge}
+        </span>
+      )}
     </div>
   );
 }
@@ -445,7 +489,7 @@ function VideoPreview({
   fitClass: string;
   onClick?: () => void;
   onReady: () => void;
-  onError: () => void;
+  onError: (mediaError?: MediaError | null) => void;
   onNaturalSize?: (width: number, height: number) => void;
   /** 元素自身时长，回调给上层的 §7.6 左下时长胶囊。 */
   onDuration?: (seconds: number) => void;
@@ -532,7 +576,7 @@ function VideoPreview({
         playsInline
         muted={muted}
         className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
-        onError={onError}
+        onError={(event) => onError(event.currentTarget.error)}
         onClick={onClick ?? togglePlayback}
         onLoadedMetadata={(event) => {
           // 元数据一到就算尺寸与时长：同步进度、上报原始尺寸、上报时长（都只在有值时）。

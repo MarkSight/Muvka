@@ -360,3 +360,222 @@ CREATE TABLE IF NOT EXISTS workflow_definitions (
     }
   })();
 }
+
+/** 表是否存在（缺上游表的最小旧库要在这里被识别出来）。 */
+function tableExists(db: MuvkaDb, table: string): boolean {
+  return Boolean(
+    db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
+  );
+}
+
+/** 所有 `tables` 都存在时才为真。 */
+function allTablesExist(db: MuvkaDb, tables: readonly string[]): boolean {
+  return tables.every((table) => tableExists(db, table));
+}
+
+/**
+ * 能力升级三期的新表与新列（迁移 0019 的幂等兜底）：候选血缘及来源子表、视角规格、场景光影基准、
+ * 拉片三表、Agent 排队输入、试生成、项目导入状态、视频候选恢复窗口两列。
+ *
+ * 只增结构、不回填、不改既有行；上游表缺失（最小旧库）时对应部分直接跳过。
+ * 视频候选失败终态的 `recovered` -> `ignored` 是数据迁移，只在 0019 的 SQL 里，不在这里。
+ * 列与表的形状必须与 `schema.ts` 及 0019 逐字一致。
+ */
+export function ensureCapabilityUpgradeWaveSchema(db: MuvkaDb): void {
+  db.$client.transaction(() => {
+    if (tableExists(db, "media_candidates")) {
+      ensureColumn(
+        db,
+        "media_candidates",
+        "derivation_kind",
+        "ALTER TABLE media_candidates ADD COLUMN derivation_kind TEXT",
+      );
+      ensureColumn(
+        db,
+        "media_candidates",
+        "derivation_params",
+        "ALTER TABLE media_candidates ADD COLUMN derivation_params TEXT",
+      );
+      ensureColumn(
+        db,
+        "media_candidates",
+        "derivation_key",
+        "ALTER TABLE media_candidates ADD COLUMN derivation_key TEXT",
+      );
+      db.$client.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS media_candidates_derivation_key_idx
+          ON media_candidates(project_id, derivation_key);
+        CREATE TABLE IF NOT EXISTS media_candidate_sources (
+          candidate_id TEXT NOT NULL REFERENCES media_candidates(id) ON DELETE CASCADE,
+          ordinal INTEGER NOT NULL,
+          project_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          source_candidate_id TEXT,
+          source_ref TEXT NOT NULL,
+          source_sha256 TEXT,
+          PRIMARY KEY (candidate_id, ordinal)
+        );
+        CREATE INDEX IF NOT EXISTS media_candidate_sources_parent_idx
+          ON media_candidate_sources(project_id, source_candidate_id);
+      `);
+    }
+    if (tableExists(db, "derived_assets")) {
+      ensureColumn(
+        db,
+        "derived_assets",
+        "view_spec",
+        "ALTER TABLE derived_assets ADD COLUMN view_spec TEXT",
+      );
+    }
+    if (tableExists(db, "assets")) {
+      ensureColumn(
+        db,
+        "assets",
+        "lighting_baseline",
+        "ALTER TABLE assets ADD COLUMN lighting_baseline TEXT",
+      );
+    }
+    if (tableExists(db, "projects")) {
+      ensureColumn(
+        db,
+        "projects",
+        "import_state",
+        "ALTER TABLE projects ADD COLUMN import_state TEXT NOT NULL DEFAULT 'ready'",
+      );
+    }
+    if (tableExists(db, "video_candidates")) {
+      ensureColumn(
+        db,
+        "video_candidates",
+        "recovery_failing_since",
+        "ALTER TABLE video_candidates ADD COLUMN recovery_failing_since INTEGER",
+      );
+      ensureColumn(
+        db,
+        "video_candidates",
+        "link_refresh_count",
+        "ALTER TABLE video_candidates ADD COLUMN link_refresh_count INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    if (tableExists(db, "media_asset_versions")) {
+      db.$client.exec(`
+        CREATE TABLE IF NOT EXISTS reference_breakdowns (
+          id TEXT PRIMARY KEY NOT NULL,
+          project_id TEXT NOT NULL,
+          source_media_version_id TEXT NOT NULL REFERENCES media_asset_versions(id) ON DELETE RESTRICT,
+          title TEXT NOT NULL DEFAULT '',
+          params TEXT NOT NULL,
+          source_facts TEXT,
+          state TEXT NOT NULL DEFAULT 'queued',
+          phase TEXT NOT NULL DEFAULT 'probe',
+          progress TEXT NOT NULL DEFAULT '{}',
+          scan_checkpoint TEXT,
+          rhythm TEXT,
+          vision_state TEXT NOT NULL DEFAULT 'not_requested',
+          vision_model_ref TEXT,
+          dialogue TEXT NOT NULL DEFAULT '{"state":"unrecognized","reason":"not_started"}',
+          task_id TEXT,
+          failure_code TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS reference_breakdowns_project_idx
+          ON reference_breakdowns(project_id, created_at);
+        CREATE INDEX IF NOT EXISTS reference_breakdowns_source_idx
+          ON reference_breakdowns(source_media_version_id);
+      `);
+    }
+    if (tableExists(db, "reference_breakdowns")) {
+      db.$client.exec(`
+        CREATE TABLE IF NOT EXISTS reference_breakdown_shots (
+          id TEXT PRIMARY KEY NOT NULL,
+          breakdown_id TEXT NOT NULL REFERENCES reference_breakdowns(id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL,
+          ord INTEGER NOT NULL,
+          start_ms INTEGER NOT NULL,
+          end_ms INTEGER NOT NULL,
+          cut_score REAL,
+          keyframe_ref TEXT,
+          vision_state TEXT NOT NULL DEFAULT 'pending',
+          vision TEXT,
+          dialogue_lines TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS reference_breakdown_shots_ord_unique
+          ON reference_breakdown_shots(breakdown_id, ord);
+        CREATE INDEX IF NOT EXISTS reference_breakdown_shots_project_idx
+          ON reference_breakdown_shots(project_id);
+      `);
+    }
+    if (allTablesExist(db, ["storyboards", "reference_breakdowns", "reference_breakdown_shots"])) {
+      db.$client.exec(`
+        CREATE TABLE IF NOT EXISTS storyboard_reference_suggestions (
+          id TEXT PRIMARY KEY NOT NULL,
+          project_id TEXT NOT NULL,
+          storyboard_id TEXT NOT NULL REFERENCES storyboards(id) ON DELETE CASCADE,
+          breakdown_id TEXT NOT NULL REFERENCES reference_breakdowns(id) ON DELETE CASCADE,
+          shot_id TEXT NOT NULL REFERENCES reference_breakdown_shots(id) ON DELETE CASCADE,
+          suggested TEXT NOT NULL,
+          baseline TEXT NOT NULL,
+          field_states TEXT NOT NULL,
+          adopted_previous TEXT NOT NULL DEFAULT '{}',
+          state TEXT NOT NULL DEFAULT 'pending',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS storyboard_reference_suggestions_pending_unique
+          ON storyboard_reference_suggestions(storyboard_id) WHERE state = 'pending';
+        CREATE INDEX IF NOT EXISTS storyboard_reference_suggestions_breakdown_idx
+          ON storyboard_reference_suggestions(project_id, breakdown_id);
+      `);
+    }
+    if (allTablesExist(db, ["projects", "agent_sessions"])) {
+      db.$client.exec(`
+        CREATE TABLE IF NOT EXISTS agent_queued_inputs (
+          id TEXT PRIMARY KEY NOT NULL,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          steer INTEGER NOT NULL DEFAULT 0,
+          actor_id TEXT NOT NULL,
+          model TEXT,
+          effort TEXT,
+          context TEXT,
+          created_at INTEGER NOT NULL,
+          CONSTRAINT agent_queued_inputs_steer_check CHECK(steer IN (0,1))
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS agent_queued_inputs_session_seq_unique
+          ON agent_queued_inputs(session_id, seq);
+      `);
+    }
+    if (tableExists(db, "users")) {
+      db.$client.exec(`
+      CREATE TABLE IF NOT EXISTS provider_trials (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        provider_config_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL,
+        task_id TEXT,
+        credential_fingerprint TEXT NOT NULL,
+        request_params TEXT NOT NULL,
+        exchanges TEXT NOT NULL DEFAULT '[]',
+        omitted_exchanges INTEGER NOT NULL DEFAULT 0,
+        result_ref TEXT,
+        result_media_type TEXT,
+        error_code TEXT,
+        error_detail TEXT,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        finished_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS provider_trials_owner_idx
+        ON provider_trials(user_id, provider_config_id, created_at);
+    `);
+    }
+  })();
+}

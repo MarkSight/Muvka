@@ -10,7 +10,14 @@
  * 本文件是 `projects` 的 command owner 之一（另一个是 `projectDeletion.ts`），注释里不得出现
  * 调用形态的表写入。
  */
-import { type MuvkaDb, assets, projects, scriptWorkspaces, voiceProfiles } from "@muvka/db";
+import {
+  type DbTransaction,
+  type MuvkaDb,
+  assets,
+  projects,
+  scriptWorkspaces,
+  voiceProfiles,
+} from "@muvka/db";
 import { newId, now, pickEditableProjectPatch } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
@@ -62,7 +69,20 @@ export function createProject(db: MuvkaDb, context: OperationContext, input: Cre
     return domainFailure("invalid_relation", "Project type is not creatable");
   const timestamp = now();
   const id = input.id ?? newId("prj");
-  const row = {
+  const row = buildProjectRow(id, input, timestamp);
+  db.transaction((tx) => {
+    tx.insert(projects).values(row).run();
+    for (const kind of SCRIPT_KINDS)
+      tx.insert(scriptWorkspaces)
+        .values({ id: newId("sws"), projectId: id, kind, updatedAt: timestamp })
+        .run();
+  });
+  return domainSuccess(row, []);
+}
+
+/** 项目行的字段默认值：`createProject` 与导入项目壳共用同一份，避免两处各写一遍。 */
+function buildProjectRow(id: string, input: CreateInput, timestamp: number) {
+  return {
     id,
     userId: input.userId,
     name: input.name,
@@ -82,14 +102,71 @@ export function createProject(db: MuvkaDb, context: OperationContext, input: Cre
     createdAt: timestamp,
     updatedAt: timestamp,
   };
-  db.transaction((tx) => {
-    tx.insert(projects).values(row).run();
-    for (const kind of SCRIPT_KINDS)
-      tx.insert(scriptWorkspaces)
-        .values({ id: newId("sws"), projectId: id, kind, updatedAt: timestamp })
-        .run();
-  });
-  return domainSuccess(row, []);
+}
+
+/** 项目包导入 / 克隆的写入状态。 */
+export type ProjectImportState = "importing" | "ready" | "failed";
+
+/**
+ * 建导入项目壳：`importState = "importing"`，字段默认值与 `createProject` 同源。
+ *
+ * 不预建 `skeleton` / `strategy` 工作区：`script_workspaces` 有 `(projectId, kind)` 唯一索引，
+ * 预建会与包内的工作区行冲突；工作区行由导入写入器随包还原。壳在导入完成前对用户不可见（状态 `importing`），
+ * 场景类型不在这里校验——项目类型随包里的项目行还原。
+ * `context` 当前没有参与判定，保留它是为了与 `createProject` 的命令签名一致。
+ */
+export function createImportShellProject(
+  db: MuvkaDb,
+  context: OperationContext,
+  input: { name: string; ownerUserId: string },
+) {
+  const row = {
+    ...buildProjectRow(
+      newId("prj"),
+      {
+        userId: input.ownerUserId,
+        name: input.name,
+        projectType: "comic_drama",
+      },
+      now(),
+    ),
+    importState: "importing" as const,
+  };
+  db.insert(projects).values(row).run();
+  return row;
+}
+
+/**
+ * 切换项目的导入状态；接受事务句柄，导入写入事务里与业务行同提交（`ready`）。
+ * 不校验归属：调用方是导入编排，项目壳由它刚建出；不存在的项目是空操作。
+ */
+export function markProjectImportState(
+  db: MuvkaDb | DbTransaction,
+  projectId: string,
+  state: ProjectImportState,
+): void {
+  db.update(projects).set({ importState: state }).where(eq(projects.id, projectId)).run();
+}
+
+/** 导入写入器可覆盖项目壳的字段：不含归属与回收站、导入状态（那些归壳自己）。 */
+export type ImportedProjectFields = Partial<
+  Omit<
+    typeof projects.$inferInsert,
+    "id" | "userId" | "deletedAt" | "purgeMediaKinds" | "importState"
+  >
+>;
+
+/**
+ * 把包内项目行的创作字段还原到导入项目壳（场景、画风、画幅、分集规模等）。
+ * 调用方是导入写入器，在导入写入事务里与业务行同提交；`projects` 行的写入口收口在本命令 owner。
+ */
+export function applyImportedProjectFields(
+  db: MuvkaDb | DbTransaction,
+  projectId: string,
+  fields: ImportedProjectFields,
+): void {
+  if (Object.keys(fields).length === 0) return;
+  db.update(projects).set(fields).where(eq(projects.id, projectId)).run();
 }
 
 /**

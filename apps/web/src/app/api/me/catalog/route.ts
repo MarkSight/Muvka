@@ -72,7 +72,7 @@ export async function GET(req: Request) {
     if (!parsed.success) return NextResponse.json({ error: "invalid_kind" }, { status: 400 });
     kinds = [parsed.data];
   } else {
-    kinds = ["text", "image", "video", "tts"];
+    kinds = ["text", "image", "video", "tts", "transcription"];
   }
   // `refresh=1` 跳过发现缓存但仍回写：模型选择器的手动刷新按钮用。与 per-provider 路由的
   // 同名参数同口径，只影响缓存读取，不改变目录的组装规则。
@@ -213,7 +213,11 @@ function catalogModel(
     kind: string,
   ) => { creditsPerUnit: number } | undefined,
 ): CatalogModel {
-  const tariff = tier === "system" ? tariffFor(def.id, model.modelName, model.kind) : undefined;
+  // 识别不计费（D-809）：即使价目表里误有该 kind 的行也不挂价。
+  const tariff =
+    tier === "system" && model.kind !== "transcription"
+      ? tariffFor(def.id, model.modelName, model.kind)
+      : undefined;
   return {
     providerId: def.id,
     providerName: def.name,
@@ -223,7 +227,7 @@ function catalogModel(
     source: model.source,
     tier,
     creditsPerUnit: tariff ? tariff.creditsPerUnit : null,
-    unit: tariff ? SERVICE_UNITS[model.kind] : null,
+    unit: tariff && model.kind !== "transcription" ? SERVICE_UNITS[model.kind] : null,
     ...voiceModesField(def, model.kind, model.modelName),
   };
 }

@@ -26,6 +26,7 @@ import {
   createGenerationRequest,
   ensureCreationGenerationTask,
 } from "@/lib/server/dataObjects/generationRequestCommands";
+import { modelParameterSpecResolverForUser } from "@/lib/server/modelParameterSpecs";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
 import {
@@ -218,6 +219,8 @@ export async function POST(req: Request) {
       ...deriveOpenAiImageCreationProfiles(db, userId),
     ],
     availability: resolveCreationAvailability(db, userId),
+    // D-1205：源配方带 modelParameters 时，新请求按当前规格重新校验并冻结，规格已删除则被拒。
+    modelParameterSpecs: modelParameterSpecResolverForUser(db, userId),
     lineage: {
       parentRequestId: source.requestId,
       sourceCandidateId: source.outputId,

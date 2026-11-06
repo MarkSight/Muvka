@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   createDb,
@@ -32,17 +31,22 @@ import {
   mediaCandidateBodyHash,
   mediaCandidateEvidenceFingerprint,
   readMediaCandidateSnapshotHash,
+  recordDerivedMediaCandidate,
   recordMediaCandidate,
   recordMediaCandidateGateDecision,
   resolveMediaCandidateGateEvidence,
   selectMediaCandidate,
   withMediaCandidateGateStatus,
 } from "./mediaCandidates";
+import { TTS_LINE_FINGERPRINT_PREFIX } from "./shotDialogueTimeline";
 
 type Db = ReturnType<typeof makeDb>;
 
 const previousDataDir = process.env.MUVKA_DATA_DIR;
-const testDataDir = mkdtempSync(join(tmpdir(), "media-candidates-data-"));
+// 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT，不用系统临时目录
+const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "R:claudeMarkArtLandE02-candidates";
+mkdirSync(tempBase, { recursive: true });
+const testDataDir = mkdtempSync(join(tempBase, "media-candidates-data-"));
 process.env.MUVKA_DATA_DIR = testDataDir;
 afterAll(() => {
   if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
@@ -566,6 +570,42 @@ describe("media candidate quality gate selection", () => {
     );
   });
 
+  it("逐句 TTS 候选不可选中，预混候选照常可选（D-1219）", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const line = recordMediaCandidate(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      mediaKind: "audio",
+      filePath: "storage/audio/line-1.wav",
+      state: "succeeded",
+      inputFingerprint: `${TTS_LINE_FINGERPRINT_PREFIX}{"taskId":"tsk_a","lineId":"l1"}`,
+      createdAt: 10,
+    });
+    const mix = recordMediaCandidate(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      mediaKind: "audio",
+      filePath: "storage/audio/mix.wav",
+      state: "succeeded",
+      inputFingerprint: "tts-premix:tsk_a",
+      createdAt: 11,
+    });
+
+    expect(selectMediaCandidate(db, { projectId: "prj_1", candidateId: line.id })).toEqual({
+      error: "candidate_not_selectable",
+      gate: null,
+    });
+    expect(selectedIds(db)).toEqual([]);
+    expect(
+      "candidate" in selectMediaCandidate(db, { projectId: "prj_1", candidateId: mix.id }),
+    ).toBe(true);
+    expect(selectedIds(db)).toEqual([mix.id]);
+  });
+
   it("binds the evidence fingerprint to actual bytes and snapshot", () => {
     const db = makeDb();
     seedProject(db);
@@ -864,5 +904,147 @@ describe("生成动作批准关键帧", () => {
       manual: { decision: "approve", reviewerId: "usr_1" },
     });
     expect(selectedIds(db)).toEqual([candidate.id]);
+  });
+});
+
+/** 登记一个衍生候选（局部重绘 / 宫格格子），来源只有一条 base。 */
+function derivedFrom(
+  db: Db,
+  parentId: string,
+  parentRef: string,
+  input: { key: string; snapshot: "parent_snapshot" | "none"; kind?: "inpaint" | "grid_split" },
+) {
+  const filePath = `storage/images/derived-${input.key.replace(/[^a-z0-9]/gi, "")}.png`;
+  writeCandidateBody(filePath, `bytes of ${input.key}`);
+  const params =
+    input.kind === "grid_split"
+      ? ({
+          kind: "grid_split",
+          layout: {
+            rows: 2,
+            cols: 2,
+            margin: { top: 0, right: 0, bottom: 0, left: 0 },
+            gutter: { x: 0, y: 0 },
+            insetPx: 0,
+          },
+          cell: { row: 0, col: 0 },
+          rect: { x: 0, y: 0, width: 10, height: 10 },
+        } as never)
+      : ({ kind: "inpaint", prompt: "p", featherPx: 2, model: "mock::edit" } as never);
+  const result = recordDerivedMediaCandidate(db, {
+    projectId: "prj_1",
+    targetKind: "storyboard",
+    targetId: "sb_1",
+    mediaKind: "image",
+    filePath,
+    derivation: { params, key: input.key },
+    sources: [{ role: "base", sourceCandidateId: parentId, sourceRef: parentRef }],
+    snapshot: input.snapshot,
+  });
+  if ("error" in result) throw new Error(result.error);
+  return result.candidate;
+}
+
+function derivedGate(
+  db: Db,
+  candidate: {
+    id: string;
+    filePath: string | null;
+    generationSnapshotRef: string | null;
+    inputFingerprint: string | null;
+    derivationKind: string | null;
+  },
+) {
+  return resolveMediaCandidateGateEvidence(db, {
+    projectId: "prj_1",
+    candidateKind: "media_candidate",
+    candidateId: candidate.id,
+    filePath: candidate.filePath,
+    generationSnapshotRef: candidate.generationSnapshotRef,
+    inputFingerprint: candidate.inputFingerprint,
+    derivationKind: candidate.derivationKind,
+  });
+}
+
+describe("derived candidate gate rules (D-702)", () => {
+  it("reports unavailable for an unsnapshotted child of a managed parent and needs a confirmation to select", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const parent = managedCandidate(db, { filePath: "storage/images/managed-parent.png" });
+    const child = derivedFrom(db, parent.id, "storage/images/managed-parent.png", {
+      key: "grid:t:r0c0",
+      snapshot: "none",
+      kind: "grid_split",
+    });
+    expect(derivedGate(db, child)).toMatchObject({ status: "unavailable", stale: false });
+    expect(selectMediaCandidate(db, { projectId: "prj_1", candidateId: child.id })).toMatchObject({
+      error: "visual_gate_confirmation_required",
+      gate: { status: "unavailable" },
+    });
+    const confirmed = selectOk(db, {
+      projectId: "prj_1",
+      candidateId: child.id,
+      confirmation: { confirmed: true, actor: "usr_1", reason: "grid_split_assignment" },
+    });
+    expect(confirmed.provenance).toMatchObject({
+      kind: "confirmed_override",
+      gateStatus: "unavailable",
+    });
+    expect(selectedIds(db)).toEqual([child.id]);
+  });
+
+  it("treats a deleted source the same way and keeps legacy_unverifiable for an unmanaged parent", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const managed = managedCandidate(db, { filePath: "storage/images/m2.png" });
+    const orphan = derivedFrom(db, managed.id, "storage/images/m2.png", {
+      key: "grid:t:r0c1",
+      snapshot: "none",
+      kind: "grid_split",
+    });
+    db.delete(mediaCandidates).where(eq(mediaCandidates.id, managed.id)).run();
+    expect(derivedGate(db, orphan).status).toBe("unavailable");
+
+    const plain = legacyCandidate(db, "storage/images/plain-parent.png");
+    const fromPlain = derivedFrom(db, plain.id, "storage/images/plain-parent.png", {
+      key: "grid:t:r1c0",
+      snapshot: "none",
+      kind: "grid_split",
+    });
+    expect(derivedGate(db, fromPlain).status).toBe("legacy_unverifiable");
+    // 非衍生的旧候选行为不变
+    expect(gateEvidenceFor(db, plain.id).status).toBe("legacy_unverifiable");
+  });
+
+  it("makes a snapshot-inheriting child managed so an old gate run no longer applies", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const parent = managedCandidate(db, { filePath: "storage/images/p3.png" });
+    expect(persistGate(db, parent.id, "pass").ok).toBe(true);
+    const child = derivedFrom(db, parent.id, "storage/images/p3.png", {
+      key: "refine:t3",
+      snapshot: "parent_snapshot",
+    });
+    expect(child.generationSnapshotRef).toBe(SNAPSHOT_A);
+    // 新字节哈希 → 父候选的 pass 证据对子候选不适用
+    expect(derivedGate(db, child).status).toBe("unavailable");
+    expect(derivedGate(db, child).runId).toBeNull();
+  });
+
+  it("passes derivationKind through the list read model", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const parent = managedCandidate(db, { filePath: "storage/images/p4.png" });
+    const child = derivedFrom(db, parent.id, "storage/images/p4.png", {
+      key: "grid:t4:r0c0",
+      snapshot: "none",
+      kind: "grid_split",
+    });
+    const rows = db.select().from(mediaCandidates).where(eq(mediaCandidates.id, child.id)).all();
+    expect(withMediaCandidateGateStatus(db, "prj_1", rows)[0]?.gateStatus).toBe("unavailable");
   });
 });

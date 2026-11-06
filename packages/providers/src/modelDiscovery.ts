@@ -74,13 +74,13 @@ interface ModelListResponse {
  * 过滤规则：丢掉空 id、超过 256 字符的 id、本次 kind 之外的跨模态已声明模型与重复 id，最多取
  * 2000 条。过滤后一条不剩算 `discovery_empty_response`，不返回空列表。
  * 失败一律抛 `ModelDiscoveryError`；404/405 与非 OpenAI 兼容传输返回静态列表。
- * `fetchFn` 让调用方注入受策略约束的 `fetch`（路由传 `providerPolicyFetch`），缺省走全局 `fetch`。
+ * `fetchFn` 必填：调用方注入受策略约束的 `fetch`（路由传 `providerPolicyFetch`），本层不碰全局 `fetch`。
  */
 export async function discoverProviderModels(
   def: ProviderDef,
   config: ProviderConfig | null | undefined,
   kind: ModelKind,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch,
 ): Promise<DiscoveredProviderModel[]> {
   if (def.transport !== "openai_compatible") {
     return staticModels(def, kind);

@@ -36,6 +36,18 @@ interface CodePosition {
  */
 const CODE_POSITIONS: readonly CodePosition[] = [
   {
+    file: "./outboundPolicy.ts",
+    label: "出站代理失败码（OutboundProxyErrorCode 的逐行字面量）",
+    pattern: /^\s+\| "([a-z][a-z0-9_]*)"/gm,
+    visibility: "user",
+  },
+  {
+    file: "./projectArchive/importErrors.ts",
+    label: "项目包导入 / 克隆失败码（ProjectImportErrorCode 的逐行字面量）",
+    pattern: /^\s+\| "([a-z][a-z0-9_]*)"/gm,
+    visibility: "user",
+  },
+  {
     file: "./imageTaskRecovery.ts",
     label: "图片本地结果待恢复异常",
     pattern: /new Error\(\s*`(image_result_pending):/g,
@@ -123,6 +135,12 @@ const CODE_POSITIONS: readonly CodePosition[] = [
     file: "../../app/api/projects/[projectId]/clip-plan/rows/generate/route.ts",
     label: "片段配方入队路由的静态错误体",
     pattern: /\{ error: "([a-z][a-z0-9_]*)"/g,
+    visibility: "user",
+  },
+  {
+    file: "../../app/api/projects/[projectId]/clone/route.ts",
+    label: "项目克隆路由的静态错误体",
+    pattern: /\{ error: "(project_not_ready)"/g,
     visibility: "user",
   },
 ];

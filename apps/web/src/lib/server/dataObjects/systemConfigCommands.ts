@@ -29,6 +29,11 @@ import {
 } from "@muvka/db";
 import {
   type ExistingPersonalModelRef,
+  OUTBOUND_NETWORK_SETTING_KEY,
+  type OutboundNetworkSave,
+  OutboundNetworkSaveSchema,
+  type OutboundNetworkStored,
+  type OutboundNetworkView,
   PERSONAL_PROVIDER_ID_PREFIX,
   type ProviderDef,
   ProviderDefSchema,
@@ -40,11 +45,22 @@ import {
 import { and, eq, isNull } from "drizzle-orm";
 import { repairInvalidDefaultModelBindings } from "../defaultModels";
 import {
+  publishOutboundNetworkState,
+  readOutboundNetworkStored,
+  toOutboundNetworkView,
+} from "../outboundNetworkSettings";
+import {
+  MASKED_VALUE,
   hydrateProviderConfig,
   mergeProviderInputValues,
+  networkSecretRef,
   providerInputValuesFingerprint,
+  pruneNetworkSecrets,
   sealProviderInputValues,
+  writeNetworkSecret,
 } from "../secrets";
+import { type DomainResult, domainFailure, domainSuccess } from "./contracts";
+import { deleteTrialsForConfig } from "./providerTrialCommands";
 
 /**
  * 行内容的稳定 id：同样的 `(kind, name, json)` 重复导入到干净库时会落在同一个 id 上，
@@ -201,9 +217,16 @@ function assertRequiredInputs(
 
 /**
  * 删除一条个人 provider 连接。幂等：行不存在（已经删过或从没建过）是空操作。
- * 只按 `(providerId, ownerId)` 删，不动系统行。
+ * 只按 `(providerId, ownerId)` 删，不动系统行；该连接的试生成行与结果文件一并删除（连接没了就没有
+ * 可复现的上下文，留着结果文件只会占盘）。
  */
 export function deleteProviderConfig(db: MuvkaDb, providerId: string, ownerId: string): void {
+  const row = db
+    .select({ id: providerConfigs.id })
+    .from(providerConfigs)
+    .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, ownerId)))
+    .get();
+  if (row) deleteTrialsForConfig(db, ownerId, row.id);
   db.delete(providerConfigs)
     .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, ownerId)))
     .run();
@@ -216,7 +239,7 @@ export function deleteProviderConfig(db: MuvkaDb, providerId: string, ownerId: s
 export function upsertGlobalModelBinding(
   db: MuvkaDb,
   input: {
-    kind: "text" | "image" | "video" | "tts";
+    kind: "text" | "image" | "video" | "tts" | "transcription";
     slot: string;
     providerId: string;
     modelName: string;
@@ -633,4 +656,87 @@ export function definitionIsOwnedBy(db: MuvkaDb, providerId: string, userId: str
     .where(eq(personalProviderDefinitions.id, providerId))
     .get();
   return row?.userId === userId;
+}
+
+/** 出站代理密码在密钥文件里的键；引用另带 revision（见 `networkSecretRef`）。 */
+const OUTBOUND_PASSWORD_SECRET_KEY = "outbound-proxy/password";
+
+/**
+ * 保存出站网络设置（系统级单例，`settings` 表键 `outbound_network`）。
+ *
+ * 顺序：校验 → 比对 `expectedRevision`（行不存在或损坏时当前 revision 为 0）→ 写新密钥（新 ref，带 revision）
+ * → 写设置行 → 清理旧 ref → 发布新配置。行写失败时旧 ref 未删，有效密码与行 revision 始终一致，孤儿由下次
+ * 保存清掉。`password` 缺省、空串或掩码表示保留已存密码，`clearPassword` 显式清除且优先；
+ * 模式不是 `custom` 且 `custom` 为 null 时保留已存的自定义字段，切回来不用重填。
+ * 返回的视图永不含密码。
+ */
+export function saveOutboundNetworkSettings(
+  db: MuvkaDb,
+  input: OutboundNetworkSave,
+  actorId: string,
+): DomainResult<{ settings: OutboundNetworkView }> {
+  const parsed = OutboundNetworkSaveSchema.safeParse(input);
+  if (!parsed.success) {
+    return domainFailure("invalid_input", "Invalid outbound network settings", {
+      retryable: false,
+      details: {
+        fields: parsed.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          code: issue.message,
+        })),
+      },
+    });
+  }
+  const draft = parsed.data;
+  const current = readOutboundNetworkStored(db);
+  const currentRevision = typeof current === "string" ? 0 : current.revision;
+  if (draft.expectedRevision !== currentRevision) {
+    return domainFailure(
+      "version_conflict",
+      "Outbound network settings changed after they were loaded",
+      {
+        retryable: true,
+        details: { currentRevision },
+      },
+    );
+  }
+
+  const revision = currentRevision + 1;
+  const existingCustom = typeof current === "string" ? null : current.custom;
+  let custom: OutboundNetworkStored["custom"] = existingCustom;
+  if (draft.custom) {
+    let passwordRef = existingCustom?.passwordRef ?? null;
+    const submitted = draft.custom.password;
+    if (draft.clearPassword) passwordRef = null;
+    else if (submitted !== undefined && submitted !== "" && submitted !== MASKED_VALUE) {
+      passwordRef = networkSecretRef(OUTBOUND_PASSWORD_SECRET_KEY, revision);
+      writeNetworkSecret(passwordRef, submitted);
+    }
+    custom = {
+      scheme: draft.custom.scheme,
+      host: draft.custom.host,
+      port: draft.custom.port,
+      username: draft.custom.username,
+      passwordRef,
+    };
+  } else if (draft.clearPassword && existingCustom) {
+    custom = { ...existingCustom, passwordRef: null };
+  }
+
+  const next: OutboundNetworkStored = {
+    version: 1,
+    mode: draft.mode,
+    custom,
+    bypass: draft.bypass.map((rule) => rule.trim()).filter((rule) => rule.length > 0),
+    remoteMedia: draft.remoteMedia,
+    revision,
+    updatedAt: now(),
+    updatedBy: actorId,
+  };
+  db.$client
+    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+    .run(OUTBOUND_NETWORK_SETTING_KEY, JSON.stringify(next));
+  pruneNetworkSecrets(custom?.passwordRef ? [custom.passwordRef] : []);
+  publishOutboundNetworkState(db);
+  return domainSuccess({ settings: toOutboundNetworkView(next, custom?.passwordRef != null) });
 }

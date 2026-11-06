@@ -112,7 +112,7 @@ export function repairInvalidDefaultModelBindings(db: MuvkaDb | DbTransaction): 
     .all();
 
   for (const binding of bindings) {
-    if (!["text", "image", "video", "tts"].includes(binding.kind)) continue;
+    if (!["text", "image", "video", "tts", "transcription"].includes(binding.kind)) continue;
     const kind = binding.kind as ModelKind;
     const provider = BUILTIN_PROVIDERS.find((def) => def.id === binding.providerId);
     const valid =

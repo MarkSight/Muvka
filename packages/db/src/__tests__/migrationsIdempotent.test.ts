@@ -106,4 +106,18 @@ describe("migrations 幂等 + schema 接入", () => {
 
     db.delete(tasks).where(eq(tasks.id, id)).run();
   });
+
+  it("能力升级三期新表在重复启动后仍可读写，新增表跑两次结构一致", () => {
+    const db = makeDb();
+    const snapshot = () =>
+      db.$client
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE name IN ('agent_queued_inputs','provider_trials','reference_breakdowns','media_candidate_sources') ORDER BY name",
+        )
+        .all();
+    const before = snapshot();
+    expect(before).toHaveLength(4);
+    runMigrations(db, migrationsFolder);
+    expect(snapshot()).toEqual(before);
+  });
 });

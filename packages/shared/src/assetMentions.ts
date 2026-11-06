@@ -52,7 +52,7 @@ export function parseAssetMentions(
   for (const match of text.matchAll(ASSET_MENTION_RE)) {
     const token = (match[1] ?? "").trim();
     if (!token) continue;
-    const item = findCatalogItem(token, catalog);
+    const item = findCatalogItemById(token, catalog);
     if (!item) {
       if (!unresolved.includes(token)) unresolved.push(token);
       continue;
@@ -252,7 +252,7 @@ export function renderAssetMentionParts(
     const start = match.index ?? 0;
     if (start > last) pushTextPart(parts, text.slice(last, start));
     const token = (match[1] ?? "").trim();
-    const item = findCatalogItem(token, catalog);
+    const item = findCatalogItemById(token, catalog);
     if (item) {
       parts.push({
         type: "mention",
@@ -269,7 +269,67 @@ export function renderAssetMentionParts(
   return parts;
 }
 
-/** 按优先类别解析 id 或名称；优先匹配指定类别，失败后再兼容查找。 */
+/**
+ * 存储文本 → 编辑文本：目录里名称唯一、非空、不含 `]` 的 id token 显示为名称，其余保持原样。
+ * 名称含 `]` 会截断 token，重名则无法回到同一个 id，所以这两类继续显示 id。
+ */
+export function assetMentionTextForEditor(
+  stored: string,
+  catalog: readonly AssetMentionCatalogItem[],
+): string {
+  const nameCount = new Map<string, number>();
+  for (const item of catalog) nameCount.set(item.name, (nameCount.get(item.name) ?? 0) + 1);
+  return stored.replace(ASSET_MENTION_RE, (all, raw: string) => {
+    const item = catalog.find((entry) => entry.assetId === String(raw ?? "").trim());
+    if (!item || !item.name || item.name.includes("]") || nameCount.get(item.name) !== 1)
+      return all;
+    return `@[asset:${item.name}]`;
+  });
+}
+
+/**
+ * 任意来源文本 → 存储文本。token 的取值顺序：目录 id（保留）→ `pinned`（编辑时记下的名称到 id，
+ * 且 id 必须仍在目录）→ `preferredIds` 内恰有一个同名 → 目录内恰有一个同名；
+ * 否则原样保留，同名多个计入 `ambiguous`，无同名计入 `unresolved`。只改 token，不动其他字符。
+ */
+export function canonicalizeAssetMentionTokens(
+  text: string,
+  catalog: readonly AssetMentionCatalogItem[],
+  hints: { pinned?: ReadonlyMap<string, string>; preferredIds?: ReadonlySet<string> } = {},
+): { text: string; changed: boolean; unresolved: string[]; ambiguous: string[] } {
+  const unresolved: string[] = [];
+  const ambiguous: string[] = [];
+  const note = (list: string[], token: string) => {
+    if (!list.includes(token)) list.push(token);
+  };
+  let changed = false;
+  const next = text.replace(ASSET_MENTION_RE, (all, raw: string) => {
+    const token = String(raw ?? "").trim();
+    if (!token) return all;
+    if (catalog.some((item) => item.assetId === token)) return all;
+    const pinnedId = hints.pinned?.get(token);
+    let id: string | undefined;
+    if (pinnedId !== undefined && catalog.some((item) => item.assetId === pinnedId)) {
+      id = pinnedId;
+    } else {
+      const named = catalog.filter((item) => item.name === token);
+      const preferred = hints.preferredIds
+        ? named.filter((item) => hints.preferredIds?.has(item.assetId))
+        : [];
+      if (preferred.length === 1) id = preferred[0]?.assetId;
+      else if (preferred.length > 1) note(ambiguous, token);
+      else if (named.length === 1) id = named[0]?.assetId;
+      else if (named.length > 1) note(ambiguous, token);
+      else note(unresolved, token);
+    }
+    if (id === undefined) return all;
+    changed = true;
+    return `@[asset:${id}]`;
+  });
+  return { text: next, changed, unresolved, ambiguous };
+}
+
+/** 只按 id 解析；优先匹配指定类别，id 命中但类别不符时仍返回（存量类别字段可能过期）。 */
 export function resolveAssetLabel(
   token: string,
   assetKind: string | undefined,
@@ -277,9 +337,8 @@ export function resolveAssetLabel(
 ): (AssetMentionCatalogItem & { assetKind: AssetKind }) | undefined {
   const preferredKind = assetKind === "derived_asset" ? "derived_asset" : "asset";
   return (
-    catalog.find(
-      (item) => item.assetKind === preferredKind && (item.assetId === token || item.name === token),
-    ) ?? findCatalogItem(token, catalog)
+    catalog.find((item) => item.assetKind === preferredKind && item.assetId === token) ??
+    findCatalogItemById(token, catalog)
   );
 }
 
@@ -315,7 +374,15 @@ function refFromEntry(entry: unknown, catalog: AssetMentionCatalogItem[]): Asset
   return { assetId: token, assetKind };
 }
 
-/** 目录匹配同时接受稳定 id 和可读名称。 */
+/** 只按稳定 id 匹配：名称会重名、会改名，不能作为 `@[asset:…]` 的解析依据。 */
+function findCatalogItemById(
+  token: string,
+  catalog: AssetMentionCatalogItem[],
+): AssetMentionCatalogItem | undefined {
+  return catalog.find((item) => item.assetId === token);
+}
+
+/** 旧分镜数组字段（`assetRefs` 等）的兼容匹配：同时接受 id 和名称，只服务 `refFromEntry`。 */
 function findCatalogItem(
   token: string,
   catalog: AssetMentionCatalogItem[],

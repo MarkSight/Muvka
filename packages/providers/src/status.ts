@@ -8,8 +8,27 @@
  *   否则探测会用引用串当 bearer token，把正常连接判成断开（见 `apps/web/src/app/api/status/connections/route.test.ts`）。
  */
 
-import type { ProviderConfig, ProviderDef } from "@muvka/shared";
+import { type ProviderConfig, type ProviderDef, redactSecretValues } from "@muvka/shared";
 import { joinProviderUrl, providerBaseUrl, providerModelListingUrl } from "./baseUrl.js";
+
+/**
+ * 本次探测持有的全部凭证明文：apiKey（去掉 Bearer 前缀）与定义里 password 型输入的取值。
+ * 传输异常文本可能回显请求头或带密钥的地址，写进 detail 前必须先按这份清单脱敏。
+ */
+function secretValuesOf(def: ProviderDef, config: ProviderConfig): string[] {
+  const values = new Set<string>();
+  const rawKey = config.inputValues.apiKey?.trim();
+  if (rawKey) {
+    values.add(rawKey);
+    values.add(rawKey.replace(/^Bearer\s+/i, "").trim());
+  }
+  for (const input of def.inputs) {
+    if (input.type !== "password") continue;
+    const value = config.inputValues[input.key]?.trim();
+    if (value) values.add(value);
+  }
+  return [...values];
+}
 
 /**
  * 探测得到的三态。`unknown` 与 `disconnected` 不是一回事：配置齐全但故意不探测的远端
@@ -55,18 +74,19 @@ const PROBE_SENTINEL_TASK_ID = "0";
  * 没有探测点的 transport 才回退到「有没有 key」的推断，并保持 "未测试" 状态
  * （见 `storedTestOkForState`）。
  *
- * 传入的 `config` 必须是凭证已解引用的副本，见文件头。`fetchImpl` 供测试注入；`timeoutMs` 只作用于单次请求。
+ * 传入的 `config` 必须是凭证已解引用的副本，见文件头。`fetchImpl` 必填：调用方传受出站策略约束的 `providerPolicyFetch`（测试传桩）；`timeoutMs` 只作用于单次请求。
  */
 export async function checkConnection(
   def: ProviderDef,
   config: ProviderConfig,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
   // 默认给得宽松：本机服务可能挂在慢链路上（例如经 Tailscale 访问的 ComfyUI），2 秒探测会误报断开；
   // 10 秒能容忍慢响应，又不会把侧栏卡死。
   timeoutMs = 10000,
 ): Promise<ConnectionStatus> {
   const base = { providerId: def.id, providerName: def.name };
   const baseUrl = providerBaseUrl(def, config);
+  const secretValues = secretValuesOf(def, config);
 
   /**
    * Build the auth header from the definition's own contract — vendors differ
@@ -124,7 +144,8 @@ export async function checkConnection(
       return {
         ...base,
         state: "disconnected",
-        detail: err instanceof Error ? err.message : "unreachable",
+        detail:
+          err instanceof Error ? redactSecretValues(err.message, secretValues) : "unreachable",
       };
     }
   }
@@ -178,6 +199,14 @@ export async function checkConnection(
     case "generic_tts": {
       // 兼容根主机 + /v1/audio/speech 和 API Base URL + /audio/speech 两种声明。
       // 没有模型列表的语音服务只能标为未验证，不能以404判生成接口不可用。
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      const listingUrl = providerModelListingUrl(def, config);
+      return ping(listingUrl ?? joinProviderUrl(baseUrl, "/models"), authHeaders(), {
+        optionalListing: true,
+      });
+    }
+    case "generic_transcription": {
+      // 与 TTS 同语义：自部署识别服务未必有模型列表，404/405 只标未验证，不判不可用。
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
       const listingUrl = providerModelListingUrl(def, config);
       return ping(listingUrl ?? joinProviderUrl(baseUrl, "/models"), authHeaders(), {
@@ -304,7 +333,7 @@ export async function probeProviderModel(
   def: ProviderDef,
   config: ProviderConfig,
   modelName: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
   timeoutMs = 10000,
 ): Promise<ModelProbeResult> {
   const baseUrl = providerBaseUrl(def, config);
@@ -346,7 +375,10 @@ export async function probeProviderModel(
       ok: false,
       code: "model_probe_unreachable",
       httpStatus: null,
-      detail: error instanceof Error ? error.message : "unreachable",
+      detail:
+        error instanceof Error
+          ? redactSecretValues(error.message, secretValuesOf(def, config))
+          : "unreachable",
     };
   }
 

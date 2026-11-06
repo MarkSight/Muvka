@@ -23,6 +23,7 @@ const PROVIDER_DESCRIPTION_KEYS: Record<string, keyof Dict> = {
   "generic-image": "providerDesc_generic_image",
   "generic-video": "providerDesc_generic_video",
   "generic-tts": "providerDesc_generic_tts",
+  "generic-transcription": "providerDesc_generic_transcription",
   "seedance-volcengine": "providerDesc_seedance_volcengine",
   "hailuo-minimax": "providerDesc_hailuo_minimax",
   vidu: "providerDesc_vidu",
@@ -59,6 +60,7 @@ const MODEL_KIND_KEYS: Record<string, keyof Dict> = {
   image: "modelKindImage",
   video: "modelKindVideo",
   tts: "modelKindTts",
+  transcription: "modelKindTranscription",
   native_av: "modelKindNativeAv",
 };
 
@@ -92,8 +94,19 @@ export function modelKindLabel(kind: string, t: Dict): string {
   return key ? t[key] : kind;
 }
 
-/** 模型展示名；不在表里就返回 `fallback`（一般是接口给的显示名或模型 id）。 */
-export function modelDisplayName(modelName: string, fallback: string, t: Dict): string {
+/**
+ * 模型展示名；不在表里就返回 `fallback`（一般是接口给的显示名或模型 id）。
+ *
+ * 识别模型的 id 也叫 `default`，与图片默认模型同名，所以识别类别必须带上 `kind` 才能取到自己的词条。
+ */
+export function modelDisplayName(
+  modelName: string,
+  fallback: string,
+  t: Dict,
+  kind?: string,
+): string {
+  if (kind === "transcription" && modelName === "default")
+    return t.modelLabel_default_transcription;
   const key = MODEL_NAME_KEYS[modelName];
   return key ? t[key] : fallback;
 }

@@ -19,6 +19,7 @@ import type { MuvkaDb } from "./client.js";
 import { ensureCommerceSchema } from "./commerceSchema.js";
 import { ensureLegacySchemaCompatibility } from "./legacySchema.js";
 import {
+  ensureCapabilityUpgradeWaveSchema,
   ensureOperationNodeSchema,
   ensurePersonalProviderSchema,
   ensureProductionRunSchema,
@@ -72,6 +73,23 @@ export function clearStaleTaskFailureReasons(db: MuvkaDb): void {
     .run();
 }
 
+/** 包内打包的迁移目录（`dist` 或 `src` 的同级 `drizzle`）。 */
+export function defaultMigrationsFolder(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), "..", "drizzle");
+}
+
+/**
+ * 读迁移目录的日志条目；文件读不到或解析失败直接抛。
+ * 迁移日志是行数据结构版本的唯一来源，`journalHasEntry` 与 `slice.ts` 的 `readSchemaJournalHead` 共用它，
+ * 不再各自解析 `_journal.json`。
+ */
+export function readMigrationJournal(folder: string): { idx: number; tag: string }[] {
+  const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as {
+    entries?: { idx: number; tag: string }[];
+  };
+  return journal.entries ?? [];
+}
+
 /**
  * 应用打包的 SQL 迁移并在其后补齐兼容结构；每次启动都可调用。
  *
@@ -80,12 +98,14 @@ export function clearStaleTaskFailureReasons(db: MuvkaDb): void {
  * 目录不存在时抛错并提示先跑 `pnpm --filter @muvka/db generate`，不静默跳过迁移。
  */
 export function runMigrations(db: MuvkaDb, migrationsFolder?: string) {
-  const folder = migrationsFolder ?? join(dirname(fileURLToPath(import.meta.url)), "..", "drizzle");
+  const folder = migrationsFolder ?? defaultMigrationsFolder();
   if (!existsSync(folder)) {
     throw new Error(
       `Migrations folder not found at ${folder}. Run \`pnpm --filter @muvka/db generate\` first.`,
     );
   }
+  // 0019 末尾的数据迁移要读 recovery_state；只有兼容钩子建出来的最小旧表可能没有这一列，必须在迁移前补上。
+  if (journalHasEntry(folder, 19)) ensureVideoCandidateRecoveryStateColumn(db);
   reconcileLegacyMigrations(db, folder);
   ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
@@ -112,7 +132,18 @@ export function runMigrations(db: MuvkaDb, migrationsFolder?: string) {
   ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
   ensurePersonalProviderSchema(db);
+  // 与 idx 11 的守卫同理：较早的 journal fixture 不能提前拿到 0019 才有的结构，否则随后应用 0019 会重复加列。
+  if (journalHasEntry(folder, 19)) ensureCapabilityUpgradeWaveSchema(db);
   ensureCreationScopeBackfill(db);
+}
+
+/** 视频候选表缺 `recovery_state` 时补列（只增结构，旧行取默认 `none`）；表不存在直接返回。 */
+function ensureVideoCandidateRecoveryStateColumn(db: MuvkaDb): void {
+  if (!tableExists(db, "video_candidates")) return;
+  if (columnExists(db, "video_candidates", "recovery_state")) return;
+  db.$client.exec(
+    "ALTER TABLE video_candidates ADD COLUMN recovery_state TEXT NOT NULL DEFAULT 'none'",
+  );
 }
 
 /**
@@ -1159,6 +1190,29 @@ function reconcileLegacyMigrations(db: MuvkaDb, folder: string) {
     "delivery_compilations",
     "delivery_compilation_members",
   ]);
+
+  // 2026-11-05（能力升级三期）：idx 19 同时新建多张表、给多张表加列并改写视频候选失败终态。
+  // 任一新结构已在而迁移记录缺失的库按幂等形式重放：建表建索引加 IF NOT EXISTS，
+  // 已在的 ADD COLUMN 跳过，UPDATE 本身可重复执行。
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    19,
+    () =>
+      tableExists(db, "agent_queued_inputs") ||
+      tableExists(db, "provider_trials") ||
+      tableExists(db, "media_candidate_sources") ||
+      columnExists(db, "projects", "import_state"),
+    (sql) => {
+      const addColumn = /^ALTER TABLE [`"]?(\w+)[`"]? ADD [`"]?(\w+)[`"]?\s/i.exec(sql);
+      if (addColumn && columnExists(db, addColumn[1] as string, addColumn[2] as string))
+        return null;
+      return sql
+        .replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS ")
+        .replace(/^CREATE (UNIQUE )?INDEX /i, "CREATE $1INDEX IF NOT EXISTS ");
+    },
+  );
 }
 
 /**
@@ -1318,10 +1372,7 @@ function columnExists(db: MuvkaDb, table: string, column: string): boolean {
 /** journal 里是否有指定 idx 的条目；文件读不到或解析失败都返回 false（按「没有」处理）。 */
 function journalHasEntry(folder: string, idx: number): boolean {
   try {
-    const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as {
-      entries?: { idx: number }[];
-    };
-    return journal.entries?.some((entry) => entry.idx === idx) ?? false;
+    return readMigrationJournal(folder).some((entry) => entry.idx === idx);
   } catch {
     return false;
   }

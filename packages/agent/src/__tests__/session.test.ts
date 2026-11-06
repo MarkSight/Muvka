@@ -4721,3 +4721,246 @@ describe("regression: 当前智能体跨页面委托服务端改提示词并出�
     ).not.toEqual(expect.arrayContaining([expect.objectContaining({ error: expect.anything() })]));
   });
 });
+
+describe("D-1001 回合内引导（takeSteering）", () => {
+  const readCall = (id: string, kind = "assets"): LlmResponse => ({
+    text: "",
+    toolCalls: [{ id, name: "read_project_state", arguments: { kind } }],
+    usage: noUsage,
+  });
+
+  function steerSession(llm: LlmClient, events: SessionEvent[] = []) {
+    return new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      stallPauseMs: 0,
+      onEvent: (event) => events.push(event),
+    });
+  }
+
+  /** 去掉缓存标记后逐条比较：断点位置每次请求都会滚动，不属于前缀内容。 */
+  const stripMarkers = (messages: readonly AgentMessage[]) =>
+    messages.map(({ cacheMarker: _marker, ...rest }) => rest);
+
+  it("工具轮之后注入引导：前缀逐条深等，引导是尾部真实 user 并带缓存断点，system 与工具表不变", async () => {
+    const llm = new FakeLlm([readCall("c1"), { text: "done", toolCalls: [], usage: noUsage }]);
+    const events: SessionEvent[] = [];
+    const session = steerSession(llm, events);
+    let taken = 0;
+    await session.send("list assets", {
+      takeSteering: () => {
+        taken++;
+        return taken === 1 ? [{ id: "aqi_1", text: "改成竖屏" }] : [];
+      },
+    });
+    const first = llm.calls[0]?.messages ?? [];
+    const second = llm.calls[1]?.messages ?? [];
+    expect(stripMarkers(second.slice(0, first.length))).toEqual(stripMarkers(first));
+    const tail = second.at(-1);
+    expect(tail).toMatchObject({ role: "user", content: "改成竖屏", steerId: "aqi_1" });
+    expect(tail?.systemInjected).toBeUndefined();
+    expect(tail?.turnId).toBeTruthy();
+    expect(tail?.cacheMarker).toBe(true);
+    expect(second.at(-2)?.role).toBe("tool");
+    expect(llm.calls[1]?.system).toBe(llm.calls[0]?.system);
+    expect(llm.calls[1]?.tools).toEqual(llm.calls[0]?.tools);
+    expect(events.filter((event) => event.type === "steer_injected")).toEqual([
+      { type: "steer_injected", items: [{ id: "aqi_1", text: "改成竖屏" }] },
+    ]);
+  });
+
+  it("首次模型调用前不调用 takeSteering；轮首用户消息带 turnId 且无 steerId", async () => {
+    const llm = new FakeLlm([{ text: "hi", toolCalls: [], usage: noUsage }]);
+    const session = steerSession(llm);
+    const takeSteering = vi.fn(() => []);
+    await session.send("hello", { turnId: "turn-A", takeSteering });
+    expect(takeSteering).not.toHaveBeenCalled();
+    const head = session.history.find((m) => m.role === "user" && !m.systemInjected);
+    expect(head).toMatchObject({ role: "user", content: "hello", turnId: "turn-A" });
+    expect(head?.steerId).toBeUndefined();
+  });
+
+  it("tool_commit 完成时不消费引导", async () => {
+    const skill: Skill = {
+      name: "commit-skill",
+      description: "Commit structured state",
+      execution: "inject",
+      completion: "tool_commit",
+      instructions: "Commit through write_project_state.",
+      allowedTools: ["write_project_state"],
+      requiredTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "w1",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_workspace",
+              action: "upsert",
+              data: { kind: "skeleton", content: "done" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      stallPauseMs: 0,
+    });
+    const takeSteering = vi.fn(() => [{ id: "aqi_x", text: "不该被吞" }]);
+    const reply = await session.send("/commit-skill save it", { takeSteering });
+    expect(reply).toBe("已完成并保存。");
+    expect(takeSteering).not.toHaveBeenCalled();
+    expect(session.history.some((m) => m.steerId)).toBe(false);
+  });
+
+  it("停滞重试分支与收尾调用前都会注入引导", async () => {
+    const llm = new FakeLlm([
+      readCall("c1"),
+      readCall("c2"),
+      { text: "收尾", toolCalls: [], usage: noUsage },
+    ]);
+    const session = steerSession(llm);
+    const queue = [[], [{ id: "aqi_s", text: "换个角度" }]];
+    await session.send("inspect", { takeSteering: () => queue.shift() ?? [] });
+    const finalCall = llm.calls.at(-1)?.messages ?? [];
+    expect(finalCall.some((m) => m.steerId === "aqi_s")).toBe(true);
+    expect(finalCall.at(-1)).toMatchObject({ role: "user", steerId: "aqi_s" });
+  });
+
+  it("引导注入后下一次模型调用失败：回滚保留引导与已确认的工具轮、用户消息", async () => {
+    const llm = new FakeLlm([readCall("c1")]);
+    const session = steerSession(llm);
+    let n = 0;
+    await expect(
+      session.send("go", {
+        takeSteering: () => (++n === 1 ? [{ id: "aqi_r", text: "补充" }] : []),
+      }),
+    ).rejects.toThrow("FakeLlm script exhausted");
+    const roles = session.history.filter((m) => m.role !== "system" && !m.systemInjected);
+    expect(roles.map((m) => m.role)).toEqual(["user", "assistant", "tool", "user"]);
+    expect(roles.at(-1)).toMatchObject({ content: "补充", steerId: "aqi_r" });
+  });
+
+  it("takeSteering 抛错不影响回合完成", async () => {
+    const llm = new FakeLlm([readCall("c1"), { text: "ok", toolCalls: [], usage: noUsage }]);
+    const session = steerSession(llm);
+    await expect(
+      session.send("go", {
+        takeSteering: () => {
+          throw new Error("db down");
+        },
+      }),
+    ).resolves.toBe("ok");
+  });
+});
+
+describe("D-1003 压缩事件", () => {
+  const summaryReply: LlmResponse = {
+    text: "<topics>t</topics>\n<summary>摘要</summary>",
+    toolCalls: [],
+    usage: noUsage,
+  };
+
+  it("超阈值先发 compression_started 再发 compressed；未超阈值都不发", async () => {
+    const events: SessionEvent[] = [];
+    const llm = new FakeLlm([
+      { text: "r1", toolCalls: [], usage: noUsage },
+      summaryReply,
+      { text: "r2", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      keepRecent: 1,
+      compressionThreshold: 1_000_000,
+      onEvent: (event) => events.push(event),
+    });
+    await session.send("hi");
+    expect(events.some((e) => e.type === "compression_started" || e.type === "compressed")).toBe(
+      false,
+    );
+    (session as unknown as { compressionThreshold: number }).compressionThreshold = 1;
+    await session.send("again");
+    const types = events.map((e) => e.type);
+    const started = types.indexOf("compression_started");
+    expect(started).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf("compressed")).toBeGreaterThan(started);
+  });
+});
+
+describe("D-1008 truncateBeforeTurn", () => {
+  it("截到轮次首条之前、清 pendingApproval，返回被截轮次；回合进行中抛 agent_turn_busy", async () => {
+    const llm = new FakeLlm([
+      { text: "a1", toolCalls: [], usage: noUsage },
+      { text: "a2", toolCalls: [], usage: noUsage },
+      { text: "a3", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    await session.send("q1", { turnId: "t1" });
+    await session.send("q2", { turnId: "t2" });
+    await session.send("q3", { turnId: "t3" });
+    (session as unknown as { pendingApproval: unknown }).pendingApproval = { turnId: "t3" };
+    const result = session.truncateBeforeTurn("t2");
+    expect(result).toEqual({ removedTurnIds: ["t2", "t3"] });
+    expect(
+      session.history.filter((m) => m.role === "user" && !m.systemInjected).map((m) => m.content),
+    ).toEqual(["q1"]);
+    expect((session as unknown as { pendingApproval: unknown }).pendingApproval).toBeNull();
+    expect(() => session.truncateBeforeTurn("missing")).toThrow("turn_not_found");
+
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = new AgentSession({
+      sessionId: "s2",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: {
+        call: async () => {
+          await gate;
+          return { text: "x", toolCalls: [], usage: noUsage };
+        },
+      },
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    const running = slow.send("busy", { turnId: "tb" });
+    await Promise.resolve();
+    expect(() => slow.truncateBeforeTurn("tb")).toThrow("agent_turn_busy");
+    release();
+    await running;
+  });
+});

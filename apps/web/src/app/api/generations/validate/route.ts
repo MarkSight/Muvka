@@ -20,6 +20,10 @@ import {
 import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThreadCommands";
 import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { requireProject } from "@/lib/server/guard";
+import {
+  modelParameterSpecResolverForUser,
+  recipeModelParameterConflicts,
+} from "@/lib/server/modelParameterSpecs";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import type { MuvkaDb } from "@muvka/db";
 import { resolveGenerationProfile } from "@muvka/providers";
@@ -140,6 +144,13 @@ export async function POST(req: Request) {
     });
   }
 
+  // D-1204：钉住模型的专属参数与提交同一口径校验（规格由服务端按用户可见定义解析，客户端不可信）。
+  // 冲突并入既有响应的 `conflicts`，形状不变；没有参数时恒为空数组。
+  const parameterConflicts = recipeModelParameterConflicts(
+    parsedRecipe.data,
+    modelParameterSpecResolverForUser(db, userId),
+  );
+
   // 预检即使全不合法也回 200——「校验没过」是对配方的有效回答，不是畸形请求（这里没有 422）。
   const perProfile = GENERATION_PROFILE_REGISTRY.map((profile) => ({
     profile,
@@ -183,6 +194,7 @@ export async function POST(req: Request) {
           path: ["selection"],
           messageKey: "generation.capability.workflow_missing",
         },
+        ...parameterConflicts,
       ],
       allCapabilities,
     });
@@ -213,10 +225,22 @@ export async function POST(req: Request) {
       valid: false,
       normalizedRecipe: resolution.normalizedRecipe,
       // 摊平后的字段级聚合（跨 profile 去重）＋按 profileRef 的明细，界面据此解释每个被拒的模型。
-      conflicts: dedupeConflicts(explained.flatMap((entry) => entry.conflicts)),
+      conflicts: dedupeConflicts([
+        ...explained.flatMap((entry) => entry.conflicts),
+        ...parameterConflicts,
+      ]),
       profileConflicts: perProfile
         .filter((entry) => entry.conflicts.length > 0)
         .map((entry) => ({ profileRef: profileRef(entry.profile), conflicts: entry.conflicts })),
+      allCapabilities,
+    });
+  }
+
+  if (parameterConflicts.length > 0) {
+    return NextResponse.json({
+      valid: false,
+      normalizedRecipe: resolution.normalizedRecipe,
+      conflicts: parameterConflicts,
       allCapabilities,
     });
   }

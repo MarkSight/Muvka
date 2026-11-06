@@ -260,3 +260,35 @@ export function formatDuration(seconds: number): string {
   }
   return `${minutes}:${pad2(secs)}`;
 }
+
+/** 上传支持的媒体种类。 */
+export type UploadMediaKind = "image" | "video" | "audio";
+
+/**
+ * 上传允许的 MIME 到媒体种类的映射；不在表里的类型按 `unsupported_mime` 拒绝。
+ * 服务端上传准入与前端剪贴板分发共用这一份，不各写一张表。
+ */
+export const UPLOAD_MIME_KIND: Readonly<Record<string, UploadMediaKind>> = {
+  "image/png": "image",
+  "image/jpeg": "image",
+  "image/webp": "image",
+  "image/gif": "image",
+  "video/mp4": "video",
+  "video/webm": "video",
+  "video/quicktime": "video",
+  "audio/mpeg": "audio",
+  "audio/wav": "audio",
+  "audio/mp4": "audio",
+  "audio/ogg": "audio",
+};
+
+/**
+ * 各媒体种类的单文件上传上限，单位 bytes：图片与音频 50 MiB、视频 500 MiB。
+ * 单次写请求另受 `API_MUTATION_MAX_BYTES`（32 MiB）约束，有效上限取两者较小值。
+ * 上限只在这里声明一次，服务端准入与前端预检都从这里取值。
+ */
+export const UPLOAD_LIMITS: Readonly<Record<UploadMediaKind, number>> = {
+  image: 50 * 1024 * 1024,
+  audio: 50 * 1024 * 1024,
+  video: 500 * 1024 * 1024,
+};

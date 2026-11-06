@@ -38,9 +38,13 @@ export function ConnectionEndpointFields({
   disabled?: boolean;
 }) {
   const { t } = useI18n();
-  const hasPaths = ["openai_image", "generic_tts", "generic_async_job", "comfyui"].includes(
-    transport,
-  );
+  const hasPaths = [
+    "openai_image",
+    "generic_tts",
+    "generic_transcription",
+    "generic_async_job",
+    "comfyui",
+  ].includes(transport);
   // 文本连接的提交路径平时不露脸（路径由接入协议决定），但它属于「API 格式」声明的端点，
   // 所以高级区里照旧给出来，让「格式与实际请求对不上」时能手工纠正。
   const isText = kind === "text";

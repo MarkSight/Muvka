@@ -5,7 +5,7 @@
  * 调用方在 `TaskCenter` 之前按 `decision` 放行或拒绝。
  * 已接入：`assets/generate`、`storyboards/generate`、`tracks/generate` 三个页面 route、Agent 的
  * `createTask`、promo 批处理视频阶段的 `promoBatchOrchestrator.requirePromoTargetAdmission`。
- * 未接入的生成路径（如 `canvas/edit` 的指令改图、promo 批处理的关键帧阶段）是否有意省略未核实。
+ * 未接入的生成路径（如精修任务、promo 批处理的关键帧阶段）是否有意省略未核实；精修结果永远等用户选用，选用时过候选门。
  * 不变量：准入拒绝在成功结果里表达，确认写入失败返回领域错误；`errorCode` 只在 `decision === "ready"` 时为 `null`。
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现表写入
  * 的调用形态。

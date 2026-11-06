@@ -338,7 +338,7 @@ export async function resumeAsyncJobTransport(
 export function createAsyncJobTransport(
   def: ProviderDef,
   config: ProviderConfig,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): AsyncJobTransport {
   // base 先剥掉与 submitPath 重复的尾段（Base URL 被粘成完整端点的自愈，2026-10-08），
   // 提交与轮询共用这份干净 base——只修提交会让轮询打到 …/submitPath/pollPath。

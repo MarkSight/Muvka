@@ -8,6 +8,7 @@ import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
 import { resolveTaskThumbnails } from "@/lib/server/taskThumbnail";
+import { readVideoRemoteRecoveryView } from "@/lib/server/videoRemoteRecovery";
 import { videoTracks } from "@muvka/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -17,7 +18,8 @@ type Params = { params: Promise<{ projectId: string; taskId: string }> };
 /**
  * 读一条任务。
  *
- * 输出：`{task}`，任务行加 `payload` 与 `thumbnailPath`。
+ * 输出：`{task}`，任务行加 `payload` 与 `thumbnailPath`；`video_generation` 任务另附
+ * `remoteRecovery`（最新候选的恢复进度，无候选为 null，D-1116）。
  * 错误：404 `not_found`（项目不可见，或任务不存在/不属于本项目）。
  * 副作用：无。
  */
@@ -42,5 +44,16 @@ export async function GET(_req: Request, ctx: Params) {
       .get();
     if (track?.scriptEpisodeId) payload = { ...payload, scriptEpisodeId: track.scriptEpisodeId };
   }
-  return NextResponse.json({ task: { ...task, payload, thumbnailPath } });
+  const remoteRecovery =
+    row.type === "video_generation"
+      ? readVideoRemoteRecoveryView(db, { projectId, taskId: row.id })
+      : undefined;
+  return NextResponse.json({
+    task: {
+      ...task,
+      payload,
+      thumbnailPath,
+      ...(remoteRecovery === undefined ? {} : { remoteRecovery }),
+    },
+  });
 }

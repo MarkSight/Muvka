@@ -18,10 +18,18 @@ describe("client activity signal", () => {
     expect(activityKindForRequest("/api/projects/p1/novel/chapters/write", "POST")).toBe("text");
     expect(activityKindForRequest("/api/projects/p1/assets/generate", "POST")).toBe("image");
     expect(activityKindForRequest("/api/projects/p1/storyboards/generate", "POST")).toBe("image");
-    expect(activityKindForRequest("/api/projects/p1/canvas/edit", "POST")).toBe("image");
     expect(activityKindForRequest("/api/projects/p1/tracks/generate", "POST")).toBe("video");
     expect(activityKindForRequest("/api/projects/p1/storyboards/tts", "POST")).toBe("tts");
     expect(activityKindForRequest("/api/projects/p1/tasks", "GET")).toBeNull();
+  });
+
+  it("maps image refinement, view derivation and breakdown creation to model activity kinds", () => {
+    expect(activityKindForRequest("/api/projects/p1/media-candidates/c1/refine", "POST")).toBe(
+      "image",
+    );
+    expect(activityKindForRequest("/api/projects/p1/assets/a1/derive-view", "POST")).toBe("image");
+    expect(activityKindForRequest("/api/projects/p1/breakdowns", "POST")).toBe("text");
+    expect(activityKindForRequest("/api/projects/p1/breakdowns", "GET")).toBeNull();
   });
 
   it("turns busy on immediately and notifies again when the activity ends", () => {

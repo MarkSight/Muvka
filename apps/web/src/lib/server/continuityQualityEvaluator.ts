@@ -16,14 +16,15 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现表写入的
  * 调用形态。
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import type { LlmCallInput, LlmResponse } from "@muvka/agent";
 import { type AssetFeatureCard, type AssetVisualSpec, AssetVisualSpecSchema } from "@muvka/shared";
 import { z } from "zod";
 import { type FfmpegCommandRunner, runFfmpeg } from "./ffmpeg";
 import { parseJsonObjectWithSchema } from "./novelGeneration";
+import { readVisionImageDataUrl } from "./visionAttachment";
 
 /**
  * 证据版本号，写进每条评估结果与 delivery gate 行；比对语义变过就换版本，旧行仍按旧版本读。
@@ -215,20 +216,6 @@ function expectedFacetPayload(subject: ContinuityQualitySubject): Record<string,
   throw new Error("continuity_subject_kind_mismatch");
 }
 
-/** 按扩展名猜图片 MIME，未知一律按 `image/png`（抽帧产物就是 png）；查询串先去掉。 */
-function imageMime(path: string): string {
-  const extension = extname(path.split("?", 1)[0] ?? path).toLowerCase();
-  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
-  if (extension === ".webp") return "image/webp";
-  return "image/png";
-}
-
-/** 转成 vision 请求里的 URL：`http(s):`/`data:` 原样用，其余按本机路径读成 base64 data URL。 */
-function imageUrl(path: string): string {
-  if (/^(https?:|data:)/i.test(path)) return path;
-  return `data:${imageMime(path)};base64,${readFileSync(path).toString("base64")}`;
-}
-
 /**
  * 复用 feature card 那套「图片 + 结构化 LLM」通道的 vision 分析器。
  *
@@ -258,7 +245,7 @@ export function createContinuityVisionAnalyzer(input: {
               type: "text",
               text: JSON.stringify({ promptVersion: CONTINUITY_VISION_PROMPT_VERSION, expected }),
             },
-            { type: "image_url", image_url: { url: imageUrl(frame.imagePath) } },
+            { type: "image_url", image_url: { url: readVisionImageDataUrl(frame.imagePath) } },
           ],
         },
       ],

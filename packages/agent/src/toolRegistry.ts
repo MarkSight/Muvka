@@ -564,6 +564,9 @@ const StateKind = z.enum([
   "production_groups",
   "native_av_operations",
   "tasks",
+  // 项目内术语一致替换：不新增核心工具，扩展既有状态工具的枚举（INV-5 取舍见 D-617）。
+  "text_matches",
+  "text_replacement",
 ]);
 
 /**

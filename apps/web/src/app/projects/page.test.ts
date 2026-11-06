@@ -1,8 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ProjectArchiveExportDialog } from "../../components/projects/ProjectArchiveExportDialog";
+import { api } from "../../lib/api";
+import { uploadProjectArchive } from "../../lib/client/projectArchiveUpload";
 import { DICTIONARIES } from "../../lib/i18n/dictionaries";
+import { I18nProvider } from "../../lib/i18n/provider";
 import ProjectsPage from "./page";
+
+vi.mock("@/lib/api", () => ({
+  api: vi.fn(),
+}));
 
 const {
   getProjectCreateDefaults,
@@ -129,5 +139,146 @@ describe("narrow-screen header overflow (F-103)", () => {
     expect(block).toContain("aria-label={t.creationHomeBackToCreate}");
     expect(block).toContain("<Home");
     expect(block).toContain("hidden sm:inline");
+  });
+});
+
+describe("project archive import, export and duplicate (D-1113)", () => {
+  it("defines all project import, export, and clone keys in every dictionary", () => {
+    for (const dictionary of Object.values(DICTIONARIES)) {
+      expect(dictionary.projectImport).toBeTruthy();
+      expect(dictionary.projectImportUploading).toBeTruthy();
+      expect(dictionary.projectImportCancel).toBeTruthy();
+      expect(dictionary.projectImportResume).toBeTruthy();
+      expect(dictionary.projectImporting).toBeTruthy();
+      expect(dictionary.projectImportFailed).toBeTruthy();
+      expect(dictionary.projectImportViewTask).toBeTruthy();
+      expect(dictionary.projectExportArchive).toBeTruthy();
+      expect(dictionary.projectExportTitle).toBeTruthy();
+      expect(dictionary.projectExportSummary).toBeTruthy();
+      expect(dictionary.projectExportMissing).toBeTruthy();
+      expect(dictionary.archiveTooLarge).toBeTruthy();
+      expect(dictionary.projectExportDownload).toBeTruthy();
+      expect(dictionary.projectDuplicate).toBeTruthy();
+      expect(dictionary.projectDuplicateConfirm).toBeTruthy();
+      expect(dictionary.projectCloneDefaultName).toBeTruthy();
+      expect(dictionary.diagnosticCode_archive_invalid).toBeTruthy();
+      expect(dictionary.diagnosticCode_archive_too_large).toBeTruthy();
+    }
+  });
+
+  it("wires project archive upload and export dialog in page.tsx", () => {
+    const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
+    expect(source).toContain("ProjectArchiveExportDialog");
+    expect(source).toContain("uploadProjectArchive");
+    expect(source).toContain("projectImport");
+    expect(source).toContain("projectExportArchive");
+    expect(source).toContain("projectDuplicate");
+  });
+
+  it("handles importing and failed card states in page.tsx", () => {
+    const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
+    expect(source).toContain("importing");
+    expect(source).toContain("projectImportFailed");
+    expect(source).toContain("projectImportViewTask");
+    expect(source).toContain("/tasks");
+  });
+});
+
+describe("ProjectArchiveExportDialog (D-1110, D-1113)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("renders preview summary and enables download", async () => {
+    vi.mocked(api).mockResolvedValueOnce({
+      tables: 12,
+      media: { count: 5, bytes: 1048576, missing: 0 },
+      chunks: 2,
+      limits: { maxBytes: 104857600, maxEntries: 1000 },
+      overLimit: false,
+    });
+
+    const view = render(
+      React.createElement(
+        I18nProvider,
+        null,
+        React.createElement(ProjectArchiveExportDialog, {
+          project: { id: "p1", name: "My Project" },
+          open: true,
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain("12 tables · 5 media files · 1.0 MB");
+      const downloadBtn = view.getByRole("button", {
+        name: "Download package",
+      }) as HTMLButtonElement;
+      expect(downloadBtn.disabled).toBe(false);
+    });
+  });
+
+  it("disables download and shows archiveTooLarge warning when over limit", async () => {
+    vi.mocked(api).mockResolvedValueOnce({
+      tables: 50,
+      media: { count: 500, bytes: 9000000000, missing: 2 },
+      chunks: 200,
+      limits: { maxBytes: 8589934592, maxEntries: 20000 },
+      overLimit: true,
+    });
+
+    const view = render(
+      React.createElement(
+        I18nProvider,
+        null,
+        React.createElement(ProjectArchiveExportDialog, {
+          project: { id: "p1", name: "Large Project" },
+          open: true,
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain("exceeds the size limit");
+      expect(view.container.textContent).toContain("2 missing media files will be omitted");
+      const downloadBtn = view.getByRole("button", {
+        name: "Download package",
+      }) as HTMLButtonElement;
+      expect(downloadBtn.disabled).toBe(true);
+    });
+  });
+});
+
+describe("uploadProjectArchive client (D-1113)", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("completes chunked upload and commits", async () => {
+    vi.mocked(api)
+      .mockResolvedValueOnce({ uploadId: "up_1", chunkBytes: 10, chunkCount: 2 })
+      .mockResolvedValueOnce({ received: [], byteLength: 20 })
+      .mockResolvedValueOnce({ projectId: "prj_new", taskId: "tsk_import" });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+    });
+    globalThis.fetch = fetchMock;
+
+    const file = new File(["01234567890123456789"], "archive.zip", { type: "application/zip" });
+    const onProgress = vi.fn();
+
+    const result = await uploadProjectArchive({
+      file,
+      onProgress,
+    });
+
+    expect(result).toEqual({ projectId: "prj_new", taskId: "tsk_import" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onProgress).toHaveBeenLastCalledWith(100);
   });
 });

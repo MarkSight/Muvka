@@ -113,10 +113,17 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
     try {
       const image = definition("image", "openai_image", "image-1");
       expect(
-        (await runOpenAiImage(image, config(image.id), { model: "image-1", prompt: "猫" })).urls,
+        (
+          await runOpenAiImage(
+            image,
+            config(image.id),
+            { model: "image-1", prompt: "猫" },
+            { fetchImpl: fetch },
+          )
+        ).urls,
       ).toEqual(["https://media.test/image.png"]);
       const video = definition("video", "generic_async_job", "video-1");
-      const job = createAsyncJobTransport(video, config(video.id));
+      const job = createAsyncJobTransport(video, config(video.id), fetch);
       const receipt = await job.submit({ model: "video-1", prompt: "猫奔跑" });
       expect(await job.poll(receipt.jobId)).toEqual({
         state: "succeeded",
@@ -125,7 +132,7 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
       const tts = definition("tts", "generic_tts", "speech-1");
       expect(
         (
-          await createTtsTransport(tts, config(tts.id)).synthesize({
+          await createTtsTransport(tts, config(tts.id), fetch).synthesize({
             mode: "preset",
             text: "你好",
             voiceId: "alloy",
@@ -134,8 +141,8 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
           })
         ).bytes,
       ).toEqual(new Uint8Array([1, 2, 3]));
-      expect((await checkConnection(tts, config(tts.id))).state).toBe("connected");
-      expect((await probeProviderModel(tts, config(tts.id), "speech-1")).ok).toBe(true);
+      expect((await checkConnection(tts, config(tts.id), fetch)).state).toBe("connected");
+      expect((await probeProviderModel(tts, config(tts.id), "speech-1", fetch)).ok).toBe(true);
       expect(calls.every((call) => call.authorization === "Bearer fixture-key")).toBe(true);
       expect(calls.some((call) => call.url.includes("/v1/v1"))).toBe(false);
       expect(calls.find((call) => call.url.endsWith("/audio/speech"))?.body).toEqual({

@@ -26,6 +26,7 @@
       ".tmp-*",
       "**/test-results",
       "artifacts",
+      "localfile",
       ".zcode"
     ]
   },

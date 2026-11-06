@@ -8,7 +8,12 @@
  * 被测契约：mock persistTurn（`saveAgentSession`）抛错 → 流终止、监听器全部退订、registry
  * 条目被 finish；随后同会话的正常 POST 不挂起并跑完整轮。
  */
-import { describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { buildPdf } from "@/lib/server/__fixtures__/documents/pdfFixture";
+import { buildZip } from "@/lib/server/__fixtures__/documents/zipFixture";
+import { extractDocumentText } from "@/lib/server/documentText";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   type FakeSession = {
@@ -20,12 +25,20 @@ const h = vi.hoisted(() => {
     saveAgentSessionError: Error | null;
     session: FakeSession | null;
     recallFailure: { code: string; retryable: boolean } | null;
+    model: object | null;
   } = {
     saveAgentSessionError: null,
     session: null,
     recallFailure: null,
+    model: null,
   };
-  return { state };
+  const resolveProviderFileReference = vi.fn(async () => ({
+    mode: "inline" as const,
+    mediaType: "image/png",
+    filename: "pic.png",
+    data: "inline-bytes",
+  }));
+  return { state, resolveProviderFileReference };
 });
 
 vi.mock("@/lib/server/context", () => ({
@@ -87,7 +100,11 @@ vi.mock("@/lib/server/approvalHost", () => ({
 vi.mock("@/lib/server/llm", () => ({
   defaultTextModelName: () => "builtin-text",
   buildRecordingLlmClient: () => ({}),
-  resolveTextModelCandidate: () => null,
+  resolveTextModelCandidate: () => h.state.model,
+}));
+
+vi.mock("@/lib/server/providerReferences", () => ({
+  resolveProviderFileReference: h.resolveProviderFileReference,
 }));
 
 vi.mock("@/lib/server/providerConfigResolution", () => ({
@@ -269,35 +286,24 @@ describe("agent stream turn settlement", () => {
     h.state.session = null;
   });
 
-  it("POST 与流式共用租约：同步忙时返回409，流式取消同步并等待其结算", async () => {
+  it("POST 与流式共用租约：任一入口忙时都返回409，且不打断正在跑的轮次", async () => {
     const { session, listeners } = makeSession("ses_cross_entry");
     h.state.session = session;
     h.state.saveAgentSessionError = null;
     let entered!: () => void;
-    let failFirst!: () => void;
+    let finishFirst!: () => void;
     const firstEntered = new Promise<void>((resolve) => {
       entered = resolve;
     });
     let calls = 0;
     session.send.mockImplementation(async (_text, options) => {
       if (!options?.signal) throw new Error("missing turn signal");
-      const signal = options.signal;
       calls++;
-      if (calls === 1) {
-        entered();
-        await new Promise<void>((_resolve, reject) => {
-          failFirst = () => reject(new Error("cancelled fixture"));
-          signal.addEventListener(
-            "abort",
-            () => {
-              // 刻意不立刻结算：替代流必须等已失败轮的回滚/持久化收口。
-              expect(calls).toBe(1);
-            },
-            { once: true },
-          );
-        });
-      }
-      return "second completed";
+      entered();
+      await new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      });
+      return "first completed";
     });
     const makePost = () =>
       new Request("http://localhost/api/projects/prj_cross/agent", {
@@ -323,18 +329,18 @@ describe("agent stream turn settlement", () => {
     expect(session.send.mock.calls[0]?.[1]).toMatchObject({
       authenticatedActorId: "authenticated-owner",
     });
+    // 流式入口：在开流之前 409，既不 abort 正在跑的轮次，也不新开一轮
     const stream = await POST(
       postRequest("prj_cross", "ses_cross_entry"),
       requestContext("prj_cross"),
     );
-    const completion = stream.text();
-    await Promise.resolve();
-    expect(session.send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(stream.status).toBe(409);
+    expect(await stream.json()).toMatchObject({ error: "agent_turn_busy" });
+    expect(session.send.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
     expect(calls).toBe(1);
-    failFirst();
-    expect((await first).status).toBe(500);
-    await withTimeout(completion, "stream replaces synchronous POST");
-    expect(calls).toBe(2);
+    finishFirst();
+    expect((await first).status).toBe(200);
+    expect(calls).toBe(1);
     expect(agentTurnRegistry.snapshot("prj_cross", "ses_cross_entry")).toBeNull();
     expect(listeners.size).toBe(0);
     h.state.session = null;
@@ -427,6 +433,192 @@ describe("agent stream turn settlement", () => {
     expect(agentTurnRegistry.snapshot("prj_recall", "ses_fatal")).toBeNull();
 
     h.state.recallFailure = null;
+    h.state.session = null;
+  });
+});
+
+// ── D-607 文档附件：先抽取后落盘，抽取文本进本轮正文 ──────────────────────────────
+
+const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E01-agent-attachments";
+mkdirSync(tempBase, { recursive: true });
+const previousDataDir = process.env.MUVKA_DATA_DIR;
+const attachmentDataDir = mkdtempSync(join(tempBase, "data-"));
+process.env.MUVKA_DATA_DIR = attachmentDataDir;
+afterAll(() => {
+  if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+  else process.env.MUVKA_DATA_DIR = previousDataDir;
+  rmSync(attachmentDataDir, { recursive: true, force: true });
+});
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+
+function docxBytes(paragraphs: string[]): Uint8Array {
+  const body = paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("");
+  return buildZip([
+    { name: "[Content_Types].xml", data: "<Types/>" },
+    { name: "word/document.xml", data: `<w:document ${W}><w:body>${body}</w:body></w:document>` },
+  ]);
+}
+
+function dataUrl(bytes: Uint8Array | string, mediaType: string): string {
+  return `data:${mediaType};base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
+type FilePart = { type: "file"; url: string; mediaType: string; filename: string };
+
+function filePart(filename: string, mediaType: string, bytes: Uint8Array | string): FilePart {
+  return { type: "file", url: dataUrl(bytes, mediaType), mediaType, filename };
+}
+
+function attachmentRequest(
+  projectId: string,
+  sessionId: string,
+  files: unknown[],
+  text = "看附件",
+) {
+  return new Request(`http://localhost/api/projects/${projectId}/agent/stream`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      messages: [{ role: "user", parts: [{ type: "text", text }, ...files] }],
+      model: "prov::text",
+      sessionId,
+    }),
+  });
+}
+
+function uploadedFiles(projectId: string): string[] {
+  const dir = join(attachmentDataDir, "projects", projectId, "uploads");
+  return existsSync(dir) ? readdirSync(dir) : [];
+}
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+describe("D-607 agent document attachments", () => {
+  beforeEach(() => {
+    h.state.model = { def: {}, config: {}, modelName: "m" };
+    h.state.saveAgentSessionError = null;
+    h.resolveProviderFileReference.mockClear();
+  });
+
+  it("a DOCX attachment injects the same text as extractDocumentText and sends no provider file part", async () => {
+    const { session } = makeSession("ses_docx");
+    h.state.session = session;
+    const bytes = docxBytes(["第一段内容", "第二段内容"]);
+    const expected = await extractDocumentText({ bytes, fileName: "draft.docx" });
+
+    const response = await POST(
+      attachmentRequest("prj_docx", "ses_docx", [filePart("draft.docx", DOCX_MIME, bytes)]),
+      requestContext("prj_docx"),
+    );
+    expect(response.status).toBe(200);
+    await withTimeout(response.text(), "docx turn");
+
+    const sent = session.send.mock.calls[0]?.[0] ?? "";
+    expect(sent).toContain(`[Attachment text: draft.docx — docx, ${expected.text.length} chars]`);
+    expect(sent).toContain(expected.text);
+    expect(sent).not.toContain("[Truncated:");
+    expect(h.resolveProviderFileReference).not.toHaveBeenCalled();
+    expect((session.send.mock.calls[0]?.[1] as { files?: unknown[] } | undefined)?.files).toEqual(
+      [],
+    );
+    // 先抽取后落盘：成功后原件照旧写入 uploads。
+    expect(uploadedFiles("prj_docx")).toHaveLength(1);
+    h.state.session = null;
+  });
+
+  it("a scanned PDF attachment returns 422 document_no_text_layer and writes nothing to uploads", async () => {
+    const { session } = makeSession("ses_pdf");
+    h.state.session = session;
+    const scanned = buildPdf({ pages: [[]] });
+
+    const response = await POST(
+      attachmentRequest("prj_pdf", "ses_pdf", [
+        filePart("pic.png", "image/png", "png-bytes"),
+        filePart("scan.pdf", "application/pdf", scanned),
+      ]),
+      requestContext("prj_pdf"),
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "document_no_text_layer",
+      attachment: "scan.pdf",
+    });
+    // 同一轮里排在前面的图片也不能先落盘。
+    expect(uploadedFiles("prj_pdf")).toEqual([]);
+    expect(session.send).not.toHaveBeenCalled();
+    h.state.session = null;
+  });
+
+  it("attachment text over the per-attachment and per-turn budgets is truncated at a paragraph with the marker", async () => {
+    const { session } = makeSession("ses_budget");
+    h.state.session = session;
+    const paragraph = `${"字".repeat(999)}\n\n`;
+    const longText = paragraph.repeat(100);
+    const files = ["a.txt", "b.txt", "c.txt"].map((name) => filePart(name, "text/plain", longText));
+
+    const response = await POST(
+      attachmentRequest("prj_budget", "ses_budget", files),
+      requestContext("prj_budget"),
+    );
+    expect(response.status).toBe(200);
+    await withTimeout(response.text(), "budget turn");
+
+    const sent = session.send.mock.calls[0]?.[0] ?? "";
+    const markers = [
+      ...sent.matchAll(
+        /\[Truncated: first (\d+) of (\d+) chars\. Import the full manuscript from the Novel page\.\]/g,
+      ),
+    ];
+    expect(markers).toHaveLength(3);
+    const kept = markers.map((match) => Number(match[1]));
+    // 单附件 60_000 字上限：截在段落边界之内，不超限。
+    expect(kept[0]).toBeLessThanOrEqual(60_000);
+    expect(kept[0]).toBeGreaterThan(59_000);
+    expect(kept[1]).toBeLessThanOrEqual(60_000);
+    // 本轮合计 150_000 字上限：第三份只剩余量。
+    expect(kept.reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(150_000);
+    expect(kept[2] ?? Number.POSITIVE_INFINITY).toBeLessThan(kept[0] ?? 0);
+    expect(markers[0]?.[2]).toBe(String(longText.trim().length));
+    h.state.session = null;
+  });
+
+  it("a document attachment that is not a data URL is rejected with 400 attachment_url_unsupported", async () => {
+    const { session } = makeSession("ses_url");
+    h.state.session = session;
+    const response = await POST(
+      attachmentRequest("prj_url", "ses_url", [
+        {
+          type: "file",
+          url: "https://example.com/book.pdf",
+          mediaType: "application/pdf",
+          filename: "book.pdf",
+        },
+      ]),
+      requestContext("prj_url"),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: "attachment_url_unsupported",
+      attachment: "book.pdf",
+    });
+    expect(session.send).not.toHaveBeenCalled();
+    h.state.session = null;
+  });
+
+  it("an image attachment keeps the provider file path and gets no extracted text", async () => {
+    const { session } = makeSession("ses_image");
+    h.state.session = session;
+    const response = await POST(
+      attachmentRequest("prj_image", "ses_image", [filePart("pic.png", "image/png", "png-bytes")]),
+      requestContext("prj_image"),
+    );
+    expect(response.status).toBe(200);
+    await withTimeout(response.text(), "image turn");
+    expect(h.resolveProviderFileReference).toHaveBeenCalledTimes(1);
+    expect(session.send.mock.calls[0]?.[0]).not.toContain("[Attachment text:");
+    expect((session.send.mock.calls[0]?.[1] as { files?: unknown[] }).files).toHaveLength(1);
     h.state.session = null;
   });
 });

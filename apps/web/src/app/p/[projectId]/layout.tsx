@@ -30,6 +30,10 @@ import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
 import { useIsDrawerViewport } from "@/components/shell/sidebarCollapse";
+import {
+  OPEN_TERM_REPLACE_EVENT,
+  ProjectTermReplaceDialog,
+} from "@/components/textReplace/ProjectTermReplaceDialog";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { WorkspaceSupport } from "@/components/workflow/WorkspaceSupport";
 import { api } from "@/lib/api";
@@ -37,7 +41,7 @@ import { useCurrentUser } from "@/lib/client/currentUser";
 import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
-import { useTaskNotifications } from "@/lib/client/taskNotifications";
+import { useSystemNotifications } from "@/lib/client/systemNotifications";
 import { useI18n } from "@/lib/i18n/provider";
 import { isStageVisibleTo } from "@/lib/scenarios/catalog";
 import { stageIcon } from "@/lib/scenarios/icons";
@@ -62,14 +66,32 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const queryClient = useQueryClient();
   const [todoOpen, setTodoOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // 项目级术语替换对话框：命令面板与小说页 / 剧本页工具栏经窗口事件打开，不共享状态
+  const [termReplaceOpen, setTermReplaceOpen] = useState(false);
+  const paletteCommands = useMemo(
+    () => [
+      {
+        id: "command-term-replace",
+        title: t.termReplaceCommand,
+        run: () => setTermReplaceOpen(true),
+      },
+    ],
+    [t],
+  );
   // 窄屏侧栏收进抽屉；固定页头占 h-11，正文要让位
   const drawerMode = useIsDrawerViewport();
   const base = `/p/${params.projectId}`;
   // 身份走共享 owner（`["me"]`，与账户区同一份缓存，不额外发请求）；导航据此过滤管理员专属阶段。
   // 管理员的用户预览态下服务端已把 role 降级成 `user`，所以预览时导航与普通用户一致。
   const me = useCurrentUser();
-  useTaskNotifications(params.projectId);
+  useSystemNotifications(params.projectId);
   useDocumentBadge(params.projectId);
+
+  useEffect(() => {
+    const onOpen = () => setTermReplaceOpen(true);
+    window.addEventListener(OPEN_TERM_REPLACE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_TERM_REPLACE_EVENT, onOpen);
+  }, []);
 
   useEffect(() => {
     // Cmd/Ctrl+K 打开命令面板；监听挂在 window 上，卸载时移除
@@ -257,7 +279,17 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               projectId={params.projectId}
               open={paletteOpen}
               onOpenChange={setPaletteOpen}
+              commands={paletteCommands}
             />
+            {/* 打开时才挂载：每次打开都是干净的搜索状态；带 key，切项目不带着上一个项目的结果 */}
+            {termReplaceOpen ? (
+              <ProjectTermReplaceDialog
+                key={params.projectId}
+                projectId={params.projectId}
+                open
+                onClose={() => setTermReplaceOpen(false)}
+              />
+            ) : null}
           </div>
         </WorkspaceSupport>
       </GenerationStreamProvider>

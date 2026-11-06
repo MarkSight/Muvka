@@ -23,6 +23,7 @@ import {
   createGenerationRequest,
   ensureCreationGenerationTask,
 } from "@/lib/server/dataObjects/generationRequestCommands";
+import { modelParameterSpecResolverForUser } from "@/lib/server/modelParameterSpecs";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
 import { NextResponse } from "next/server";
@@ -107,6 +108,8 @@ export async function POST(req: Request) {
       ...deriveOpenAiImageCreationProfiles(db, userId),
     ],
     availability: resolveCreationAvailability(db, userId),
+    // D-1204：提交再校验模型专属参数，口径与预检路由相同；冲突走 `capability_conflict`。
+    modelParameterSpecs: modelParameterSpecResolverForUser(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);
 

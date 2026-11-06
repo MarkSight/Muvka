@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  assets,
   createDb,
   episodeProductionWorkspaces,
   projects,
@@ -270,5 +271,70 @@ describe("saveScriptEpisode continuity defaults (D-016)", () => {
       continuityPolicy: "manual",
       continuityEnforcement: "warn",
     });
+  });
+});
+
+describe("document write boundary stores id tokens (D-610)", () => {
+  function seeded() {
+    const db = makeDb();
+    db.insert(assets)
+      .values([
+        {
+          id: "ast_room",
+          projectId: "prj_1",
+          type: "scene",
+          name: "病房",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "ast_a",
+          projectId: "prj_1",
+          type: "character",
+          name: "林晚",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "ast_b",
+          projectId: "prj_1",
+          type: "character",
+          name: "林晚",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    return db;
+  }
+
+  it("saveScriptEpisode stores the id for a unique name and reports ambiguous ones", () => {
+    const db = seeded();
+    const created = saveScriptEpisode(db, context(), {
+      episode: 1,
+      name: "EP1",
+      content: "@[asset:病房] 内，@[asset:林晚] 醒来",
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      value: { content: "@[asset:ast_room] 内，@[asset:林晚] 醒来" },
+      details: { mentionIssues: { ambiguous: ["林晚"] } },
+    });
+  });
+
+  it("saveScriptWorkspace and saveEpisodeWorkspace canonicalize content", () => {
+    const db = seeded();
+    expect(
+      saveScriptWorkspace(db, context(), { kind: "outline", content: "去 @[asset:病房]" }),
+    ).toMatchObject({ ok: true, value: { content: "去 @[asset:ast_room]" } });
+    const episode = saveScriptEpisode(db, context(), { episode: 2, name: "EP2", content: "x" });
+    if (!episode.ok) throw new Error("episode setup failed");
+    expect(
+      saveEpisodeWorkspace(db, context(), {
+        scriptEpisodeId: episode.value.id,
+        kind: "notes",
+        content: "回 @[asset:病房]",
+      }),
+    ).toMatchObject({ ok: true, value: { content: "回 @[asset:ast_room]" } });
   });
 });

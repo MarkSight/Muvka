@@ -16,8 +16,10 @@
  */
 import { useI18n } from "@/lib/i18n/provider";
 import { LayoutGrid, Maximize, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { CanvasSearchResults } from "./CanvasSearchResults";
 import type { CanvasNodeKind } from "./canvasGraph";
+import type { CanvasSearchResult } from "./canvasNodeSearch";
 import type { CanvasViewMode, WaterfallDensity } from "./canvasViewModel";
 
 /** 工具栏里的一个场景筛选项；`key` 是场景键（`UNGROUPED_SCENE` 表示未归集的项）。 */
@@ -47,6 +49,9 @@ export interface CanvasToolbarProps {
   onKindsChange: (kinds: CanvasNodeKind[] | null) => void;
   keyword: string;
   onKeywordChange: (keyword: string) => void;
+  /** 关系图视图下的节点搜索结果；瀑布视图下忽略 */
+  searchResults?: CanvasSearchResult[];
+  onSelectSearchResult?: (result: CanvasSearchResult) => void;
   density: WaterfallDensity;
   onDensityChange: (density: WaterfallDensity) => void;
   /** 图视图已有的自动排列模式，只用于选整理按钮的文案（图视图的「按场景/按种类」切换）；瀑布视图忽略 */
@@ -139,6 +144,8 @@ export function CanvasToolbar({
   onKindsChange,
   keyword,
   onKeywordChange,
+  searchResults,
+  onSelectSearchResult,
   density,
   onDensityChange,
   graphLayoutMode,
@@ -147,6 +154,12 @@ export function CanvasToolbar({
   trailingActions,
 }: CanvasToolbarProps) {
   const { t } = useI18n();
+  const [searchSelectedIndex, setSearchSelectedIndex] = useState(0);
+  const [prevKeyword, setPrevKeyword] = useState(keyword);
+  if (keyword !== prevKeyword) {
+    setPrevKeyword(keyword);
+    setSearchSelectedIndex(0);
+  }
   // 本组件里唯一按 viewMode 分支的地方：只决定显示哪个已有 i18n 文案；
   // 按钮做什么完全由调用方的 onTidyLayout/onFitView 实现决定。
   const tidyLabel =
@@ -211,10 +224,47 @@ export function CanvasToolbar({
         <input
           data-testid="canvas-search-input"
           className="input py-1 pl-6 text-12"
-          placeholder={t.canvasSearchPlaceholder}
+          placeholder={
+            viewMode === "graph"
+              ? (t.canvasSearchNodesPlaceholder ?? t.canvasSearchPlaceholder)
+              : t.canvasSearchPlaceholder
+          }
           value={keyword}
           onChange={(event) => onKeywordChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (viewMode !== "graph") return;
+            const count = searchResults?.length ?? 0;
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              if (count > 0) {
+                setSearchSelectedIndex((prev) => (prev + 1) % count);
+              }
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              if (count > 0) {
+                setSearchSelectedIndex((prev) => (prev - 1 + count) % count);
+              }
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (count > 0 && searchResults?.[searchSelectedIndex]) {
+                onSelectSearchResult?.(searchResults[searchSelectedIndex]);
+              }
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              onKeywordChange("");
+            }
+          }}
         />
+        {viewMode === "graph" && keyword.trim().length > 0 && (
+          <CanvasSearchResults
+            results={searchResults ?? []}
+            selectedIndex={searchSelectedIndex}
+            onSelect={(item) => {
+              onSelectSearchResult?.(item);
+            }}
+            onClose={() => onKeywordChange("")}
+          />
+        )}
       </div>
 
       <div

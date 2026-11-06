@@ -158,6 +158,49 @@ export function candidateGateLabelKey(
   }
 }
 
+/** 候选血缘的读模型形状（候选列表接口随衍生候选附带的 `derivation`）。 */
+export interface CandidateDerivationInput {
+  kind: string;
+  sources: Array<{ role: string; sourceCandidateId: string | null; sourceExists: boolean }>;
+}
+
+/** 有角标文案的图片衍生方式；音频衍生方式（裁剪 / 拼接 / 变速）不在候选条的图片格里出现。 */
+const LINEAGE_IMAGE_KINDS = ["inpaint", "mark_edit", "view_relight", "grid_split"] as const;
+
+/**
+ * 候选血缘角标：文案键沿用 `refineLineage_<kind>`，来源取 `base` 角色。
+ * `parentExists` 为假（来源候选已删）时角标不可跳转，只在提示里说明来源已删除。
+ * 没有 derivation（原生生成 / 上传）或音频衍生方式返回 null。
+ */
+export function candidateLineage(derivation: CandidateDerivationInput | undefined): {
+  labelKey: `refineLineage_${(typeof LINEAGE_IMAGE_KINDS)[number]}`;
+  parentCandidateId: string | null;
+  parentExists: boolean;
+} | null {
+  if (!derivation) return null;
+  const kind = LINEAGE_IMAGE_KINDS.find((candidate) => candidate === derivation.kind);
+  if (!kind) return null;
+  const base = derivation.sources.find((source) => source.role === "base");
+  return {
+    labelKey: `refineLineage_${kind}`,
+    parentCandidateId: base?.sourceCandidateId ?? null,
+    parentExists: !!base?.sourceCandidateId && base.sourceExists,
+  };
+}
+
+/** 精修入口只给成功且有文件的图片候选；视频与音频没有精修。 */
+export function canRefineCandidate(
+  candidate: { state: string; filePath: string | null },
+  mediaKind: string,
+): boolean {
+  return mediaKind === "image" && candidate.state === "succeeded" && !!candidate.filePath;
+}
+
+/** 进行中精修占位复用既有媒体占位态：排队 → `queued`，运行中 → `generating`。 */
+export function pendingPreviewState(state: "queued" | "running"): "queued" | "generating" {
+  return state === "running" ? "generating" : "queued";
+}
+
 /** 注入的请求函数，形状对齐 `lib/api` 的 `api` 的 POST 用法。 */
 export type CandidateRequest = (
   path: string,

@@ -5,6 +5,7 @@ import {
   type OutboundPolicyError,
   assertSafeOutboundUrl,
   fetchWithOutboundPolicy,
+  isPublicAddress,
   providerPolicyFetch,
   resolveSafeOutboundTarget,
 } from "./outboundPolicy";
@@ -144,6 +145,42 @@ describe("outbound URL policy", () => {
     ).rejects.toMatchObject({ code: "url_forbidden" });
   });
 
+  it("regression: bracketed IPv6 literals and mapped addresses are judged as addresses, not looked up as names", async () => {
+    // publicLookup 对任何名字都返回公网地址：字面量若被当成域名去解析，这些请求就会被放行
+    for (const url of [
+      "http://[::1]/",
+      "http://[fd00::1]/",
+      "http://[fe80::1]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://[::ffff:10.0.0.1]/",
+      "http://2130706433/",
+    ]) {
+      await expect(assertSafeOutboundUrl(url, "remote_media", publicLookup)).rejects.toMatchObject({
+        code: "url_forbidden",
+      });
+    }
+    await expect(
+      assertSafeOutboundUrl("http://[2606:4700:4700::1111]/", "remote_media", publicLookup),
+    ).resolves.toBeInstanceOf(URL);
+  });
+
+  it("classifies addresses with the exported isPublicAddress", () => {
+    for (const address of [
+      "127.0.0.1",
+      "10.0.0.1",
+      "169.254.169.254",
+      "::1",
+      "fd00::1",
+      "::ffff:7f00:1",
+      "::ffff:10.0.0.1",
+    ]) {
+      expect(isPublicAddress(address)).toBe(false);
+    }
+    for (const address of ["93.184.216.34", "2606:4700:4700::1111", "::ffff:5db8:d822"]) {
+      expect(isPublicAddress(address)).toBe(true);
+    }
+  });
+
   it("revalidates every redirect and refuses a public-to-private redirect", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -194,5 +231,102 @@ describe("outbound URL policy", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("outbound request header hygiene (D-906)", () => {
+  const redirectingFetch = (location: string) =>
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }))
+      .mockResolvedValueOnce(new Response("ok"));
+  const callerHeaders = {
+    Authorization: "Bearer secret",
+    Cookie: "sid=1",
+    "X-Api-Key": "k",
+    "X-Custom": "1",
+    Accept: "image/*",
+    Range: "bytes=0-9",
+    "User-Agent": "muvka",
+  };
+
+  it("remote media cross-origin redirects drop authorization, cookie and custom headers", async () => {
+    const fetchImpl = redirectingFetch("https://cdn.other.test/x");
+    await fetchWithOutboundPolicy("https://media.example.test/a", {
+      purpose: "remote_media",
+      init: { headers: callerHeaders },
+      fetchImpl,
+      lookupFn: publicLookup,
+    });
+    const second = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+    expect([...second.keys()].sort()).toEqual(["accept", "range", "user-agent"]);
+    // 第一跳仍带完整请求头
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
+      "Bearer secret",
+    );
+  });
+
+  it("keeps the narrowed headers for later hops once an origin change happened", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: "https://cdn.other.test/x" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/y" } }))
+      .mockResolvedValueOnce(new Response("ok"));
+    await fetchWithOutboundPolicy("https://media.example.test/a", {
+      purpose: "remote_media",
+      init: { headers: callerHeaders },
+      fetchImpl,
+      lookupFn: publicLookup,
+    });
+    expect(new Headers(fetchImpl.mock.calls[2]?.[1]?.headers).has("authorization")).toBe(false);
+  });
+
+  it("same-origin redirects keep caller headers", async () => {
+    const fetchImpl = redirectingFetch("/b");
+    await fetchWithOutboundPolicy("https://media.example.test/a", {
+      purpose: "remote_media",
+      init: { headers: callerHeaders },
+      fetchImpl,
+      lookupFn: publicLookup,
+    });
+    const second = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+    expect(second.get("authorization")).toBe("Bearer secret");
+    expect(second.get("x-custom")).toBe("1");
+  });
+
+  it("strips caller proxy-* headers on every hop in every mode", async () => {
+    for (const outboundConfig of [
+      { kind: "direct", revision: 0, reason: "mode_direct" } as const,
+      {
+        kind: "unavailable",
+        revision: 0,
+        code: "system_proxy_unsupported",
+      } as const,
+    ]) {
+      const fetchImpl = redirectingFetch("/next");
+      await fetchWithOutboundPolicy("http://127.0.0.1:9/a", {
+        purpose: "provider",
+        init: { headers: { "Proxy-Authorization": "Basic ZXZpbA==", "proxy-x": "1", "x-ok": "1" } },
+        fetchImpl,
+        outboundConfig,
+      });
+      for (const call of fetchImpl.mock.calls) {
+        const headers = new Headers(call[1]?.headers);
+        expect([...headers.keys()].filter((key) => key.startsWith("proxy-"))).toEqual([]);
+        expect(headers.get("x-ok")).toBe("1");
+      }
+    }
+  });
+
+  it("passes a direct dispatcher to the injected fetch so it can never inherit an environment proxy", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok"));
+    await fetchWithOutboundPolicy("http://127.0.0.1:9/a", {
+      purpose: "provider",
+      fetchImpl,
+      outboundConfig: { kind: "direct", revision: 0, reason: "mode_direct" },
+    });
+    expect((fetchImpl.mock.calls[0]?.[1] as { dispatcher?: unknown }).dispatcher).toBeDefined();
   });
 });

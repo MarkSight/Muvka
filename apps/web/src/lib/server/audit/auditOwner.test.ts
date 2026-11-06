@@ -8,21 +8,29 @@
  * 替身：只在诊断通道的降级分支里临时把 `process.release` 置空模拟非 Node 运行时，其余不 mock。
  * 时间控制：保留期用例把 `retentionMs` 设成 1ms、清理基准传当前时间 +1000，不靠 sleep。
  */
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ProjectStateAccess, SessionEvent } from "@muvka/agent";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type AuditOwner, auditOwner, createAuditOwner } from "./auditOwner";
+import {
+  type AuditOwner,
+  auditOwner,
+  createAuditOwner,
+  sanitizeProviderExchange,
+} from "./auditOwner";
 import { auditedStateAccess, createAuditTurnListener } from "./auditTurn";
+
+/** 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT，不落系统临时目录。 */
+const TEMP_BASE = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E07-audit";
 
 let dir: string;
 let owner: AuditOwner;
 
 // 每个用例一个临时目录里的库；`sync: true` 让每次写入立即落盘，保持断言可预测。
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "audit-test-"));
+  mkdirSync(TEMP_BASE, { recursive: true });
+  dir = mkdtempSync(join(TEMP_BASE, "audit-test-"));
   owner = createAuditOwner({ dbPath: join(dir, "audit.db"), sync: true });
 });
 
@@ -432,5 +440,70 @@ describe("diagnostics channel adapter", () => {
     expect(() => ch.start.publish({ callId: "call_1" })).not.toThrow();
     eventSpy.mockRestore();
     owner.closeTrace(trace, { status: "completed" });
+  });
+});
+
+describe("sanitizeProviderExchange (D-1210)", () => {
+  const secrets = ["sk-live-abcdef123456"];
+
+  it("redacts by field name and by value, folds inline media, and keeps plain prompts readable", () => {
+    const out = sanitizeProviderExchange(
+      {
+        url: "https://api.example.com/v1/jobs?api_key=zzzz&page=2",
+        headers: {
+          Authorization: "Bearer sk-live-abcdef123456",
+          "X-Api-Key": "k",
+          Accept: "application/json",
+        },
+        body: {
+          prompt: "a calm lake at dawn",
+          note: "token sk-live-abcdef123456 leaked here",
+          image: `data:image/png;base64,${"QUJD".repeat(100)}`,
+          raw: "A".repeat(400),
+          short: "ABC=",
+        },
+        error: new Error("denied for sk-live-abcdef123456"),
+      },
+      { secrets },
+    ) as Record<string, any>;
+
+    expect(out.headers.Authorization).toBe("[redacted]");
+    expect(out.headers["X-Api-Key"]).toBe("[redacted]");
+    expect(out.headers.Accept).toBe("application/json");
+    expect(out.url).toBe("https://api.example.com/v1/jobs?api_key=[redacted]&page=2");
+    expect(out.body.prompt).toBe("a calm lake at dawn");
+    expect(out.body.note).toBe("token [redacted] leaked here");
+    expect(out.body.image).toEqual({ inlineMedia: true, mediaType: "image/png", bytes: 300 });
+    expect(out.body.raw).toEqual({
+      inlineMedia: true,
+      mediaType: "application/octet-stream",
+      bytes: 300,
+    });
+    expect(out.body.short).toBe("ABC=");
+    expect(out.error).toEqual({ name: "Error", message: "denied for [redacted]" });
+    expect(JSON.stringify(out)).not.toContain("sk-live-abcdef123456");
+  });
+
+  it("bounds depth, width and string length without throwing", () => {
+    let deep: Record<string, unknown> = { leaf: "x" };
+    for (let i = 0; i < 12; i++) deep = { child: deep };
+    const wide = Array.from({ length: 150 }, (_, i) => i);
+    const out = sanitizeProviderExchange(
+      { deep, wide, long: "字".repeat(2000), keyed: { password: "p", ok: 1 } },
+      { secrets: [] },
+    ) as Record<string, any>;
+    expect(JSON.stringify(out.deep)).toContain("[depth-limited]");
+    expect(out.wide).toHaveLength(100);
+    expect(Buffer.byteLength(out.long)).toBeLessThanOrEqual(2_048 + 64);
+    expect(out.long.endsWith("[truncated]")).toBe(true);
+    expect(out.keyed).toEqual({ password: "[redacted]", ok: 1 });
+  });
+
+  it("does not hash prompt-like fields the way audit events do", () => {
+    const out = sanitizeProviderExchange(
+      { prompt: "keep me", text: "and me", result: "and me too" },
+      { secrets: [] },
+    );
+    expect(out).toEqual({ prompt: "keep me", text: "and me", result: "and me too" });
   });
 });

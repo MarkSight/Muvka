@@ -45,8 +45,8 @@ export function providerBaseUrl(
  * 收尾处理：去掉首尾空白与结尾斜杠。空串保持空串，调用方据此判断「没配 base URL」。
  *
  * LM Studio 走 OpenAI 兼容路由，baseUrl 需要带 `/v1`（`builtin.ts` 的默认值就是
- * `…:1234/v1`），所以用户只填主机、路径为空或 `/` 时在这里补上；默认 /audio/speech 的语音服务同样
- * 在根主机上补 /v1。其他 OpenAI 兼容服务
+ * `…:1234/v1`），所以用户只填主机、路径为空或 `/` 时在这里补上；默认 /audio/speech 的语音服务与
+ * /audio/transcriptions 的识别服务同样在根主机上补 /v1。其他 OpenAI 兼容服务
  * （含自建网关）的前缀各不相同，不替用户猜。
  */
 export function normalizeProviderBaseUrl(def: ProviderDef, raw: string): string {
@@ -54,7 +54,9 @@ export function normalizeProviderBaseUrl(def: ProviderDef, raw: string): string 
   if (!trimmed) return "";
   if (
     (def.transport === "openai_compatible" && def.id === "lmstudio") ||
-    (def.transport === "generic_tts" && def.endpoints.submitPath === "/audio/speech")
+    (def.transport === "generic_tts" && def.endpoints.submitPath === "/audio/speech") ||
+    (def.transport === "generic_transcription" &&
+      def.endpoints.submitPath === "/audio/transcriptions")
   ) {
     try {
       const url = new URL(trimmed);
@@ -85,6 +87,12 @@ export function providerModelListingUrl(
       const speechUrl = providerEndpointUrl(def, config, def.endpoints.submitPath);
       if (speechUrl.endsWith("/audio/speech"))
         return `${speechUrl.slice(0, -"/audio/speech".length)}/models`;
+      return joinProviderUrl(baseUrl, "/models");
+    }
+    case "generic_transcription": {
+      const transcriptionUrl = providerEndpointUrl(def, config, def.endpoints.submitPath);
+      if (transcriptionUrl.endsWith("/audio/transcriptions"))
+        return `${transcriptionUrl.slice(0, -"/audio/transcriptions".length)}/models`;
       return joinProviderUrl(baseUrl, "/models");
     }
     default:

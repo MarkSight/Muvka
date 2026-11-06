@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * 资产卡下方的衍生资产列表，以及三个衍生模板的入口按钮。
+ * 资产卡下方的衍生资产列表，以及三个衍生模板、新增视角与场景光影基准的入口。
  *
  * 数据通道：props 传入的 `derived` 行与 `candidatesById` 来自资产页 / 生产页的查询（本组件不发请求）；
- * 派生动作由 `onDeriveTemplate` 交回父页面的 mutation，候选选中由 `onSelectCandidate` 上抛。
+ * 派生动作由 `onDeriveTemplate` 交回父页面的 mutation，候选选中由 `onSelectCandidate` 上抛；
+ * 新增视角（`AddViewDialog`）与场景光影基准（`SceneLightingBaseline`）同样只收集参数，提交经回调交给
+ * 父页面调用 derive-view / lighting-baseline 路由（D-713 / D-714 / D-716）。
  * 边界：资产卡外壳、画框与灯箱归父页面（`AdaptiveMediaRail`、`SharedMediaLightbox`），本组件只负责
  * 行内渲染与模板可用性判断。
  * 状态集合：`derived` 为空且没有模板入口时返回 null；模板按钮在条件不满足时禁用并用 `title` 说明
@@ -12,11 +14,15 @@
  * 响应式：头部与内容都是 `flex-wrap`，窄屏换行；无专有断点。动画：无。
  */
 
+import { type LightingSpec, LightingSpecSchema, type ViewAngleSpec } from "@muvka/shared";
 import { ChevronDown } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n/provider";
+import { FormDialog } from "./FormDialog";
+import { LightingControl } from "./LightingControl";
 import { type MediaCandidate, MediaCandidateStrip } from "./MediaCandidateStrip";
 import { MediaPreview } from "./MediaPreview";
+import { ViewAngleControl } from "./ViewAngleControl";
 import {
   type DerivedAssetPreviewItem,
   type DerivedAssetRow,
@@ -24,8 +30,11 @@ import {
   derivedAssetPromptText,
   derivedCandidatePreviewItem,
 } from "./assetDerivedRowsModel";
+import { lightingWithPreset } from "./imageRefineModel";
 
 export type { DerivedAssetPreviewItem, DerivedAssetRow } from "./assetDerivedRowsModel";
+/** 视角与光影规格类型随组件一并导出，页面不必直接依赖共享包根入口。 */
+export type { LightingSpec, ViewAngleSpec };
 
 /**
  * 判断衍生来源所需的资产字段子集；`type`/`sheetKind` 决定模板可用性，两个图片路径决定有没有参考图。
@@ -127,6 +136,77 @@ export function threeViewReferenceHint(input: {
   return input.poseCount > 0 ? "derived_pose_reference" : "three_view_sheet_reference_warning";
 }
 
+/** 视角衍生支持的基础资产类型（与服务端 `deriveViewPose` 的前置一致）。 */
+const VIEW_DERIVABLE_TYPES = new Set(["character", "scene", "prop"]);
+
+/**
+ * 「新增视角」入口的可用性：角色 / 场景 / 道具才有入口（其它类型返回 null，不渲染按钮）；
+ * 没有参考图也没有生成图时禁用并给原因键，让按钮在点击前就说明缺什么。
+ */
+export function addViewEntry(asset: {
+  type: string;
+  referenceImagePath: string | null;
+  generatedImagePath?: string | null;
+}): { disabled: boolean; reasonKey: string | null } | null {
+  if (!VIEW_DERIVABLE_TYPES.has(asset.type)) return null;
+  const hasImage = Boolean(asset.generatedImagePath ?? asset.referenceImagePath);
+  return hasImage
+    ? { disabled: false, reasonKey: null }
+    : { disabled: true, reasonKey: "deriveNeedsReference" };
+}
+
+/**
+ * 视角衍生行的默认名称：用字典词表按参数确定性拼出（水平角、俯仰角、景别、焦距），
+ * 同一参数同一界面语言永远同一个名字；长度远小于服务端 80 字符上限。
+ */
+export function defaultViewAngleName(view: ViewAngleSpec, t: object): string {
+  const dict = t as Record<string, string>;
+  const shot = dict[`viewShotSize_${view.shotSize}`] ?? view.shotSize;
+  return [
+    `${dict.viewAngleAzimuth} ${view.azimuthDeg}°`,
+    `${dict.viewAngleElevation} ${view.elevationDeg}°`,
+    shot,
+    `${view.lensMm}mm`,
+  ].join(" · ");
+}
+
+/**
+ * 解析资产行上的场景光影基准：服务端列是规范 JSON 文本，也接受已解析的对象；
+ * 不是合法 `LightingSpec`（含坏文本）一律当作「没有基准」，不抛错。
+ */
+export function parseLightingBaseline(raw: unknown): LightingSpec | null {
+  if (raw === null || raw === undefined) return null;
+  let value = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  const parsed = LightingSpecSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * 分镜所属场景的光影基准：在分镜关联的资产里取场景类型、有基准者，按资产 id 排序取第一个——
+ * 与服务端提示词清单（按资产 id 排序取回基准）同一口径，精修对话框默认填入的就是清单里用的那一份。
+ */
+export function sceneLightingForAssets(
+  linkedAssetIds: readonly string[],
+  assets: ReadonlyArray<{ id: string; type: string; lightingBaseline?: unknown }>,
+): LightingSpec | null {
+  const linked = new Set(linkedAssetIds);
+  const scenes = assets
+    .filter((asset) => linked.has(asset.id) && asset.type === "scene")
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  for (const scene of scenes) {
+    const lighting = parseLightingBaseline(scene.lightingBaseline);
+    if (lighting) return lighting;
+  }
+  return null;
+}
+
 /** 衍生缩略图统一用 8rem 宽的画框（比例由外层 `ratio` 决定），保证同一行的缩略图对齐。 */
 function assetPreviewFrameStyle(width = "8rem"): CSSProperties {
   return { width };
@@ -150,6 +230,7 @@ export function AssetDerivedRows({
   baseAsset,
   onDeriveTemplate,
   derivePendingKind,
+  onAddView,
 }: {
   projectId: string;
   derived: DerivedAssetRow[];
@@ -161,13 +242,16 @@ export function AssetDerivedRows({
   baseAsset?: ThreeViewDerivationAsset;
   onDeriveTemplate?: (kind: DerivedTemplateKind) => void;
   derivePendingKind?: string | null;
+  /** 点「新增视角」：父页面打开 `AddViewDialog`；不传则不显示按钮。 */
+  onAddView?: () => void;
 }) {
   const { t } = useI18n();
   const poseCount = derived.filter((row) => row.kind === "pose").length;
   // 这里算出的入口值只决定整段要不要出现（true/false 判定）；三视图按钮本身由父页面渲染。
   const derivationLabel = baseAsset ? threeViewDerivationEntry(baseAsset, poseCount > 0) : null;
   const templateStates = baseAsset && onDeriveTemplate ? derivationTemplateStates(baseAsset) : null;
-  if (derived.length === 0 && !derivationLabel && !templateStates) return null;
+  const addView = baseAsset && onAddView ? addViewEntry(baseAsset) : null;
+  if (derived.length === 0 && !derivationLabel && !templateStates && !addView) return null;
 
   const templateLabel: Record<DerivedTemplateKind, string> = {
     pose: t.deriveThreeView,
@@ -180,14 +264,29 @@ export function AssetDerivedRows({
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.derived}</span>
         <span className="text-11 text-fg-subtle">{derived.length}</span>
-        {templateStates && (
-          <DeriveMenu
-            states={templateStates}
-            labels={templateLabel}
-            pendingKind={derivePendingKind ?? null}
-            onPick={(kind) => onDeriveTemplate?.(kind)}
-          />
-        )}
+        <div className="ml-auto flex items-center gap-1">
+          {addView && (
+            <button
+              type="button"
+              className="btn-ghost px-2 py-1 text-11"
+              disabled={addView.disabled}
+              title={
+                addView.reasonKey ? (t as Record<string, string>)[addView.reasonKey] : undefined
+              }
+              onClick={onAddView}
+            >
+              {t.viewAngleAdd}
+            </button>
+          )}
+          {templateStates && (
+            <DeriveMenu
+              states={templateStates}
+              labels={templateLabel}
+              pendingKind={derivePendingKind ?? null}
+              onPick={(kind) => onDeriveTemplate?.(kind)}
+            />
+          )}
+        </div>
       </div>
       {baseAsset &&
         threeViewReferenceHint({ sheetKind: baseAsset.sheetKind, poseCount }) ===
@@ -265,6 +364,143 @@ export function AssetDerivedRows({
   );
 }
 
+/** 新增视角的默认取景：右前 45°、平视、中景、50mm。 */
+const DEFAULT_VIEW: ViewAngleSpec = {
+  version: 1,
+  azimuthDeg: 45,
+  elevationDeg: 0,
+  shotSize: "medium",
+  lensMm: 50,
+};
+
+/**
+ * 「新增视角」对话框：`ViewAngleControl` 选取景参数 + 衍生行名称，提交交给父页面（derive-view 路由）。
+ *
+ * 数据通道：参数只在组件内草稿里，`onSubmit` 返回错误文本（失败）或 null（成功，随即关闭）；
+ * 提交中禁用主按钮防止重复提交，失败保持打开并在对话框内显示一行错误，用户可改参数再试。
+ * 名称：默认由 `defaultViewAngleName` 跟着参数变；用户手改过一次就不再被参数覆盖。
+ * 响应式：沿用 `FormDialog` 的 `min(460px, 100vw - 32px)`。Dark / Light 只用语义 token。
+ */
+export function AddViewDialog({
+  baseName,
+  onSubmit,
+  onClose,
+}: {
+  /** 基础资产名，只用于对话框的可读标题。 */
+  baseName: string;
+  onSubmit: (input: { view: ViewAngleSpec; name: string }) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [view, setView] = useState<ViewAngleSpec>(DEFAULT_VIEW);
+  const [customName, setCustomName] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const name = customName ?? defaultViewAngleName(view, t);
+
+  async function submit() {
+    if (pending || !name.trim()) return;
+    setPending(true);
+    setErrorText(null);
+    const error = await onSubmit({ view, name: name.trim() });
+    setPending(false);
+    if (error === null) onClose();
+    else setErrorText(error);
+  }
+
+  return (
+    <FormDialog title={`${t.viewAngleAdd} · ${baseName}`} onClose={onClose}>
+      <ViewAngleControl value={view} onChange={setView} />
+      <label className="block space-y-1">
+        <span className="text-12 font-medium text-fg-muted">{t.assetName}</span>
+        <input
+          className="input"
+          value={name}
+          maxLength={80}
+          onChange={(event) => setCustomName(event.target.value)}
+        />
+      </label>
+      {errorText && (
+        <p role="alert" className="text-12 text-status-danger-fg">
+          {errorText}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn btn-outline" disabled={pending} onClick={onClose}>
+          {t.cancel}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={pending || !name.trim()}
+          onClick={() => void submit()}
+        >
+          {t.viewAngleAdd}
+        </button>
+      </div>
+    </FormDialog>
+  );
+}
+
+/**
+ * 场景资产的「光影基准」区：`LightingControl` 编辑草稿 + 保存 / 清除，说明文案提示只会让提示词变「待更新」。
+ *
+ * 数据通道：`value` 是服务端当前基准（null = 未设置），保存 / 清除经回调交给父页面（lighting-baseline 路由），
+ * 本组件不发请求。草稿随 `value` 变化重置（保存或清除成功后服务端值回来即与草稿对齐）。
+ * 状态：未设置时保存始终可用（可以直接采用默认预设），已设置时只有改动后才可保存；清除只在已设置时出现；
+ * 保存 / 清除进行中两个按钮都禁用；错误以 alert 一行显示。
+ */
+export function SceneLightingBaseline({
+  value,
+  pending,
+  errorText,
+  onSave,
+  onClear,
+}: {
+  value: LightingSpec | null;
+  pending: boolean;
+  errorText?: string | null;
+  onSave: (lighting: LightingSpec) => void;
+  onClear: () => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<LightingSpec>(value ?? lightingWithPreset("soft_daylight"));
+  const valueKey = JSON.stringify(value);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在服务端值变化时重置草稿，不随草稿自身变化
+  useEffect(() => {
+    setDraft(value ?? lightingWithPreset("soft_daylight"));
+  }, [valueKey]);
+  const dirty = JSON.stringify(draft) !== valueKey;
+
+  return (
+    <section className="space-y-2 border-t border-line pt-2" data-testid="scene-lighting-baseline">
+      <h4 className="text-11 uppercase tracking-wide text-fg-subtle">{t.lightingBaselineTitle}</h4>
+      <p className="text-11 text-fg-subtle">{t.lightingBaselineHint}</p>
+      <LightingControl value={draft} onChange={setDraft} />
+      {errorText && (
+        <p role="alert" className="text-12 text-status-danger-fg">
+          {errorText}
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={pending || (value !== null && !dirty)}
+          onClick={() => onSave(draft)}
+        >
+          {t.lightingBaselineSave}
+        </button>
+        {value !== null && (
+          <button type="button" className="btn-ghost btn-sm" disabled={pending} onClick={onClear}>
+            {t.lightingBaselineClear}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /**
  * 「派生」菜单：三个派生模板收进一个触发器，避免窄卡片里三个按钮被截断溢出（D-043）。
  *
@@ -311,7 +547,7 @@ function DeriveMenu({
     : undefined;
 
   return (
-    <div ref={rootRef} className="relative ml-auto">
+    <div ref={rootRef} className="relative">
       <button
         ref={triggerRef}
         type="button"

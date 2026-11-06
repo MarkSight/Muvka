@@ -134,6 +134,13 @@
       "when": 1791785441026,
       "tag": "0018_jazzy_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1793940657456,
+      "tag": "0019_capability_upgrade_wave",
+      "breakpoints": true
     }
   ]
 }

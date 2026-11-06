@@ -37,6 +37,7 @@ import {
   saveAuthoredNovelSetup,
 } from "@/lib/server/dataObjects/narrativeCommands";
 import { NOVEL_PROJECT_PREFILL_VERSION } from "@muvka/shared";
+import { POST as previewPOST } from "./import-preview/route";
 import { POST, PUT } from "./route";
 
 const params = { params: Promise.resolve({ projectId: "prj_1" }) };
@@ -206,22 +207,40 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
     };
   }
 
-  function importRequest(text: unknown) {
-    return request({ mode: "import", title: "山海录", author: "作者", text }, "POST");
+  const TWO_CHAPTERS = [
+    { title: "第一章 初遇", content: "她来到城门。" },
+    { title: "第二章 重逢", content: "他打开城门。" },
+  ];
+  const ONE_CHAPTER = [{ title: "第一章", content: "正文" }];
+
+  function importRequest(chapters: unknown, extra: Record<string, unknown> = {}) {
+    return request({ mode: "import", title: "山海录", author: "作者", chapters, ...extra }, "POST");
   }
 
-  it.each(["", " \r\n\t　 ", null, 42])(
-    "rejects invalid source %j before any domain write",
-    async (text) => {
-      const response = await POST(importRequest(text), params);
+  it.each([
+    [[]],
+    [null],
+    [42],
+    [[{ title: "", content: "正文" }]],
+    [[{ title: "第一章", content: "" }]],
+    [[{ title: "第一章", content: "正文", extra: 1 }]],
+  ])("rejects invalid chapters %j before any domain write", async (chapters) => {
+    const response = await POST(importRequest(chapters), params);
 
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_input" });
-      expect(createNovel).not.toHaveBeenCalled();
-      expect(replaceChapters).not.toHaveBeenCalled();
-      expect(importedRows()).toEqual({ novels: [], chapters: [] });
-    },
-  );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_input" });
+    expect(createNovel).not.toHaveBeenCalled();
+    expect(replaceChapters).not.toHaveBeenCalled();
+    expect(importedRows()).toEqual({ novels: [], chapters: [] });
+  });
+
+  it("rejects the removed text field with 400 and writes nothing", async () => {
+    const response = await POST(importRequest(ONE_CHAPTER, { text: "第一章\n正文" }), params);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_input" });
+    expect(createNovel).not.toHaveBeenCalled();
+    expect(importedRows()).toEqual({ novels: [], chapters: [] });
+  });
 
   it("rejects malformed JSON without creating a novel", async () => {
     const response = await POST(
@@ -250,7 +269,7 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
         createdAt: 1,
       })
       .run();
-    const response = await POST(importRequest("正文"), params);
+    const response = await POST(importRequest(ONE_CHAPTER), params);
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "skeleton_source_locked" });
@@ -262,10 +281,7 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
       novels: db.select().from(novels).where(eq(novels.projectId, "prj_other")).all(),
       chapters: db.select().from(chapters).where(eq(chapters.projectId, "prj_other")).all(),
     };
-    const response = await POST(
-      importRequest("第一章 初遇\n她来到城门。\n第二章 重逢\n他打开城门。"),
-      params,
-    );
+    const response = await POST(importRequest(TWO_CHAPTERS), params);
 
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -325,10 +341,7 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
       .from(chapters)
       .where(eq(chapters.projectId, "prj_other"))
       .all();
-    const response = await POST(
-      importRequest("第一章 初遇\n她来到城门。\n第二章 重逢\n他打开城门。"),
-      params,
-    );
+    const response = await POST(importRequest(TWO_CHAPTERS), params);
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "operation_failed" });
@@ -347,7 +360,7 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
       throw new Error("Injected persistence exception");
     });
 
-    await expect(POST(importRequest("正文"), params)).rejects.toThrow(
+    await expect(POST(importRequest(ONE_CHAPTER), params)).rejects.toThrow(
       "Injected persistence exception",
     );
     expect(importedRows()).toEqual({ novels: [], chapters: [] });
@@ -360,7 +373,7 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
         novels: db.select().from(novels).all(),
         chapters: db.select().from(chapters).all(),
       };
-      const response = await POST(importRequest("正文"), params);
+      const response = await POST(importRequest(ONE_CHAPTER), params);
 
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: "not_found" });
@@ -372,4 +385,39 @@ describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10
       }).toEqual(before);
     },
   );
+
+  it("preview then confirm writes exactly the confirmed chapters in order with matching boundaries", async () => {
+    const text =
+      "第一章 初遇\n她来到城门。\n\n第二章 重逢\n他打开城门。\n\n第三章 离别\n风吹过城门。";
+    const previewResponse = await previewPOST(
+      new Request("http://localhost/api/projects/prj_1/novel/import-preview", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      }),
+      params,
+    );
+    const preview = (await previewResponse.json()) as {
+      segments: { role: string; title: string; content: string }[];
+    };
+    // 用户在预览里删掉第二章再确认：服务端只写确认过的章节。
+    const confirmed = preview.segments
+      .filter((s) => s.role === "chapter" && !s.title.includes("重逢"))
+      .map((s) => ({ title: s.title, content: s.content }));
+
+    const response = await POST(importRequest(confirmed), params);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ chapterCount: 2 });
+    const rows = db
+      .select()
+      .from(chapters)
+      .where(eq(chapters.projectId, "prj_1"))
+      .orderBy(asc(chapters.index))
+      .all();
+    expect(rows.map((row) => [row.index, row.title, row.content, row.wordCount])).toEqual([
+      [0, "第一章 初遇", "她来到城门。", 6],
+      [1, "第三章 离别", "风吹过城门。", 6],
+    ]);
+  });
 });

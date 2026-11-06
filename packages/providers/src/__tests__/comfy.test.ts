@@ -1325,3 +1325,60 @@ describe("Qwen-Image 2.1 合成工作流 TextEncodeQwenImage21（D-201）", () =
     expect(JSON.stringify(out)).not.toContain("example.png");
   });
 });
+
+describe("D-704 蒙版编辑槽位识别", () => {
+  const editGraph = (channel: string, withMask = true, withSource = true): ComfyGraph => ({
+    "10": {
+      class_type: "LoadImage",
+      inputs: { image: "src.png" },
+      _meta: { title: withSource ? "Edit Source" : "加载图像" },
+    },
+    ...(withMask
+      ? {
+          "11": {
+            class_type: "LoadImageMask",
+            inputs: { image: "mask.png", channel },
+            _meta: { title: "Edit Mask" },
+          },
+        }
+      : {}),
+    "20": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "p", clip: ["1", 0] },
+      _meta: { title: "CLIP Text Encode (Positive Prompt)" },
+    },
+    "30": { class_type: "KSampler", inputs: { seed: 1 }, _meta: { title: "KSampler" } },
+    "40": { class_type: "SaveImage", inputs: { images: ["30", 0] }, _meta: { title: "Save" } },
+  });
+
+  it("编辑原图标题 + 颜色通道蒙版加载节点产出两个必填编辑槽位", () => {
+    const mapping = analyzeComfyWorkflow(editGraph("red"));
+    expect(mapping.editSourcePath).toBe("10.inputs.image");
+    expect(mapping.editMaskPath).toBe("11.inputs.image");
+    const slots = inputContractFromComfy(mapping).slots;
+    expect(slots).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: "edit_source", required: true, min: 1, max: 1 }),
+        expect.objectContaining({ role: "edit_mask", required: true, min: 1, max: 1 }),
+      ]),
+    );
+    // 编辑原图不再算作通用参考位。
+    expect(mapping.imagePaths).toEqual([]);
+  });
+
+  it("透明度通道蒙版加载节点不识别（fail-closed）", () => {
+    const mapping = analyzeComfyWorkflow(editGraph("alpha"));
+    expect(mapping.editMaskPath).toBeUndefined();
+    const roles = inputContractFromComfy(mapping).slots.map((s) => s.role);
+    expect(roles).not.toContain("edit_source");
+    expect(roles).not.toContain("edit_mask");
+  });
+
+  it("只有其一不产出", () => {
+    for (const graph of [editGraph("red", false), editGraph("red", true, false)]) {
+      const roles = inputContractFromComfy(analyzeComfyWorkflow(graph)).slots.map((s) => s.role);
+      expect(roles).not.toContain("edit_source");
+      expect(roles).not.toContain("edit_mask");
+    }
+  });
+});

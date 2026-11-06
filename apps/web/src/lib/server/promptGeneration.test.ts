@@ -20,12 +20,16 @@ import {
   createDb,
   derivedAssets,
   episodeProductionWorkspaces,
+  mediaAssetVersions,
   projects,
   providerConfigs,
+  referenceBreakdownShots,
+  referenceBreakdowns,
   runMigrations,
   scriptEpisodes,
   scriptWorkspaces,
   storyboardAssets,
+  storyboardReferenceSuggestions,
   storyboards,
   users,
   videoTrackReferences,
@@ -34,8 +38,10 @@ import {
 } from "@muvka/db";
 import {
   type CapabilityProfile,
+  type LightingSpec,
   type MaterialManifest,
   type PlanSlice,
+  canonicalJsonStringify,
   computeSnapshotCanonicalHash,
 } from "@muvka/shared";
 import { TaskCenter } from "@muvka/tasks";
@@ -52,12 +58,14 @@ vi.mock("./llm", async (importOriginal) => {
 });
 
 import {
+  DERIVED_TEMPLATE_DEFAULTS,
   PromptGenerationError,
   authorObjectPrompt,
   buildGamePromoPromptAssembly,
   buildGamePromoPromptAssemblyResult,
   buildPromoAspectReframeInstruction,
   compileProductionPrompt,
+  composeRefinePrompt,
   enqueueObjectPromptGeneration,
   prepareAndCompileProductionPrompt,
   previewObjectPromptBasis,
@@ -66,6 +74,10 @@ import {
   resolveVideoTrackReferenceClosure,
   runObjectPromptGeneration,
 } from "./promptGeneration";
+import {
+  projectLightingToPromptText,
+  projectViewAngleToPromptText,
+} from "./promptVisualDirectionProjection";
 
 function makeDb(): MuvkaDb {
   const db = createDb(":memory:");
@@ -415,6 +427,83 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
         resolved.manifest.receipts.some((receipt) => receipt.nodeId === node.id),
       ),
     ).toBe(true);
+  });
+
+  it("待处理的参考建议不进入分镜提示词素材：有无建议两次解析的素材与来源逐字相同", () => {
+    const db = makeDb();
+    insertEpisode(db);
+    db.insert(storyboards)
+      .values({
+        id: "sb_ref",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        episode: 1,
+        sceneNo: 1,
+        order: 0,
+        durationSec: 3,
+        videoDesc: { visual: "林岚走进候车厅", shotSize: "wide", cameraMovement: "static" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const before = resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_ref" });
+
+    db.insert(mediaAssetVersions)
+      .values({
+        id: "ver_ref",
+        ownerUserId: "usr_1",
+        dataRef: "storage/videos/ver_ref.mp4",
+        sha256: "ref",
+        byteLength: 1,
+        mediaKind: "video",
+        mediaType: "video/mp4",
+        createdAt: 1,
+      })
+      .run();
+    db.insert(referenceBreakdowns)
+      .values({
+        id: "rbd_1",
+        projectId: "prj_1",
+        sourceMediaVersionId: "ver_ref",
+        params: {},
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(referenceBreakdownShots)
+      .values({
+        id: "rbs_1",
+        breakdownId: "rbd_1",
+        projectId: "prj_1",
+        ord: 0,
+        startMs: 0,
+        endMs: 7_700,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardReferenceSuggestions)
+      .values({
+        id: "rsg_1",
+        projectId: "prj_1",
+        storyboardId: "sb_ref",
+        breakdownId: "rbd_1",
+        shotId: "rbs_1",
+        suggested: { shotSize: "extreme_close_up", cameraMovement: "whip_pan", durationSec: 7.7 },
+        baseline: { shotSize: "wide", cameraMovement: "static", durationSec: 3 },
+        fieldStates: { shotSize: "pending", cameraMovement: "pending", durationSec: "pending" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    expect(db.select().from(storyboardReferenceSuggestions).all()).toHaveLength(1);
+
+    const after = resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_ref" });
+    expect(after.source).toBe(before.source);
+    expect(after.manifest).toEqual(before.manifest);
+    expect(after.source).not.toContain("extreme_close_up");
+    expect(after.source).not.toContain("whip_pan");
+    expect(after.source).not.toContain("7.7");
   });
 
   it("任务执行前后都校验提示词和依赖指纹，成功后只写目标对象", async () => {
@@ -2159,5 +2248,287 @@ describe("regression: 当前智能体从小说页委托服务端改写并保存�
     expect(llmCall.mock.calls[0]?.[0].messages[0].content).toContain("东亚中国女性");
     expect(db.select().from(assets).get()?.prompt).toContain("East Asian Chinese woman");
     expect(db.select().from(assets).get()?.promptStatus).toBe("authored");
+  });
+});
+
+describe("composeRefinePrompt（D-708）", () => {
+  const lighting: LightingSpec = {
+    version: 1,
+    preset: "custom",
+    key: { direction: "front_left", height: "high", quality: "soft" },
+    rim: null,
+    colorTempK: 5600,
+    contrast: "low",
+  };
+
+  it("inpaint：用户文本原样嵌入，追加固定的局部约束", () => {
+    const prompt = '把雨衣改成红色，保留 {braces} 与 "引号"';
+    expect(composeRefinePrompt({ mode: "inpaint", prompt })).toBe(
+      `${prompt}
+
+Only change the masked region. Match the surrounding lighting, perspective, texture and art style.`,
+    );
+  });
+
+  it("mark_edit 有标记：标注图在前，sourceIncluded 时追加原图说明", () => {
+    const base = { mode: "mark_edit", instruction: "把杯子移到桌子左边", hasMarkup: true } as const;
+    const withoutSource = composeRefinePrompt({ ...base, sourceIncluded: false });
+    expect(withoutSource).toBe(
+      "Picture 1 shows the image with edit annotations. Apply exactly these edits: 把杯子移到桌子左边. Remove every annotation mark (strokes, arrows, text labels) from the result. Keep everything that is not annotated unchanged.",
+    );
+    expect(composeRefinePrompt({ ...base, sourceIncluded: true })).toBe(
+      `${withoutSource} Picture 2 is the original image without annotations.`,
+    );
+  });
+
+  it("mark_edit 无标记：只给指令与保持不变的约束", () => {
+    expect(
+      composeRefinePrompt({
+        mode: "mark_edit",
+        instruction: "make it night",
+        hasMarkup: false,
+        sourceIncluded: false,
+      }),
+    ).toBe("Edit the reference image: make it night. Keep everything else unchanged.");
+  });
+
+  it("view_relight：嵌入英文光影投影，不改构图与角色", () => {
+    expect(composeRefinePrompt({ mode: "view_relight", lighting })).toBe(
+      `Relight the reference image without changing composition, characters, poses, costume or camera. Lighting: ${projectLightingToPromptText(lighting, "en")}`,
+    );
+  });
+
+  it("三模式同输入同字节", () => {
+    const inputs = [
+      { mode: "inpaint", prompt: "a" },
+      { mode: "mark_edit", instruction: "b", hasMarkup: true, sourceIncluded: true },
+      { mode: "view_relight", lighting },
+    ] as const;
+    for (const input of inputs) {
+      expect(composeRefinePrompt(input)).toBe(composeRefinePrompt(structuredClone(input)));
+    }
+  });
+});
+
+describe("视角与场景光影基准的提示词清单节点 (D-713/D-714)", () => {
+  const VIEW = {
+    version: 1 as const,
+    azimuthDeg: 45,
+    elevationDeg: 15,
+    shotSize: "medium" as const,
+    lensMm: 50 as const,
+  };
+  const LIGHTING: LightingSpec = {
+    version: 1,
+    preset: "golden_hour",
+    key: { direction: "back_right", height: "low", quality: "medium" },
+    rim: { side: "right", strength: "subtle" },
+    colorTempK: 3200,
+    contrast: "medium",
+  };
+
+  function seedBase(db: MuvkaDb, type = "character") {
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type,
+        name: type === "scene" ? "旧车站" : "林岚",
+        description: "短发，深色风衣",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+  function seedDerived(db: MuvkaDb, kind: string, viewSpec: string | null, usageScenario = "") {
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind,
+        name: "右前视角",
+        usageScenario,
+        viewSpec,
+        createdAt: 1,
+      })
+      .run();
+  }
+  const resolveDerived = (db: MuvkaDb) =>
+    resolveObjectPrompt(db, "prj_1", { kind: "derived_asset", id: "drv_1" });
+
+  it("D-713: 视角行新增 view_spec 节点并把确定性视角文本带入 source，且不回落三视图模板", () => {
+    const db = makeDb();
+    seedBase(db);
+    seedDerived(db, "pose", canonicalJsonStringify(VIEW));
+    const resolved = resolveDerived(db);
+    const node = resolved.manifest.nodes.find((item) => item.id === "view_spec");
+    expect(node).toMatchObject({ source: "derived_assets:view_spec", requirement: "required" });
+    expect(resolved.manifest.receipts.find((item) => item.nodeId === "view_spec")).toMatchObject({
+      consumption: ["constrain"],
+    });
+    const text = projectViewAngleToPromptText(VIEW, "zh");
+    expect(resolved.source).toContain(`视角（确定性输入，直接采用不得重新解释）：${text}`);
+    expect(resolved.source.endsWith(text)).toBe(true);
+    expect(resolved.source).not.toContain(DERIVED_TEMPLATE_DEFAULTS.pose);
+  });
+
+  it("D-713: 视角改变使 view_spec 指纹与清单指纹变化", () => {
+    const db = makeDb();
+    seedBase(db);
+    seedDerived(db, "pose", canonicalJsonStringify(VIEW));
+    const before = resolveDerived(db);
+    db.update(derivedAssets)
+      .set({ viewSpec: canonicalJsonStringify({ ...VIEW, azimuthDeg: -90 }) })
+      .where(eq(derivedAssets.id, "drv_1"))
+      .run();
+    const after = resolveDerived(db);
+    expect(after.manifest.fingerprint).not.toBe(before.manifest.fingerprint);
+    const pick = (value: typeof before) =>
+      value.manifest.nodes.find((item) => item.id === "view_spec")?.fingerprint;
+    expect(pick(after)).not.toBe(pick(before));
+  });
+
+  it("D-713: 无视角的既有三视图行清单与 source 保持不变，仍用 pose 模板", () => {
+    const db = makeDb();
+    seedBase(db);
+    seedDerived(db, "pose", null);
+    const resolved = resolveDerived(db);
+    expect(resolved.manifest.nodes.map((node) => node.id)).not.toContain("view_spec");
+    expect(resolved.source).not.toContain("视角（确定性输入");
+    expect(resolved.source).toContain(DERIVED_TEMPLATE_DEFAULTS.pose);
+  });
+
+  it("D-713: 存库视角非法时失败关闭，不回退成无视角", () => {
+    const db = makeDb();
+    seedBase(db);
+    seedDerived(db, "pose", JSON.stringify({ version: 1, azimuthDeg: 40 }));
+    expect(() => resolveDerived(db)).toThrow(
+      expect.objectContaining({ code: "prompt_view_spec_invalid" }),
+    );
+  });
+
+  describe("场景光影基准", () => {
+    function seedScene(db: MuvkaDb, lightingBaseline: string | null) {
+      insertEpisode(db);
+      db.insert(assets)
+        .values({
+          id: "ast_scene",
+          projectId: "prj_1",
+          type: "scene",
+          name: "旧车站",
+          description: "候车厅",
+          lightingBaseline,
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      db.insert(storyboards)
+        .values({
+          id: "sb_1",
+          projectId: "prj_1",
+          scriptEpisodeId: "sep_1",
+          episode: 1,
+          sceneNo: 1,
+          order: 0,
+          videoDesc: { visual: "空镜头", cameraMovement: "static" },
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      db.insert(storyboardAssets)
+        .values({
+          id: "sba_1",
+          projectId: "prj_1",
+          storyboardId: "sb_1",
+          assetId: "ast_scene",
+          assetKind: "asset",
+          order: 0,
+        })
+        .run();
+    }
+    const resolveBoard = (db: MuvkaDb) =>
+      resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+
+    it("D-714: 引用场景设置了基准时，分镜清单带 scene_lighting 节点与来源串", () => {
+      const db = makeDb();
+      seedScene(db, canonicalJsonStringify(LIGHTING));
+      const resolved = resolveBoard(db);
+      const ids = resolved.manifest.nodes.map((node) => node.id);
+      expect(ids).toContain("scene_lighting");
+      const text = projectLightingToPromptText(LIGHTING, "zh");
+      expect(resolved.source).toContain(
+        `场景光影基准（确定性输入，直接采用不得重新解释）：旧车站：${text}`,
+      );
+    });
+
+    it("D-714: 未设置基准时不加节点，修改基准使清单指纹变化", () => {
+      const db = makeDb();
+      seedScene(db, null);
+      const plain = resolveBoard(db);
+      expect(plain.manifest.nodes.map((node) => node.id)).not.toContain("scene_lighting");
+      expect(plain.source).not.toContain("场景光影基准");
+
+      db.update(assets)
+        .set({ lightingBaseline: canonicalJsonStringify(LIGHTING) })
+        .where(eq(assets.id, "ast_scene"))
+        .run();
+      const first = resolveBoard(db);
+      expect(first.manifest.fingerprint).not.toBe(plain.manifest.fingerprint);
+      db.update(assets)
+        .set({
+          lightingBaseline: canonicalJsonStringify({ ...LIGHTING, colorTempK: 5600 }),
+        })
+        .where(eq(assets.id, "ast_scene"))
+        .run();
+      expect(resolveBoard(db).manifest.fingerprint).not.toBe(first.manifest.fingerprint);
+    });
+
+    it("D-714: 经衍生资产引用到的场景基准同样被取回，非场景资产的列被忽略", () => {
+      const db = makeDb();
+      seedScene(db, canonicalJsonStringify(LIGHTING));
+      db.insert(derivedAssets)
+        .values({
+          id: "drv_scene",
+          projectId: "prj_1",
+          baseAssetId: "ast_scene",
+          kind: "pose",
+          name: "俯视",
+          createdAt: 1,
+        })
+        .run();
+      db.update(storyboardAssets)
+        .set({ assetId: "drv_scene", assetKind: "derived_asset" })
+        .where(eq(storyboardAssets.id, "sba_1"))
+        .run();
+      expect(resolveBoard(db).manifest.nodes.map((node) => node.id)).toContain("scene_lighting");
+
+      db.update(assets).set({ type: "prop" }).where(eq(assets.id, "ast_scene")).run();
+      expect(resolveBoard(db).manifest.nodes.map((node) => node.id)).not.toContain(
+        "scene_lighting",
+      );
+    });
+
+    it("D-714: 存库基准非法时分镜失败关闭", () => {
+      const db = makeDb();
+      seedScene(db, JSON.stringify({ version: 1, colorTempK: 1 }));
+      expect(() => resolveBoard(db)).toThrow(
+        expect.objectContaining({ code: "prompt_lighting_invalid" }),
+      );
+    });
+
+    it("D-714: 场景资产自身的提示词清单同样取回基准，其他类型与未设置保持不变", () => {
+      const db = makeDb();
+      seedScene(db, canonicalJsonStringify(LIGHTING));
+      const withBaseline = resolveObjectPrompt(db, "prj_1", { kind: "asset", id: "ast_scene" });
+      expect(withBaseline.manifest.nodes.map((node) => node.id)).toContain("scene_lighting");
+      expect(withBaseline.source).toContain(
+        `场景光影基准（确定性输入，直接采用不得重新解释）：旧车站：${projectLightingToPromptText(LIGHTING, "zh")}`,
+      );
+      db.update(assets).set({ lightingBaseline: null }).where(eq(assets.id, "ast_scene")).run();
+      const cleared = resolveObjectPrompt(db, "prj_1", { kind: "asset", id: "ast_scene" });
+      expect(cleared.manifest.nodes.map((node) => node.id)).not.toContain("scene_lighting");
+      expect(cleared.source).not.toContain("场景光影基准");
+    });
   });
 });

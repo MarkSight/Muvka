@@ -1,10 +1,13 @@
 import type { SessionEvent } from "@muvka/agent";
 import { describe, expect, it } from "vitest";
 import {
+  appendAgentTranscriptNotSent,
   beginAgentTranscriptTurn,
   finishAgentTranscriptTurn,
   normalizeAgentTranscript,
   projectAgentTranscriptEvent,
+  transcriptMessageTurnId,
+  truncateAgentTranscriptAt,
 } from "./agentTranscript";
 
 describe("agent presentation transcript", () => {
@@ -188,5 +191,91 @@ describe("agent presentation transcript", () => {
         },
       },
     ]);
+  });
+});
+
+describe("D-1005 / D-1007 转写 origin 与锚点", () => {
+  it("steer_injected 折叠成 origin=steer 的用户消息，后续助手文本另起一条", () => {
+    let transcript = beginAgentTranscriptTurn(normalizeAgentTranscript(null), {
+      turnId: "turn-s",
+      content: "开始",
+      startedAt: 1,
+    });
+    for (const event of [
+      { type: "assistant_delta" as const, text: "先做A" },
+      { type: "steer_injected" as const, items: [{ id: "aqi_1", text: "改成竖屏" }] },
+      { type: "assistant_delta" as const, text: "收到" },
+    ]) {
+      transcript = projectAgentTranscriptEvent(transcript, event);
+    }
+    expect(transcript.messages.map((m) => [m.id, m.role, m.origin, m.content])).toEqual([
+      ["turn-s-user", "user", undefined, "开始"],
+      ["turn-s-assistant", "assistant", undefined, "先做A"],
+      ["turn-s-user-2", "user", "steer", "改成竖屏"],
+      ["turn-s-assistant-2", "assistant", undefined, "收到"],
+    ]);
+    const restored = normalizeAgentTranscript(JSON.parse(JSON.stringify(transcript)));
+    expect(restored.messages[2]?.origin).toBe("steer");
+  });
+
+  it("origin 非法值在归一化时丢弃", () => {
+    const restored = normalizeAgentTranscript({
+      version: 1,
+      messages: [
+        { id: "a-user", role: "user", content: "x", origin: "bogus" },
+        { id: "b-user", role: "user", content: "y", origin: "not_sent" },
+      ],
+    });
+    expect(restored.messages[0]).not.toHaveProperty("origin");
+    expect(restored.messages[1]?.origin).toBe("not_sent");
+  });
+
+  it("appendAgentTranscriptNotSent 追加 origin=not_sent 用户消息、id 唯一、revision 自增且不改原快照", () => {
+    const base = beginAgentTranscriptTurn(normalizeAgentTranscript(null), {
+      turnId: "turn-n",
+      content: "hi",
+      startedAt: 1,
+    });
+    const next = appendAgentTranscriptNotSent(base, {
+      turnId: "turn-n",
+      items: [
+        { id: "aqi_1", text: "第一条" },
+        { id: "aqi_2", text: "第二条" },
+      ],
+    });
+    expect(base.messages).toHaveLength(1);
+    expect(next.revision).toBe(base.revision + 1);
+    expect(next.messages.slice(1).map((m) => [m.id, m.origin, m.content])).toEqual([
+      ["turn-n-user-2", "not_sent", "第一条"],
+      ["turn-n-user-3", "not_sent", "第二条"],
+    ]);
+  });
+
+  it("transcriptMessageTurnId 反解 -user / -assistant-2，history-N 返回 null", () => {
+    const m = (id: string) => ({ id, role: "user" as const, content: "" });
+    expect(transcriptMessageTurnId(m("sess:123-user"))).toBe("sess:123");
+    expect(transcriptMessageTurnId(m("sess:123-assistant-2"))).toBe("sess:123");
+    expect(transcriptMessageTurnId(m("sess:123-user-3"))).toBe("sess:123");
+    expect(transcriptMessageTurnId(m("history-4"))).toBeNull();
+  });
+
+  it("truncateAgentTranscriptAt 删除该下标起的消息并清提问与轮次", () => {
+    let transcript = beginAgentTranscriptTurn(normalizeAgentTranscript(null), {
+      turnId: "t1",
+      content: "q1",
+      startedAt: 1,
+    });
+    transcript = projectAgentTranscriptEvent(transcript, { type: "assistant_text", text: "a1" });
+    transcript = beginAgentTranscriptTurn(transcript, {
+      turnId: "t2",
+      content: "q2",
+      startedAt: 2,
+    });
+    const cut = truncateAgentTranscriptAt(transcript, 2);
+    expect(cut.messages.map((m) => m.id)).toEqual(["t1-user", "t1-assistant"]);
+    expect(cut.pendingUserQuestion).toBeNull();
+    expect(cut.turn).toBeNull();
+    expect(cut.revision).toBe(transcript.revision + 1);
+    expect(transcript.messages).toHaveLength(3);
   });
 });

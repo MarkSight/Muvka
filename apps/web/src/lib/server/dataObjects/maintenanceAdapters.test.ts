@@ -23,6 +23,7 @@ describe("maintenance adapters", () => {
       "selected_video_candidate_recovery",
       "project_purge",
       "usage_append",
+      "asset_mention_ids",
     ]);
     for (const row of MAINTENANCE_WRITE_CONTRACTS) {
       expect(row.path).toBeTruthy();

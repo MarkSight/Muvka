@@ -22,9 +22,14 @@ import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import {
+  AddViewDialog,
   AssetDerivedRows,
   type DerivedAssetPreviewItem,
   type DerivedTemplateKind,
+  type LightingSpec,
+  SceneLightingBaseline,
+  type ViewAngleSpec,
+  parseLightingBaseline,
 } from "@/components/AssetDerivedRows";
 import { useConfirm } from "@/components/ConfirmDialog";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
@@ -111,6 +116,8 @@ interface Asset {
   sheetKind: string | null;
   /** 用户标签，筛选栏与标签面板共用。 */
   tags: string[];
+  /** 场景光影基准（规范 JSON 文本，仅场景资产可能非空）；由 `SceneLightingBaseline` 编辑。 */
+  lightingBaseline?: string | null;
   /** 项目资源库默认可见；与「本集显式挂载」相对，见 `assetDefaultVisibilityModel`。 */
   projectDefaultVisible: boolean;
 }
@@ -250,6 +257,8 @@ export default function AssetsPage() {
   }, [projectType]);
   const [preview, setPreview] = useState<AssetPreviewItem | null>(null);
   const [reference, setReference] = useState<{ assetId: string; assetKind: "asset" } | null>(null);
+  // 新增视角对话框的目标资产；null = 未打开
+  const [addViewFor, setAddViewFor] = useState<Asset | null>(null);
 
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
@@ -354,6 +363,40 @@ export default function AssetsPage() {
       invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
+  /**
+   * 提交新增视角：成功返回 null（对话框随即关闭），失败返回一行可读错误（对话框保持打开）。
+   * 同视角已有衍生行时服务端复用并只追加候选，所以这里不区分新建与复用。
+   */
+  async function submitAddView(
+    asset: Asset,
+    input: { view: ViewAngleSpec; name: string },
+  ): Promise<string | null> {
+    try {
+      const result = await api<{ taskSubmission: TaskSubmissionResponse }>(
+        `/api/projects/${projectId}/assets/${asset.id}/derive-view`,
+        { json: { view: input.view, name: input.name, model: null } },
+      );
+      const summary = summarizeTaskSubmission(result.taskSubmission);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
+      return null;
+    } catch (error) {
+      return taskSubmissionErrorMessage(error, t);
+    }
+  }
+
+  // 场景光影基准：保存 / 清除都走同一个 PUT，`lighting: null` 表示清除；只让提示词变「待更新」，不重生成
+  const saveLighting = useMutation({
+    mutationFn: ({ assetId, lighting }: { assetId: string; lighting: LightingSpec | null }) =>
+      api<{ asset: Asset }>(`/api/projects/${projectId}/assets/${assetId}/lighting-baseline`, {
+        method: "PUT",
+        json: { lighting },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
   const updateAssetTags = useMutation({
@@ -775,6 +818,18 @@ export default function AssetsPage() {
                         ? deriveTemplate.variables.kind
                         : null
                     }
+                    onAddView={() => setAddViewFor(asset)}
+                    lightingPending={
+                      saveLighting.isPending && saveLighting.variables?.assetId === asset.id
+                    }
+                    lightingError={
+                      saveLighting.isError && saveLighting.variables?.assetId === asset.id
+                        ? taskSubmissionErrorMessage(saveLighting.error, t)
+                        : null
+                    }
+                    onSaveLighting={(lighting) =>
+                      saveLighting.mutate({ assetId: asset.id, lighting })
+                    }
                     onOpenReference={() => setReference({ assetId: asset.id, assetKind: "asset" })}
                     onUpdateTags={(tags) => updateAssetTags.mutate({ assetId: asset.id, tags })}
                     onUpdateDerivedTags={(derivedId, tags) =>
@@ -813,6 +868,13 @@ export default function AssetsPage() {
           assetId={reference.assetId}
           assetKind={reference.assetKind}
           onClose={() => setReference(null)}
+        />
+      )}
+      {addViewFor && (
+        <AddViewDialog
+          baseName={addViewFor.name}
+          onSubmit={(input) => submitAddView(addViewFor, input)}
+          onClose={() => setAddViewFor(null)}
         />
       )}
       {createOpen && (
@@ -1072,6 +1134,10 @@ function AssetCard({
   active,
   onDeriveTemplate,
   derivePendingKind,
+  onAddView,
+  lightingPending,
+  lightingError,
+  onSaveLighting,
   onOpenReference,
   onUpdateTags,
   onUpdateDerivedTags,
@@ -1090,6 +1156,11 @@ function AssetCard({
   active: boolean;
   onDeriveTemplate: (kind: DerivedTemplateKind) => void;
   derivePendingKind: string | null;
+  onAddView: () => void;
+  lightingPending: boolean;
+  lightingError: string | null;
+  /** 保存场景光影基准；`null` 表示清除。 */
+  onSaveLighting: (lighting: LightingSpec | null) => void;
   onOpenReference: () => void;
   onUpdateTags: (tags: string[]) => void;
   onUpdateDerivedTags: (derivedId: string, tags: string[]) => void;
@@ -1199,6 +1270,15 @@ function AssetCard({
           />
         )}
         {asset.type === "character" && <CharacterVoiceCard projectId={projectId} asset={asset} />}
+        {asset.type === "scene" && (
+          <SceneLightingBaseline
+            value={parseLightingBaseline(asset.lightingBaseline)}
+            pending={lightingPending}
+            errorText={lightingError}
+            onSave={onSaveLighting}
+            onClear={() => onSaveLighting(null)}
+          />
+        )}
         <AssetDerivedRows
           projectId={projectId}
           derived={derived}
@@ -1209,6 +1289,7 @@ function AssetCard({
           baseAsset={asset}
           onDeriveTemplate={onDeriveTemplate}
           derivePendingKind={derivePendingKind}
+          onAddView={onAddView}
           renderActions={(d) => (
             <AssetTagPanel
               mode="edit"

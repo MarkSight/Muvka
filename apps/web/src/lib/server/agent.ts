@@ -68,12 +68,9 @@ import { z } from "zod";
 import { readAgentArchiveChunk, searchAgentArchive, writeAgentArchiveChunk } from "./agentArchive";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
 import {
-  clearActiveAgentSessionId as clearPersistedActiveSessionId,
-  createAgentConversation as createPersistedAgentConversation,
-  deleteAgentConversation as deletePersistedAgentConversation,
+  getActiveAgentSessionId,
   persistAgentSession,
   saveAgentTranscriptRow,
-  setActiveAgentSessionId as setPersistedActiveSessionId,
 } from "./agentConversations";
 import { readAgentSettings } from "./agentSettings";
 import {
@@ -86,6 +83,7 @@ import {
   projectAgentTranscriptEvent,
 } from "./agentTranscript";
 import { createApprovalContext } from "./approvalHost";
+import { assetMentionCatalog } from "./assetMentionCatalog";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
@@ -137,6 +135,7 @@ import {
   upsertWorldbuilding,
 } from "./dataObjects/narrativeCommands";
 import { controlRun, startProductionRun } from "./dataObjects/productionRunCommands";
+import { applyProjectTextReplacement } from "./dataObjects/projectTextReplace";
 import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
 import {
   deleteStoryboards,
@@ -176,6 +175,8 @@ import {
   strategyFallback,
   summarizeEpisodeRows,
 } from "./projectStateContract";
+import { REPLACEABLE_TEXT_FIELDS } from "./projectTextFields";
+import { TextReplaceError, searchProjectText } from "./projectTextSearch";
 import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
@@ -208,7 +209,6 @@ import { scopedSkillSource, skillSource } from "./skills";
  */
 import { createStoryboardRepairState } from "./storyboardRepairState";
 import {
-  assetMentionCatalog,
   replaceStoryboardAssets,
   shouldReplaceStoryboardSet,
   storyboardWriteApproval,
@@ -259,11 +259,6 @@ type Db = MuvkaDb;
 type TransactionDb = MuvkaDb | DbTransaction;
 type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;
 type AgentSessionRow = typeof agentSessions.$inferSelect;
-
-/** 「当前对话」指针在 `settings` 表里的 key，按项目隔离。 */
-const activeAgentSessionKey = (projectId: string) => `agent.activeSession.${projectId}`;
-/** 未命名对话的标题；与 `agentConversations.ts` 的 `DEFAULT_TITLE` 同值，改一处要同步改另一处。 */
-const DEFAULT_CONVERSATION_TITLE = "新对话";
 
 /**
  * 按 `{ scriptEpisodeId | id | episode | name }` 这几种 Agent 传参形态解析一集剧本。
@@ -675,6 +670,104 @@ function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
   return result.value.count;
 }
 
+/** 术语匹配给 Agent 的上下文长度：比界面短，避免把大段正文带进上下文。 */
+const AGENT_TEXT_MATCH_CONTEXT = 20;
+
+const AgentTextReplaceData = z
+  .object({
+    find: z.string().min(1).max(200),
+    replace: z.string().max(200),
+    options: z
+      .object({ caseSensitive: z.boolean().default(true), wholeWord: z.boolean().default(false) })
+      .strict()
+      .default({}),
+    selections: z
+      .array(
+        z
+          .object({
+            objectKind: z.string().min(1),
+            objectId: z.string().min(1),
+            sourceHash: z.string().min(1),
+            fields: z
+              .array(
+                z
+                  .object({
+                    ref: z
+                      .object({
+                        objectKind: z.string().min(1),
+                        objectId: z.string().min(1),
+                        fieldId: z.string().min(1),
+                        path: z.array(z.union([z.string(), z.number().int()])).optional(),
+                      })
+                      .strict(),
+                    matchIndexes: z.union([z.literal("all"), z.array(z.number().int())]),
+                  })
+                  .strict(),
+              )
+              .min(1),
+          })
+          .strict(),
+      )
+      .max(2000),
+  })
+  .strict();
+
+/** `read_project_state` 的 `text_matches`：只读搜索，上下文截短，带 `sourceHash` 供后续选择。 */
+function readTextMatches(db: Db, projectId: string, query: Record<string, unknown> | undefined) {
+  const find = typeof query?.find === "string" ? query.find : "";
+  if (find.length < 1 || find.length > 200) return { error: "invalid_input" };
+  const groups = Array.isArray(query?.groups) ? query.groups.map(String) : undefined;
+  const known = new Set<string>(REPLACEABLE_TEXT_FIELDS.map((spec) => spec.group));
+  if (groups?.some((group) => !known.has(group))) return { error: "invalid_input" };
+  try {
+    const result = searchProjectText(db, projectId, {
+      find,
+      options: {
+        caseSensitive: query?.caseSensitive !== false,
+        wholeWord: query?.wholeWord === true,
+      },
+      groups: groups as never,
+    });
+    return {
+      items: result.items.map((item) => ({
+        ...item,
+        fields: item.fields.map((field) => ({
+          ...field,
+          matches: field.matches.map((match) => ({
+            ...match,
+            before: match.before.slice(-AGENT_TEXT_MATCH_CONTEXT),
+            after: match.after.slice(0, AGENT_TEXT_MATCH_CONTEXT),
+          })),
+        })),
+      })),
+      totals: result.totals,
+    };
+  } catch (error) {
+    if (error instanceof TextReplaceError) return { error: error.code };
+    throw error;
+  }
+}
+
+/** `write_project_state` 的 `text_replacement` + `replace`：审批通过后才会走到这里，与 API 产出同一批次。 */
+function writeTextReplacement(db: Db, projectId: string, data: Record<string, unknown>) {
+  const parsed = AgentTextReplaceData.safeParse(data);
+  if (!parsed.success) return { error: "invalid_input" };
+  try {
+    const result = applyProjectTextReplacement(
+      db,
+      { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+      parsed.data,
+    );
+    if (!result.ok) return { error: result.code };
+    return projectChangeResult(result.changes, { ok: true, ...result.value });
+  } catch (error) {
+    if (error instanceof TextReplaceError) {
+      return { error: error.code, details: error.details };
+    }
+    throw error;
+  }
+}
+
 /**
  * 给 Agent 工具用的项目状态网关——模型读写结构化项目数据的唯一入口。
  *
@@ -734,6 +827,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         ? serializeEpisodeRevision(db, projectId, row.scriptEpisodeId)
         : { row, refs };
       return storyboardWriteApproval(projectId, row.scriptEpisodeId, snapshot, removing);
+    }
+    // 术语替换改动面广，只要是 replace 动作就必须审批；撤销不对 Agent 开放。
+    if (kind === "text_replacement" && action === "replace") {
+      return { required: true, policyVersion: "security-dangerous-v1" };
     }
     return undefined;
   };
@@ -1020,6 +1117,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .from(creativeMemory)
             .where(eq(creativeMemory.projectId, projectId))
             .all();
+        case "text_matches":
+          return readTextMatches(db, projectId, query);
         case "tasks":
           // 全量未过滤的历史会随项目寿命无限增长（见 capTaskRowsForAgentContext），
           // 这里只留下 Agent 还能施影响的：进行中的全部 + 最近结束的一段。
@@ -2873,6 +2972,11 @@ export function stateAccess(projectId: string): ProjectStateAccess {
           );
           return projectChangeResult([change("creative_memory", projectId)], { ok: true });
         }
+        case "text_replacement": {
+          // Agent 只开放替换；撤销与其他动作一律不支持（撤销只给用户界面）。
+          if (op !== "replace") return { error: "unsupported_action" };
+          return writeTextReplacement(db, projectId, data);
+        }
         default:
           return { error: `Write not supported for kind: ${kind}` };
       }
@@ -2976,13 +3080,15 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       }
       const explicitModel =
         typeof input.model === "string" && input.model.trim() ? input.model : null;
+      const taskModelKind = modelKindForTask({
+        type,
+        relatedObjectKind: relatedObject?.kind,
+      });
       const workflowBinding = resolveProjectTaskBinding(db, projectId, {
         type,
         relatedObjectKind: relatedObject?.kind,
-        providerKind: modelKindForTask({
-          type,
-          relatedObjectKind: relatedObject?.kind,
-        }),
+        // 场景能力绑定的 providerKinds 只有四类；语音识别任务不参与节点绑定。
+        providerKind: taskModelKind === "transcription" ? null : taskModelKind,
       });
       const result = taskCenter.createOrReuseActive({
         projectId,
@@ -3602,93 +3708,17 @@ export function saveAgentTranscript(
 }
 
 /**
- * 会话列表：按最后消息时间倒序、默认 5 条。标题为空或是兜底文案时用首条用户消息现算，
- * 老数据不必回填标题列。
- * `agentConversations.ts` 有同口径的 owner 实现（路由消费的是那份），这里是它的副本，
- * 改口径要同步两处。
+ * 回收会话的进程内运行时：停空闲计时器并把它移出进程缓存；不碰库。
+ *
+ * 调用方必须先完成持久化删除（`agentConversations.ts:deleteAgentConversation`）再调用本函数，
+ * 否则运行中的轮次可能在回收后把已删会话重新写活。已删除的会话不能再在空闲阈值后发起真实的
+ * LLM 压缩 / 预热调用，所以摘缓存前先停 `idle`。缓存里同 id 但属于别的项目的会话不动。
  */
-export function listAgentConversations(projectId: string, offset = 0, limit = 5) {
-  const db = serverContext().db;
-  return db
-    .select({
-      id: agentSessions.id,
-      title: agentSessions.title,
-      messages: agentSessions.messages,
-      createdAt: agentSessions.createdAt,
-      updatedAt: agentSessions.updatedAt,
-      lastMessageAt: agentSessions.lastMessageAt,
-    })
-    .from(agentSessions)
-    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.deletedAt, 0)))
-    .orderBy(desc(agentSessions.lastMessageAt), desc(agentSessions.updatedAt))
-    .limit(limit)
-    .offset(offset)
-    .all()
-    .map((row) => ({
-      id: row.id,
-      title:
-        storedConversationTitle(row.title) ||
-        conversationTitle({ messages: row.messages as unknown[] }),
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      lastMessageAt: row.lastMessageAt,
-    }));
-}
-
-/** 新建一个空会话并立即把它设为项目的当前会话，返回会话 id；持久化 owner 是 `agentConversations.ts`。 */
-export function createAgentConversation(projectId: string): string {
-  return createPersistedAgentConversation(projectId);
-}
-
-/**
- * 删除会话行，删掉了才停掉空闲维护并清进程内缓存；返回是否有行被删。
- * 缓存里同名但属于别的项目的会话不动。摘缓存前先停 `idle` 计时器：已删除的会话
- * 不能再在空闲阈值后发起真实的 LLM 压缩/预热调用。
- */
-export function deleteAgentConversation(projectId: string, sessionId: string): boolean {
-  const deleted = deletePersistedAgentConversation(projectId, sessionId);
-  if (!deleted) return false;
+export function evictAgentSessionRuntime(projectId: string, sessionId: string): void {
   const cached = sessions.get(sessionId);
-  if (cached?.session.projectId === projectId) {
-    cached.idle.stop();
-    sessions.delete(sessionId);
-  }
-  return true;
-}
-
-/**
- * 取项目的当前会话 id。settings 指针指向的会话必须存在且未删除，否则退回最近更新的可见会话；
- * 一个都没有返回 `null`。
- */
-export function getActiveAgentSessionId(projectId: string): string | null {
-  const value = serverContext()
-    .db.select({ value: settings.value })
-    .from(settings)
-    .where(eq(settings.key, activeAgentSessionKey(projectId)))
-    .get()?.value;
-  if (!value) return latestAgentSession(projectId)?.id ?? null;
-  const row = serverContext()
-    .db.select({ id: agentSessions.id })
-    .from(agentSessions)
-    .where(
-      and(
-        eq(agentSessions.projectId, projectId),
-        eq(agentSessions.id, value),
-        eq(agentSessions.deletedAt, 0),
-      ),
-    )
-    .get();
-  return row?.id ?? latestAgentSession(projectId)?.id ?? null;
-}
-
-/** 写「当前对话」指针，转发给 `agentConversations.ts` 的持久化实现。 */
-function setActiveAgentSessionId(projectId: string, sessionId: string): void {
-  setPersistedActiveSessionId(projectId, sessionId);
-}
-
-/** 清掉「当前对话」指针，转发给 `agentConversations.ts` 的持久化实现。 */
-function clearActiveAgentSessionId(projectId: string): void {
-  clearPersistedActiveSessionId(projectId);
+  if (cached?.session.projectId !== projectId) return;
+  cached.idle.stop();
+  sessions.delete(sessionId);
 }
 
 /**
@@ -3726,50 +3756,4 @@ function resolveAgentSessionRow(
       ),
     )
     .get();
-}
-
-/** 取项目里最近有消息的会话行（按 lastMessageAt、updatedAt 倒序）；全被删掉时返回 `undefined`。 */
-function latestAgentSession(projectId: string): AgentSessionRow | undefined {
-  return serverContext()
-    .db.select()
-    .from(agentSessions)
-    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.deletedAt, 0)))
-    .orderBy(desc(agentSessions.lastMessageAt), desc(agentSessions.updatedAt))
-    .get();
-}
-
-/**
- * 生成会话标题：先会话摘要，再首条用户文本，最后找消息里第一条 user 消息；都没有就用
- * 「新对话」。超过 28 字截断并补省略号。
- */
-function conversationTitle(input: {
-  summary?: string;
-  firstUserText?: string;
-  messages: unknown[];
-}): string {
-  const source =
-    cleanTitleSource(input.summary) ||
-    cleanTitleSource(input.firstUserText) ||
-    cleanTitleSource(
-      input.messages.find(
-        (message): message is { role: string; content: string } =>
-          !!message &&
-          typeof message === "object" &&
-          (message as { role?: unknown }).role === "user" &&
-          typeof (message as { content?: unknown }).content === "string",
-      )?.content,
-    );
-  if (!source) return DEFAULT_CONVERSATION_TITLE;
-  return source.length > 28 ? `${source.slice(0, 28)}...` : source;
-}
-
-/** 标题来源归一化：空白折叠成单个空格再去首尾；`undefined` 视为空串。 */
-function cleanTitleSource(value: string | undefined): string {
-  return (value ?? "").replace(/\s+/g, " ").trim();
-}
-
-/** 读库里的标题；空或等于兜底文案「新对话」时返回 `undefined`，交给现算标题的逻辑。 */
-function storedConversationTitle(value: string | undefined): string | undefined {
-  const title = cleanTitleSource(value);
-  return title && title !== DEFAULT_CONVERSATION_TITLE ? title : undefined;
 }

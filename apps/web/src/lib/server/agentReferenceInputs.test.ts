@@ -134,4 +134,83 @@ describe("agent reference mention inputs", () => {
       },
     ]);
   });
+
+  function seedAsset(db: ReturnType<typeof makeDb>["db"], id: string, name: string) {
+    db.insert(assets)
+      .values({
+        id,
+        projectId: "p1",
+        type: "character",
+        name,
+        description: `${name} description`,
+        prompt: `${name} prompt`,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  function seedDerived(db: ReturnType<typeof makeDb>["db"], id: string, name: string) {
+    db.insert(derivedAssets)
+      .values({
+        id,
+        projectId: "p1",
+        baseAssetId: "ast_hero",
+        kind: "pose",
+        name,
+        prompt: `${name} prompt`,
+        createdAt: 1,
+      })
+      .run();
+  }
+
+  it("按 id 在两张表精确查，不按前缀猜表：das_ 前缀的衍生资产 id 也能命中", () => {
+    const { db } = makeDb();
+    seedAsset(db, "ast_hero", "Hero");
+    seedDerived(db, "das_pose", "Pose");
+
+    const result = resolveAgentMentionReferences(db, "p1", "use @[asset:das_pose]");
+
+    expect(result.text).toContain("Pose prompt");
+    expect(result.text).not.toContain("Unresolved");
+  });
+
+  it("名称只接受精确且唯一的命中，子串不再模糊匹配", () => {
+    const { db } = makeDb();
+    seedAsset(db, "ast_hero", "Hero");
+    seedAsset(db, "ast_hall", "Grand Hall");
+
+    const exact = resolveAgentMentionReferences(db, "p1", "@[asset:Grand Hall]");
+    expect(exact.text).toContain("Grand Hall prompt");
+
+    const partial = resolveAgentMentionReferences(db, "p1", "@[asset:Hall]");
+    expect(partial.text).toContain("[Unresolved mention: Hall]");
+    expect(partial.text).not.toContain("Grand Hall prompt");
+  });
+
+  it("同名多个（含跨资产与衍生资产）不猜，写未解析", () => {
+    const { db } = makeDb();
+    seedAsset(db, "ast_hero", "Hero");
+    seedAsset(db, "ast_hero2", "Twin");
+    seedDerived(db, "dst_twin", "Twin");
+
+    const result = resolveAgentMentionReferences(db, "p1", "@[asset:Twin]");
+
+    expect(result.text).toContain("[Unresolved mention: Twin]");
+    expect(result.text).not.toContain("Twin prompt");
+    expect(result.files).toEqual([]);
+  });
+
+  it("名称命中衍生资产且唯一时按衍生资产解析；他人项目的 id 不命中", () => {
+    const { db } = makeDb();
+    seedAsset(db, "ast_hero", "Hero");
+    seedDerived(db, "dst_pose", "Running Pose");
+
+    expect(resolveAgentMentionReferences(db, "p1", "@[asset:Running Pose]").text).toContain(
+      "Running Pose prompt",
+    );
+    expect(resolveAgentMentionReferences(db, "p2", "@[asset:ast_hero]").text).toContain(
+      "[Unresolved mention: ast_hero]",
+    );
+  });
 });

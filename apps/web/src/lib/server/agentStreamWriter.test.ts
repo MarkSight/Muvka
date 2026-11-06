@@ -609,3 +609,23 @@ describe("分镜生成修订反馈的 SDK 流式契约", () => {
     });
   });
 });
+
+describe("agent stream writer steering events", () => {
+  it("writes steer_injected as a non-transient data-agent_steer block and ignores compression_started", () => {
+    const { chunks, writer } = captureWriter();
+    const state = createAgentStreamWriterState();
+    const meta = { projectId: "project-1", sessionId: "session-1" };
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "steer_injected", items: [{ id: "aqi_1", text: "use red" }] },
+      state,
+      meta,
+    );
+    writeAgentStreamEvent(writer as never, { type: "compression_started" }, state, meta);
+
+    expect(chunks).toEqual([
+      { type: "data-agent_steer", data: { items: [{ id: "aqi_1", text: "use red" }] } },
+    ]);
+  });
+});

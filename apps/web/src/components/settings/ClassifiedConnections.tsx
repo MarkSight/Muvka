@@ -54,6 +54,7 @@ import {
   ChevronDown,
   Film,
   Image,
+  Mic,
   Plus,
   RefreshCw,
   Search,
@@ -85,7 +86,7 @@ import {
 import { providerInputAttributes } from "./providerInputState";
 import "./connections.css";
 
-const KIND_ICONS = { text: Type, image: Image, video: Film, tts: AudioLines };
+const KIND_ICONS = { text: Type, image: Image, video: Film, tts: AudioLines, transcription: Mic };
 
 /**
  * 分类连接视图的主体：页签切类别，过滤行收窄，已配置的连接排在前面，未配置的作为预设另起一段，
@@ -148,7 +149,7 @@ export function ClassifiedConnections() {
       <div
         role="tablist"
         aria-label={commerceText(locale, "apiConnections")}
-        className="connection-tabs grid grid-cols-4 gap-1 rounded-xl border border-line bg-surface/60 p-1"
+        className="connection-tabs grid grid-cols-5 gap-1 rounded-xl border border-line bg-surface/60 p-1"
       >
         {CONNECTION_KINDS.map((entry) => {
           const active = entry === kind;
@@ -200,6 +201,9 @@ export function ClassifiedConnections() {
         })}
       </div>
       {kind === "tts" && <p className="text-12 text-fg-subtle">{t.connectionsTabHint}</p>}
+      {kind === "transcription" && (
+        <p className="text-12 text-fg-subtle">{t.connectionsTabHintTranscription}</p>
+      )}
 
       <div className="connection-toolbar flex flex-wrap items-center gap-3">
         <label className="connection-search flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-panel px-3">

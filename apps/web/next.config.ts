@@ -42,6 +42,8 @@ const nextConfig: NextConfig = {
     "@muvka/skills",
     "@muvka/providers",
     "@muvka/tasks",
+    "pdfjs-dist",
+    "undici",
   ],
   webpack(config) {
     config.resolve ??= {};

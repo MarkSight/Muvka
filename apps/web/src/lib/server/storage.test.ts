@@ -1,16 +1,44 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { createDb } from "@muvka/db";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { storageStats, storeBytes, validateDataRootCandidate } from "./storage";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OutboundPolicyError, fetchWithOutboundPolicy } from "./outboundPolicy";
+import { ResourceBudgetError } from "./resourceBudget";
+import {
+  RemoteMediaDownloadError,
+  STORAGE_CATEGORIES,
+  classifyRemoteDownloadFailure,
+  storageStats,
+  storeBytes,
+  storeLocalStream,
+  storeRemoteAsset,
+  validateDataRootCandidate,
+} from "./storage";
+
+// 只替换出站 fetch：策略错误类与其余导出保持真实实现
+vi.mock("./outboundPolicy", async (importActual) => ({
+  ...(await importActual<typeof import("./outboundPolicy")>()),
+  fetchWithOutboundPolicy: vi.fn(),
+}));
 
 describe("local object storage", () => {
   let root: string;
   let originalDataDir: string | undefined;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "mal-storage-root-"));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "mal-storage-root-")));
     originalDataDir = process.env.MUVKA_DATA_DIR;
     process.env.MUVKA_DATA_DIR = root;
   });
@@ -76,5 +104,180 @@ describe("local object storage", () => {
       ok: false,
       code: "missing_database",
     });
+  });
+});
+
+describe("remote download failure classification (D-1114)", () => {
+  it("classifies 401/403/404/410, 408/425/429/5xx, network/timeout, other 4xx, outbound denial, budget", () => {
+    for (const httpStatus of [401, 403, 404, 410]) {
+      expect(classifyRemoteDownloadFailure({ httpStatus })).toBe("link_expired");
+    }
+    for (const httpStatus of [408, 425, 429, 500, 502, 503, 599]) {
+      expect(classifyRemoteDownloadFailure({ httpStatus })).toBe("transient");
+    }
+    for (const httpStatus of [400, 402, 405, 409, 413, 451]) {
+      expect(classifyRemoteDownloadFailure({ httpStatus })).toBe("rejected");
+    }
+    expect(classifyRemoteDownloadFailure({ error: new TypeError("fetch failed") })).toBe(
+      "transient",
+    );
+    expect(
+      classifyRemoteDownloadFailure({ error: new DOMException("timed out", "TimeoutError") }),
+    ).toBe("transient");
+    expect(classifyRemoteDownloadFailure({ error: new OutboundPolicyError("url_forbidden") })).toBe(
+      "rejected",
+    );
+    expect(
+      classifyRemoteDownloadFailure({ error: new ResourceBudgetError("generated_media", 10) }),
+    ).toBe("too_large");
+  });
+
+  describe("storeRemoteAsset", () => {
+    let root: string;
+    let originalDataDir: string | undefined;
+    const fetchMock = vi.mocked(fetchWithOutboundPolicy);
+    const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-storage";
+
+    beforeEach(() => {
+      mkdirSync(tempBase, { recursive: true });
+      root = mkdtempSync(join(tempBase, "remote-"));
+      originalDataDir = process.env.MUVKA_DATA_DIR;
+      process.env.MUVKA_DATA_DIR = root;
+      fetchMock.mockReset();
+    });
+
+    afterEach(() => {
+      if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+      else process.env.MUVKA_DATA_DIR = originalDataDir;
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("wraps a non-2xx response with the status in the message and the classified kind", async () => {
+      fetchMock.mockResolvedValue(new Response("denied", { status: 403 }));
+      const error = await storeRemoteAsset(
+        createDb(":memory:"),
+        "https://cdn.test/a.mp4",
+        "videos",
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(RemoteMediaDownloadError);
+      expect(error).toMatchObject({
+        kind: "link_expired",
+        httpStatus: 403,
+        message: "Could not download generated asset (403)",
+      });
+      expect(error).not.toHaveProperty("retry");
+    });
+
+    it("wraps fetch exceptions keeping the original message and classifying them", async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+      await expect(
+        storeRemoteAsset(createDb(":memory:"), "https://cdn.test/a.mp4", "videos"),
+      ).rejects.toMatchObject({
+        name: "RemoteMediaDownloadError",
+        kind: "transient",
+        message: "fetch failed",
+      });
+      fetchMock.mockRejectedValueOnce(new OutboundPolicyError("url_forbidden"));
+      await expect(
+        storeRemoteAsset(createDb(":memory:"), "http://10.0.0.1/a.mp4", "videos"),
+      ).rejects.toMatchObject({ kind: "rejected", message: "url_forbidden" });
+    });
+
+    it("rethrows a caller abort untouched instead of classifying it", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const abortError = new DOMException("aborted", "AbortError");
+      fetchMock.mockRejectedValue(abortError);
+      await expect(
+        storeRemoteAsset(
+          createDb(":memory:"),
+          "https://cdn.test/a.mp4",
+          "videos",
+          controller.signal,
+        ),
+      ).rejects.toBe(abortError);
+    });
+
+    it("still stores a successful response", async () => {
+      fetchMock.mockResolvedValue(
+        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4" } }),
+      );
+      const ref = await storeRemoteAsset(createDb(":memory:"), "https://cdn.test/a", "videos");
+      expect(ref).toMatch(/^storage\/videos\/obj_.*\.mp4$/);
+    });
+  });
+
+  describe("storeLocalStream", () => {
+    let root: string;
+    let originalDataDir: string | undefined;
+    const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-088b";
+
+    beforeEach(() => {
+      mkdirSync(tempBase, { recursive: true });
+      root = mkdtempSync(join(tempBase, "stream-"));
+      originalDataDir = process.env.MUVKA_DATA_DIR;
+      process.env.MUVKA_DATA_DIR = root;
+    });
+
+    afterEach(() => {
+      if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+      else process.env.MUVKA_DATA_DIR = originalDataDir;
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const filesIn = (category: string): string[] => {
+      try {
+        return readdirSync(join(root, "storage", category));
+      } catch {
+        return [];
+      }
+    };
+
+    it("writes the stream with the correct sha256 and byte count and no leftover temp file", async () => {
+      const bytes = Buffer.from("streamed-content");
+      const result = await storeLocalStream(
+        createDb(":memory:"),
+        Readable.from([bytes.subarray(0, 5), bytes.subarray(5)]),
+        "images",
+        "image/png",
+      );
+      expect(result.byteLength).toBe(bytes.byteLength);
+      expect(result.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+      expect(result.ref).toMatch(/^storage\/images\/obj_.*\.png$/);
+      expect(readFileSync(join(root, ...result.ref.split("/")))).toEqual(bytes);
+      expect(filesIn("images")).toHaveLength(1);
+    });
+
+    it("removes the temp file and throws ResourceBudgetError when over the limit", async () => {
+      await expect(
+        storeLocalStream(
+          createDb(":memory:"),
+          Readable.from([Buffer.alloc(10), Buffer.alloc(10)]),
+          "videos",
+          "video/mp4",
+          { maxBytes: 15 },
+        ),
+      ).rejects.toBeInstanceOf(ResourceBudgetError);
+      expect(filesIn("videos")).toHaveLength(0);
+    });
+
+    it("removes the temp file and rethrows when the signal aborts", async () => {
+      const controller = new AbortController();
+      async function* source() {
+        yield Buffer.from("first");
+        controller.abort();
+        yield Buffer.from("second");
+      }
+      await expect(
+        storeLocalStream(createDb(":memory:"), Readable.from(source()), "audio", "audio/wav", {
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(filesIn("audio")).toHaveLength(0);
+    });
+  });
+
+  it("lists preview_cache as a storage category with its own directory", () => {
+    expect(STORAGE_CATEGORIES).toContain("preview_cache");
   });
 });

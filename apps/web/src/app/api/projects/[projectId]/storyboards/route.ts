@@ -12,7 +12,10 @@
 import { serverContext } from "@/lib/server/context";
 import { createStoryboard } from "@/lib/server/dataObjects/storyboardCommands";
 import { requireProject } from "@/lib/server/guard";
-import { withMediaCandidateGateStatus } from "@/lib/server/mediaCandidates";
+import {
+  listCandidateDerivations,
+  withMediaCandidateGateStatus,
+} from "@/lib/server/mediaCandidates";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { collectStoryboardPlanFindings } from "@/lib/server/storyboardPlanFindings";
 import { buildEpisodeTracks } from "@/lib/server/trackBuild";
@@ -27,7 +30,7 @@ import { z } from "zod";
  *
  * 输入：query `scriptEpisodeId` 限定某一分集（不给则返回项目全部）；`view=summary` 只返回分镜行本身，
  * 跳过资产链接与媒体候选两个附加查询——无限画布页用它取每个镜头的缩略图路径，不需要附加表。
- * 输出：`{storyboards, storyboardAssets, mediaCandidates}`（候选带 `gateStatus`）；按集且非 summary 时另带 `planFindings`（规划警示，现算只读不落库）；summary 模式下后两个是空数组，不是省略字段。
+ * 输出：`{storyboards, storyboardAssets, mediaCandidates}`（候选带 `gateStatus`，衍生候选另带 `derivation`）；按集且非 summary 时另带 `planFindings`（规划警示，现算只读不落库）；summary 模式下后两个是空数组，不是省略字段。
  * 排序：分镜按 `episode`、`sceneNo`、`order` 升序；资产链接按自身 `order` 升序，媒体候选没有显式排序。
  * 错误：404 `not_found`。
  * 副作用：无。
@@ -70,10 +73,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .orderBy(asc(storyboardAssets.order))
           .all()
       : [];
-  const candidates = summary
-    ? []
-    : rows.length > 0
-      ? withMediaCandidateGateStatus(
+  const gated =
+    summary || rows.length === 0
+      ? []
+      : withMediaCandidateGateStatus(
           db,
           projectId,
           db
@@ -90,8 +93,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
               ),
             )
             .all(),
-        )
-      : [];
+        );
+  // 衍生候选（精修、宫格）附血缘读模型；原生候选保持原样。一次批量读取。
+  const derivations = listCandidateDerivations(
+    db,
+    projectId,
+    gated.map((row) => row.id),
+  );
+  const candidates = gated.map((row) => {
+    const derivation = derivations.get(row.id);
+    return derivation ? { ...row, derivation } : row;
+  });
 
   return NextResponse.json({
     storyboards: rows,

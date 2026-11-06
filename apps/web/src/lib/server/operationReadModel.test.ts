@@ -13,7 +13,7 @@ import {
   runMigrations,
   users,
 } from "@muvka/db";
-import type { RunStatus } from "@muvka/shared";
+import { LEGACY_ONLY_KINDS, type RunStatus } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -413,5 +413,13 @@ describe("listOperationAttempts", () => {
     if (!result.ok) return;
     expect(result.value.items).toHaveLength(1);
     expect(result.value.nextCursor).toBeNull();
+  });
+});
+
+describe("legacyOnly 集合（D-810）", () => {
+  it("识别任务不是遗留算子类型，legacyOnly 集合保持原样", () => {
+    expect([...LEGACY_ONLY_KINDS]).toEqual(["tts", "lipsync"]);
+    expect(LEGACY_ONLY_KINDS.map(String)).not.toContain("transcription");
+    expect(LEGACY_ONLY_KINDS.map(String)).not.toContain("speech_transcription");
   });
 });

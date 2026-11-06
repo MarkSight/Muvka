@@ -1,5 +1,5 @@
 /**
- * 当前用户按模型类别（text/image/video/tts）显式选定的默认模型。
+ * 当前用户按模型类别（text/image/video/tts/transcription）显式选定的默认模型。
  *
  * 鉴权与隔离：当前用户；默认值按 userId 投影到专属 settings key，读写都只碰自己那一行。
  * 边界：显式默认只影响解析链的第一跳（个人连接 → 系统连接），不引入项目级层
@@ -21,13 +21,13 @@ import { ModelKind } from "@muvka/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-const KINDS = ["text", "image", "video", "tts"] as const;
+const KINDS = ["text", "image", "video", "tts", "transcription"] as const;
 
 /**
- * 读四类模型的显式默认。
+ * 读五类模型的显式默认。
  *
  * 鉴权与隔离：当前用户；未登录 401 `unauthorized`。
- * 成功返回 `{ defaults }`，四类各一条或 null——null 表示没设过，调用方继续走全局解析链；
+ * 成功返回 `{ defaults }`，五类各一条或 null——null 表示没设过，调用方继续走全局解析链；
  * 清空默认等于删除条目，两者不可区分也不需区分。
  * 无副作用。
  */

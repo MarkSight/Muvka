@@ -12,6 +12,55 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
+// 首页注册表里没有任何内置模型带已核实参数（设计 R-3），参数校验用例给本地 ComfyUI 定义注入一个带
+// 专属参数的视频模型，模型名与下面钉住的 profile 一致；其余定义与查找逻辑保持真实。
+const PARAM_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
+vi.mock("@/lib/server/providerDefinitions", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/server/providerDefinitions")>();
+  return {
+    ...original,
+    findVisibleProviderDefinition: (
+      ...args: Parameters<typeof original.findVisibleProviderDefinition>
+    ) => {
+      const def = original.findVisibleProviderDefinition(...args);
+      if (!def || def.id !== "comfyui") return def;
+      return {
+        ...def,
+        models: [
+          ...def.models,
+          {
+            kind: "video",
+            name: "Param model",
+            modelName: PARAM_MODEL_NAME,
+            promptFormat: "first_frame",
+            parameters: [
+              {
+                key: "steps",
+                wireKey: "num_steps",
+                labelKey: "generation.modelParams.steps",
+                type: "integer",
+                min: 1,
+                max: 10,
+                step: 1,
+                default: 5,
+                evidence: { kind: "deployment", ref: "docs/evidence/steps.md" },
+              },
+              {
+                key: "hidden",
+                wireKey: "hidden_wire",
+                labelKey: "generation.modelParams.hidden",
+                type: "boolean",
+                default: false,
+                evidence: null,
+              },
+            ],
+          },
+        ],
+      };
+    },
+  };
+});
+
 // route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
 const { createDb, runMigrations, projects, users } = await import("@muvka/db");
 const db = createDb(":memory:");
@@ -315,5 +364,71 @@ describe("POST /api/generations/validate", () => {
     const response = await post({ scope: { kind: "private" }, recipe: videoRecipe() });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "unauthorized" });
+  });
+
+  describe("模型专属参数", () => {
+    const pinned = (modelParameters: Record<string, unknown>) => ({
+      ...videoRecipe(),
+      selection: { policy: "pinned", providerId: "comfyui", modelName: PARAM_MODEL_NAME },
+      modelParameters,
+    });
+
+    it("钉住模型带未声明参数返回 model_parameter_unknown", async () => {
+      const response = await post({ scope: { kind: "private" }, recipe: pinned({ bogus: 1 }) });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        valid: boolean;
+        conflicts: { code: string; path: (string | number)[] }[];
+      };
+      expect(body.valid).toBe(false);
+      expect(body.conflicts).toContainEqual(
+        expect.objectContaining({
+          code: "model_parameter_unknown",
+          path: ["modelParameters", "bogus"],
+        }),
+      );
+    });
+
+    it("证据为 null 的规格与未声明同码，不暴露存在", async () => {
+      const response = await post({ scope: { kind: "private" }, recipe: pinned({ hidden: true }) });
+      const body = (await response.json()) as { conflicts: { code: string }[] };
+      expect(body.conflicts.map((conflict) => conflict.code)).toContain("model_parameter_unknown");
+    });
+
+    it("值越界返回 model_parameter_invalid_value 且 allowed 为区间", async () => {
+      const response = await post({ scope: { kind: "private" }, recipe: pinned({ steps: 99 }) });
+      const body = (await response.json()) as {
+        valid: boolean;
+        conflicts: { code: string; actual?: number; allowed?: number[] }[];
+      };
+      expect(body.valid).toBe(false);
+      expect(body.conflicts).toContainEqual(
+        expect.objectContaining({
+          code: "model_parameter_invalid_value",
+          actual: 99,
+          allowed: [1, 10],
+        }),
+      );
+    });
+
+    it("合法取值仍按原响应形状通过", async () => {
+      // 本用例的 workflow 行在前一用例之外已登记；缺行时先补，保证只验证参数。
+      const { comfyApiFiles } = await import("@muvka/db");
+      db.insert(comfyApiFiles)
+        .values({
+          id: "cwf_9dd4d011930123fe",
+          name: "flow-t2v",
+          kind: "video",
+          json: JSON.stringify({ "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } } }),
+          status: "ready",
+          createdAt: 1,
+        })
+        .onConflictDoNothing()
+        .run();
+      const response = await post({ scope: { kind: "private" }, recipe: pinned({ steps: 7 }) });
+      const body = (await response.json()) as { valid: boolean; automaticAdjustments: unknown[] };
+      expect(body.valid).toBe(true);
+      expect(body.automaticAdjustments).toEqual([]);
+    });
   });
 });

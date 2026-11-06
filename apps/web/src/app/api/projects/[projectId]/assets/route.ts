@@ -12,7 +12,10 @@
 import { serverContext } from "@/lib/server/context";
 import { createAsset, linkEpisodeAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { withMediaCandidateGateStatus } from "@/lib/server/mediaCandidates";
+import {
+  listCandidateDerivations,
+  withMediaCandidateGateStatus,
+} from "@/lib/server/mediaCandidates";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   assets,
@@ -33,7 +36,7 @@ import { z } from "zod";
  * 鉴权与隔离：`requireProject`；每张表的查询都带 `projectId`。
  * 输入：query 三个开关——`scriptEpisodeId`（分集作用域）、`projectLibrary=1`（作用域扩成
  * 「显式挂载 ∪ 项目库默认可见」）、`view=summary`（省掉媒体候选）。
- * 成功：`{assets, derivedAssets, links, mediaCandidates}`（候选带 `gateStatus`）；`links` 始终只含显式挂载行，调用方据此把
+ * 成功：`{assets, derivedAssets, links, mediaCandidates}`（候选带 `gateStatus`，衍生候选另带 `derivation`）；`links` 始终只含显式挂载行，调用方据此把
  * 并集拆成「本集在用」与「项目库」两组。分集作用域下，`derivedAssets` 是显式挂载的衍生行加上本集基础
  * 资产的派生行。
  * 错误：项目不可见 404 `not_found`。
@@ -58,10 +61,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       .all();
     const candidates = summary
       ? []
-      : withMediaCandidateGateStatus(
+      : withCandidateDerivations(
           db,
           projectId,
-          db.select().from(mediaCandidates).where(eq(mediaCandidates.projectId, projectId)).all(),
+          withMediaCandidateGateStatus(
+            db,
+            projectId,
+            db.select().from(mediaCandidates).where(eq(mediaCandidates.projectId, projectId)).all(),
+          ),
         );
     return NextResponse.json({
       assets: baseAssets,
@@ -118,19 +125,23 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const targetIds = [...baseAssets.map((asset) => asset.id), ...derived.map((asset) => asset.id)];
   const candidates =
     targetIds.length > 0
-      ? withMediaCandidateGateStatus(
+      ? withCandidateDerivations(
           db,
           projectId,
-          db
-            .select()
-            .from(mediaCandidates)
-            .where(
-              and(
-                eq(mediaCandidates.projectId, projectId),
-                inArray(mediaCandidates.targetId, targetIds),
-              ),
-            )
-            .all(),
+          withMediaCandidateGateStatus(
+            db,
+            projectId,
+            db
+              .select()
+              .from(mediaCandidates)
+              .where(
+                and(
+                  eq(mediaCandidates.projectId, projectId),
+                  inArray(mediaCandidates.targetId, targetIds),
+                ),
+              )
+              .all(),
+          ),
         )
       : [];
 
@@ -139,6 +150,26 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     derivedAssets: derived,
     links,
     mediaCandidates: candidates,
+  });
+}
+
+/**
+ * 给衍生候选（精修、宫格、视角光影）附上血缘读模型 `derivation`；原生生成 / 上传的候选保持原样、不带该字段。
+ * 一次批量读取，不逐候选往返。
+ */
+function withCandidateDerivations<Row extends { id: string }>(
+  db: ReturnType<typeof serverContext>["db"],
+  projectId: string,
+  rows: readonly Row[],
+) {
+  const derivations = listCandidateDerivations(
+    db,
+    projectId,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => {
+    const derivation = derivations.get(row.id);
+    return derivation ? { ...row, derivation } : row;
   });
 }
 

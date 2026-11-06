@@ -10,7 +10,7 @@
  * 来源：docs/designs/2026-09-20-runtime-install-boundary.md。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { ELECTRON_UPDATES_ALLOWED, ELECTRON_VERSION } from "./electron-runtime.mjs";
 import { pnpmArgsWithInstallDefaults } from "./muvka.mjs";
@@ -133,4 +133,157 @@ test("production build metadata reads Git state from the repository root", () =>
   const captureIndex = build.indexOf("const BUILD_GIT_STATE = captureRepositoryBuildState");
   const spawnIndex = build.indexOf("const result = spawnSync(process.execPath");
   assert.ok(captureIndex >= 0 && spawnIndex >= 0 && captureIndex < spawnIndex);
+});
+
+// ── 运行时依赖准入（能力升级三期 D-608）：清单是唯一事实，装了没登记、登记了没装都失败 ──
+const allowlist = () => JSON.parse(read("scripts/runtime-dependency-allowlist.json"));
+const WORKSPACES = [
+  ".",
+  "apps/web",
+  "packages/agent",
+  "packages/db",
+  "packages/providers",
+  "packages/shared",
+  "packages/skills",
+  "packages/tasks",
+];
+/** 内部工作区依赖不是第三方包，不查许可证。 */
+const isInternal = (spec) => spec.startsWith("workspace:");
+
+/** 只含内置 / 相对 / `@muvka/shared` 导入、且没有联网调用的模块源码检查；返回问题列表。 */
+function checkModuleSource(source, extraPackages = []) {
+  const problems = [];
+  const specifiers = [
+    ...source.matchAll(/(?:^|\n)\s*(?:import|export)\s[^"';]*?from\s*["']([^"']+)["']/g),
+    ...source.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g),
+    ...source.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g),
+    ...source.matchAll(/(?:^|\n)\s*import\s*["']([^"']+)["']/g),
+  ].map((match) => match[1]);
+  for (const specifier of specifiers) {
+    const allowed =
+      specifier.startsWith("node:") ||
+      specifier.startsWith(".") ||
+      specifier === "@muvka/shared" ||
+      specifier.startsWith("@muvka/shared/") ||
+      extraPackages.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+    if (!allowed) problems.push(`import not allowed: ${specifier}`);
+    if (/^node:(?:http|https|net|tls|dgram|child_process)$/.test(specifier)) {
+      problems.push(`network module: ${specifier}`);
+    }
+  }
+  for (const token of ["fetch(", "XMLHttpRequest", "WebSocket"]) {
+    if (source.includes(token)) problems.push(`network call: ${token}`);
+  }
+  return problems;
+}
+
+/** 解析锁文件里带 os / cpu 约束的包名（不含版本）。 */
+function nativeLockPackageNames(lockText) {
+  const names = new Set();
+  let current = null;
+  for (const line of lockText.split("\n")) {
+    const header = /^ {2}'?([^ ']+?)@[^@ ']*'?:$/.exec(line);
+    if (header) {
+      current = header[1];
+      continue;
+    }
+    if (/^ {4}(?:os|cpu): /.test(line) && current) names.add(current);
+    if (/^\S/.test(line)) current = null;
+  }
+  return [...names].sort();
+}
+
+test("dependency allowlist: every workspace's dependency set equals the registry", () => {
+  const list = allowlist();
+  assert.equal(list.version, 1);
+  for (const workspace of WORKSPACES) {
+    const manifest = JSON.parse(read(`${workspace === "." ? "" : `${workspace}/`}package.json`));
+    const declared = Object.keys(manifest.dependencies ?? {}).sort();
+    const registered = Object.keys(list.workspaces[workspace] ?? {}).sort();
+    assert.deepEqual(declared, registered, workspace);
+  }
+});
+
+test("dependency allowlist: licenses are permitted and match the installed manifests", () => {
+  const list = allowlist();
+  for (const [workspace, entries] of Object.entries(list.workspaces)) {
+    const manifest = JSON.parse(read(`${workspace === "." ? "" : `${workspace}/`}package.json`));
+    for (const [name, entry] of Object.entries(entries)) {
+      assert.ok(entry.reason, `${workspace} ${name}: reason`);
+      if (isInternal(manifest.dependencies[name])) continue;
+      assert.ok(list.licenses.includes(entry.license), `${workspace} ${name}: ${entry.license}`);
+      const installedPath = `${workspace === "." ? "" : `${workspace}/`}node_modules/${name}/package.json`;
+      assert.ok(existsSync(installedPath), `${name} is not installed; run the install menu first`);
+      assert.equal(JSON.parse(read(installedPath)).license, entry.license, `${workspace} ${name}`);
+    }
+  }
+});
+
+test("dependency allowlist: lock file adds no per-platform binaries and no forbidden packages", () => {
+  const list = allowlist();
+  const lock = read("pnpm-lock.yaml");
+  const unexpected = nativeLockPackageNames(lock).filter(
+    (name) => !list.nativeLockPackages.includes(name),
+  );
+  assert.deepEqual(unexpected, []);
+  for (const name of list.forbiddenLockPackages) {
+    // 排除设置本身会记在锁文件的 ignoredOptionalDependencies 里；这里只禁止它作为包条目被解析。
+    assert.ok(!lock.includes(`${name}@`), `${name} must not be resolved in pnpm-lock.yaml`);
+  }
+});
+
+test("dependency allowlist: allowBuilds equals the registry exactly", () => {
+  const workspace = read("pnpm-workspace.yaml");
+  const block = /allowBuilds:\n((?: {2}.+\n?)+)/.exec(workspace)?.[1] ?? "";
+  const keys = [...block.matchAll(/^ {2}'?([^':\n]+)'?:/gm)].map((match) => match[1]).sort();
+  assert.deepEqual(keys, [...allowlist().allowBuilds].sort());
+});
+
+test("dependency allowlist: registered modules exist and stay inside their import boundary", () => {
+  const list = allowlist();
+  const bounded = Object.entries(list.boundedDependencyModules ?? {});
+  for (const path of list.zeroDependencyModules) {
+    assert.ok(existsSync(path), `${path} is registered but missing`);
+    assert.deepEqual(checkModuleSource(read(path)), [], path);
+  }
+  for (const [path, packages] of bounded) {
+    assert.ok(existsSync(path), `${path} is registered but missing`);
+    assert.deepEqual(checkModuleSource(read(path), packages), [], path);
+  }
+});
+
+test("checkModuleSource rejects third-party imports, network modules and network calls", () => {
+  assert.deepEqual(
+    checkModuleSource(
+      'import { a } from "node:zlib";\nimport b from "./b.js";\nimport { z } from "@muvka/shared";',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    checkModuleSource('import x from "pdfjs-dist/legacy/build/pdf.mjs";', ["pdfjs-dist"]),
+    [],
+  );
+  assert.match(
+    checkModuleSource('import x from "left-pad";').join("\n"),
+    /import not allowed: left-pad/,
+  );
+  assert.match(checkModuleSource('import http from "node:https";').join("\n"), /network module/);
+  assert.match(checkModuleSource("await fetch(url);").join("\n"), /network call: fetch\(/);
+  assert.match(checkModuleSource('const s = new WebSocket("x");').join("\n"), /WebSocket/);
+});
+
+test("nativeLockPackageNames reads os/cpu-constrained entries only", () => {
+  const lock = [
+    "packages:",
+    "",
+    "  '@scope/native-linux@1.0.0':",
+    "    resolution: {integrity: x}",
+    "    cpu: [x64]",
+    "    os: [linux]",
+    "",
+    "  plain@2.0.0:",
+    "    resolution: {integrity: y}",
+    "",
+  ].join("\n");
+  assert.deepEqual(nativeLockPackageNames(lock), ["@scope/native-linux"]);
 });

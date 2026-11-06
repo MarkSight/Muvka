@@ -20,6 +20,7 @@
  */
 
 import {
+  type DbTransaction,
   type MuvkaDb,
   assets,
   derivedAssets,
@@ -39,6 +40,11 @@ import {
 } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, eq, inArray } from "drizzle-orm";
+import {
+  type MentionIssues,
+  assetMentionCatalog,
+  mentionIssueDetails,
+} from "../assetMentionCatalog";
 import { deleteStoryboardRows } from "../mediaMutations";
 import {
   collectCandidateStoryboardPlanFindings,
@@ -50,7 +56,8 @@ import { validateStoryboardRepairRows } from "../storyboardRepairContract";
 import {
   type StoryboardEditPatch,
   applyStoryboardEdit,
-  assetMentionCatalog,
+  canonicalizeStoryboardTexts,
+  mergeMentionIssues,
   orderStoryboardAssetRefs,
   replaceStoryboardAssets,
   writeEpisodeStoryboardRows,
@@ -570,15 +577,17 @@ export function writeStoryboards(
     return domainFailure("invalid_relation", result.error);
   }
   // D-319：写库后现算本集的规划警示随结果带出（只读、不落库、不阻断写入）。
+  const { mentionIssues, ...written } = result;
   return domainSuccess(
-    { ...result, planFindings: collectStoryboardPlanFindings(db, projectId, episode.id) },
+    { ...written, planFindings: collectStoryboardPlanFindings(db, projectId, episode.id) },
     [projectChange("storyboards", { projectId, scriptEpisodeId: episode.id })],
+    { details: mentionIssues ? { mentionIssues } : undefined },
   );
 }
 
 /** 编辑一个故事板的显式字段（提示词、台词、时长等）；故事板不在本项目时返回 `not_found`。 */
 export function editStoryboard(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   storyboardId: string,
   patch: StoryboardEditPatch,
@@ -587,9 +596,11 @@ export function editStoryboard(
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const result = applyStoryboardEdit(db, projectId, storyboardId, patch);
   if ("error" in result) return domainFailure("not_found", result.error);
-  return domainSuccess(result.storyboard, [
-    projectChange("storyboards", { projectId, objectId: storyboardId }),
-  ]);
+  return domainSuccess(
+    result.storyboard,
+    [projectChange("storyboards", { projectId, objectId: storyboardId })],
+    { details: result.mentionIssues ? { mentionIssues: result.mentionIssues } : undefined },
+  );
 }
 
 /**
@@ -677,7 +688,23 @@ export function restoreEpisodeStoryboards(
       .run();
   }
   const timestamp = now();
-  for (const row of rows) {
+  const issues: MentionIssues = { unresolved: [], ambiguous: [] };
+  for (const original of rows) {
+    // 历史快照里的名称 token 在恢复时规范为 id（快照本身 append-only，不改写）
+    const texts = canonicalizeStoryboardTexts(
+      db,
+      projectId,
+      original,
+      new Set(
+        assetRows.filter((ref) => ref.storyboardId === original.id).map((ref) => ref.assetId),
+      ),
+    );
+    mergeMentionIssues(issues, texts.issues);
+    const row = {
+      ...original,
+      visualPrompt: texts.visualPrompt as string,
+      videoDesc: texts.videoDesc as Record<string, unknown>,
+    };
     db.insert(storyboards)
       .values({
         ...row,
@@ -700,7 +727,9 @@ export function restoreEpisodeStoryboards(
     db.insert(storyboardAssets)
       .values({ ...row, projectId })
       .run();
-  return domainSuccess({ count: rows.length }, [
-    projectChange("storyboards", { projectId, scriptEpisodeId: episodeId }),
-  ]);
+  return domainSuccess(
+    { count: rows.length },
+    [projectChange("storyboards", { projectId, scriptEpisodeId: episodeId })],
+    { details: mentionIssueDetails(issues) },
+  );
 }

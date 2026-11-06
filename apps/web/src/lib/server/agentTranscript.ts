@@ -85,10 +85,18 @@ export interface AgentTranscriptUsage {
   };
 }
 
+/**
+ * 用户消息的来源标记：`steer` 是回合内注入的引导，`not_sent` 是停止后没送达 Agent 的排队原话。
+ * 没有标记的用户消息是回合首条（D-1005、D-1007）。
+ */
+export type AgentTranscriptMessageOrigin = "steer" | "not_sent";
+
 /** 一条 UI 消息；`content` 与 `parts` 并存，助手消息的正文由 text part 拼成。 */
 export interface AgentTranscriptMessage {
   id: string;
   role: "user" | "assistant";
+  /** 只用户消息有；非法值在归一化时丢弃。 */
+  origin?: AgentTranscriptMessageOrigin;
   content: string;
   parts?: AgentTranscriptPart[];
   experimental_attachments?: AgentTranscriptAttachment[];
@@ -219,6 +227,17 @@ export function applyAgentTranscriptEvent(
       });
       next.roundHasAssistantDelta = false;
       break;
+    case "steer_injected": {
+      // 引导是用户在回合中途说的话：落成一条独立用户消息，之后的助手文本另起一条。
+      const ids = new Set(next.messages.map((message) => message.id));
+      for (const item of event.items) {
+        const id = uniqueId(`${next.turn?.id ?? "turn"}-user`, ids);
+        ids.add(id);
+        next.messages.push({ id, role: "user", origin: "steer", content: item.text });
+      }
+      next.roundHasAssistantDelta = false;
+      break;
+    }
     case "tool_result":
       attachToolResult(
         next,
@@ -277,6 +296,53 @@ export function finishAgentTranscriptTurn(
   next.revision++;
   next.roundHasAssistantDelta = false;
   return next;
+}
+
+/**
+ * 停止后把没送达的排队原话追加成用户消息（`origin: "not_sent"`），只写 transcript、不进 provider 历史：
+ * Agent 没收到的话不能被下一轮当成待办指令执行（D-1005）。只返回新快照，不改传入对象。
+ */
+export function appendAgentTranscriptNotSent(
+  snapshot: AgentTranscriptSnapshot,
+  input: { turnId: string; items: ReadonlyArray<{ id: string; text: string }> },
+): AgentTranscriptSnapshot {
+  const next = cloneSnapshot(snapshot);
+  const ids = new Set(next.messages.map((message) => message.id));
+  for (const item of input.items) {
+    const id = uniqueId(`${input.turnId}-user`, ids);
+    ids.add(id);
+    next.messages.push({ id, role: "user", origin: "not_sent", content: item.text });
+  }
+  next.revision++;
+  return next;
+}
+
+/**
+ * 删掉 `index` 起的全部消息，并清掉待答问题与轮次记录（编辑重发的截断，D-1008）。
+ * 只返回新快照，不改传入对象。
+ */
+export function truncateAgentTranscriptAt(
+  snapshot: AgentTranscriptSnapshot,
+  index: number,
+): AgentTranscriptSnapshot {
+  const next = cloneSnapshot(snapshot);
+  next.messages = next.messages.slice(0, Math.max(0, index));
+  next.pendingUserQuestion = null;
+  next.turn = null;
+  next.revision++;
+  next.roundHasAssistantDelta = false;
+  return next;
+}
+
+/**
+ * 从消息 id 反解所属轮次：本模块生成的 id 形如 `${turnId}-(user|assistant)`，重名时带 `-数字`。
+ * `history-N` 之类不符合格式的旧 id 返回 null——没有锚点（D-1007）。
+ */
+export function transcriptMessageTurnId(
+  message: Pick<AgentTranscriptMessage, "id">,
+): string | null {
+  const match = /^(.+)-(?:user|assistant)(?:-\d+)?$/.exec(message.id);
+  return match?.[1] ?? null;
 }
 
 /** 落库形态：剥掉内存专用的 `roundHasAssistantDelta`，并做 JSON 安全化。 */
@@ -366,9 +432,14 @@ function normalizeMessage(value: unknown): AgentTranscriptMessage | null {
         .map(normalizeUsage)
         .filter((usage): usage is AgentTranscriptUsage => usage !== null)
     : [];
+  const origin =
+    value.role === "user" && (value.origin === "steer" || value.origin === "not_sent")
+      ? value.origin
+      : undefined;
   return {
     id: value.id,
     role: value.role,
+    ...(origin ? { origin } : {}),
     content:
       value.role === "assistant" && parts.some((part) => part.type === "text")
         ? parts

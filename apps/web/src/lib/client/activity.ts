@@ -79,9 +79,11 @@ export function activityKindForRequest(path: string, method = "GET"): ActivityKi
   if (/\/prompts\/generate$/.test(pathname)) return "text";
   if (/\/assets\/generate$/.test(pathname)) return "image";
   if (/\/storyboards\/generate$/.test(pathname)) return "image";
-  if (/\/canvas\/edit$/.test(pathname)) return "image";
   if (/\/tracks\/generate$/.test(pathname)) return "video";
   if (/\/storyboards\/tts$/.test(pathname)) return "tts";
+  if (/\/media-candidates\/[^/]+\/refine$/.test(pathname)) return "image";
+  if (/\/assets\/[^/]+\/derive-view$/.test(pathname)) return "image";
+  if (/\/breakdowns$/.test(pathname)) return "text";
   return null;
 }
 

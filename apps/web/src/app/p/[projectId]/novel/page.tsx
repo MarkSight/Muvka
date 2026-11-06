@@ -23,7 +23,9 @@ import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { ManuscriptImportPanel } from "@/components/novel/ManuscriptImportPanel";
 import { PageToolbar } from "@/components/shell/PageToolbar";
+import { requestOpenTermReplace } from "@/components/textReplace/ProjectTermReplaceDialog";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
@@ -405,6 +407,15 @@ export default function NovelPage() {
       <PageToolbar
         title={t.novel}
         className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
+        actions={
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={requestOpenTermReplace}
+          >
+            {t.termReplaceTitle}
+          </button>
+        }
         tabs={
           <div className="flex items-center gap-1">
             {tabs.map((tb) => (
@@ -560,7 +571,6 @@ function SetupSheet({
   const [words, setWords] = useState<number | "">(() => initial.words);
   const [total, setTotal] = useState<number | "">(() => initial.total);
   const [tone, setTone] = useState(() => initial.tone);
-  const [importText, setImportText] = useState("");
   const setupPayload = () => ({
     mode: "authored" as const,
     title,
@@ -604,15 +614,6 @@ function SetupSheet({
     },
     onSettled: onChanged,
   });
-  const createImport = useMutation({
-    mutationFn: () =>
-      api(`/api/projects/${projectId}/novel`, {
-        method: "POST",
-        json: { mode: "import", title, text: importText },
-      }),
-    onSuccess: onChanged,
-  });
-
   if (currentNovel?.mode === "import") {
     return (
       <div className="panel space-y-2 p-4 text-14">
@@ -740,28 +741,7 @@ function SetupSheet({
           </div>
         </div>
       ) : (
-        <div className="panel space-y-3 p-4">
-          <input
-            className="input"
-            placeholder={t.novelTitle}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <textarea
-            className="input h-48 font-mono text-12"
-            placeholder={t.pasteNovel}
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={!title || !importText || createImport.isPending}
-            onClick={() => createImport.mutate()}
-          >
-            {t.importNovel}
-          </button>
-        </div>
+        <ManuscriptImportPanel projectId={projectId} onImported={onChanged} />
       )}
     </div>
   );

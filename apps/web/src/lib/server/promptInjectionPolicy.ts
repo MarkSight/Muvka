@@ -44,6 +44,7 @@ import {
   buildAgentRecallContext,
 } from "./agentRecallContext";
 import { type AssetGenerationPlan, planAssetGeneration } from "./assetGenerationPolicy";
+import { assetMentionCatalog } from "./assetMentionCatalog";
 import { compileAssetImagePrompt, isArtManualAssetType, promptLooksPolished } from "./assetPrompt";
 import {
   type CompiledContinuityMaterials,
@@ -243,8 +244,6 @@ export interface CompileImageGenerationInput {
   targetKind: GenerationTargetKind;
   /** 目标行 id，与 `targetKind` 一起定位对象；跨项目的 id 一律当作找不到。 */
   targetId: string;
-  /** 编辑指令（用户改动描述）；非空时会把当前图提升为 `identity_ref` 并拼在提示词末尾。 */
-  instruction?: string;
   /** Admission 结果，由资产 route 冻结进任务 payload；缺省时按现有行推断。 */
   generationPlan?: AssetGenerationPlan;
   /** worker 在计费/提交前置为 true：连续性编译失败直接抛错，不再降级；旧 UI 调用方可以省略。 */
@@ -495,8 +494,6 @@ export function compileImageGenerationRequest(
   const basePrompt = envelope.injectPositiveStyle
     ? appendPhraseOnce(target.prompt, positiveStyle)
     : target.prompt;
-  const instruction = input.instruction?.trim() ?? "";
-  const text = instruction ? [basePrompt, instruction].filter(Boolean).join("\n\n") : basePrompt;
   const projected = continuity ? projectContinuityForLegacyTransport(db, continuity) : null;
   if (projected) projectionDiagnostics.push(...projected.diagnostics);
   // image_flow 本来就没有规范连续性，不该报「回退到旧材料」；其余目标没有 continuity 才算降级。
@@ -506,18 +503,7 @@ export function compileImageGenerationRequest(
       message: "canonical continuity was unavailable; legacy target material was retained",
     });
   }
-  const targetMaterial = projected?.material ?? target.material;
-  // 编辑指令默认就是围绕当前图改：把当前图提到最前的 identity_ref，再去重，
-  // 免得同一张图既在材料里又在首位出现两次。
-  const material =
-    instruction && target.currentImage
-      ? [
-          { role: "identity_ref" as const, value: target.currentImage },
-          ...targetMaterial.filter(
-            (ref) => !(ref.role === "identity_ref" && ref.value === target.currentImage),
-          ),
-        ]
-      : targetMaterial;
+  const material = projected?.material ?? target.material;
   // 同一角色 + 同一路径可能来自不同来源，按 role+value 去重保留首次出现的顺序。
   const dedupedMaterial = material.filter(
     (ref, index, refs) =>
@@ -528,7 +514,7 @@ export function compileImageGenerationRequest(
 
   const intent = GenerationIntentSchema.parse({
     modality: "image",
-    content: { text, negative: envelope.negativeStyle ?? "" },
+    content: { text: basePrompt, negative: envelope.negativeStyle ?? "" },
     aspect: envelope.aspect,
     resolution: envelope.resolution,
     material: dedupedMaterial,
@@ -638,7 +624,6 @@ function imageIntentTarget(
   aspect: string | null;
   resolution: string | null;
   material: IntentMaterial[];
-  currentImage: string | null;
 } {
   switch (kind) {
     case "asset": {
@@ -656,7 +641,6 @@ function imageIntentTarget(
         aspect: assetSheetAspectForType(row.type),
         resolution: null,
         material: [],
-        currentImage: row.generatedImagePath ?? row.referenceImagePath,
       };
     }
     case "derived_asset": {
@@ -685,7 +669,6 @@ function imageIntentTarget(
         material: baseReference
           ? [{ role: "identity_ref", value: baseReference, label: base?.name }]
           : [],
-        currentImage: row.generatedImagePath ?? baseReference,
       };
     }
     case "storyboard": {
@@ -711,7 +694,6 @@ function imageIntentTarget(
         material: continuity
           ? []
           : resolveStoryboardContinuityMaterial(db, { projectId, storyboardId: id }),
-        currentImage: row.imagePath,
       };
     }
     case "image_flow": {
@@ -728,41 +710,9 @@ function imageIntentTarget(
         aspect: row.aspectRatio,
         resolution: row.quality,
         material: references.map((value) => ({ role: "identity_ref", value })),
-        currentImage: row.resultImagePath,
       };
     }
   }
-}
-
-/**
- * 组装分镜提示词解析 `@图N` 用的资产目录：项目内的基础资产 + 衍生资产。
- *
- * 消费者只把它当 id 与名称的查找表：`@图N` 的序号来自 refs 的 `order`，与目录顺序无关；
- * 唯一受顺序影响的是重名——按名称反查时，目录里靠后的同名项会覆盖靠前的。
- * 衍生资产的类型取自基础资产，取不到时按角色处理，只影响 `@图N` 后面的类型措辞。
- */
-function assetMentionCatalog(db: MuvkaDb, projectId: string) {
-  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
-  const baseById = new Map(base.map((row) => [row.id, row]));
-  const derived = db
-    .select()
-    .from(derivedAssets)
-    .where(eq(derivedAssets.projectId, projectId))
-    .all();
-  return [
-    ...base.map((row) => ({
-      assetId: row.id,
-      assetKind: "asset" as const,
-      name: row.name,
-      type: row.type,
-    })),
-    ...derived.map((row) => ({
-      assetId: row.id,
-      assetKind: "derived_asset" as const,
-      name: row.name,
-      type: baseById.get(row.baseAssetId)?.type ?? "character",
-    })),
-  ];
 }
 
 /**

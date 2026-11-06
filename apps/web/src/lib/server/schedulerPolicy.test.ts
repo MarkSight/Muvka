@@ -18,13 +18,13 @@ import {
   novels,
   projects,
   providerConfigs,
+  providerTrials,
   runMigrations,
   users,
 } from "@muvka/db";
 import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import type { TaskRow } from "@muvka/tasks";
 import { describe, expect, it, vi } from "vitest";
-import { probeLocalDependencies } from "./connectionStatus";
 import {
   buildPoolPolicy,
   effectiveConcurrency,
@@ -475,21 +475,134 @@ describe("local endpoint lease", () => {
       }),
     ).resolves.toBe("recovered");
   });
+});
 
-  it("returns deterministic one-shot errors for all three local dependency probes", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => {
-      throw new Error("offline");
-    });
-    const runCommand = vi.fn(async () => {
-      throw new Error("missing");
-    });
+describe("能力升级三期任务类型的池键、序列键与优先级", () => {
+  const withRelated = (type: string, kind: string, id: string, extra: Partial<TaskRow> = {}) =>
+    ({ ...task(type), relatedObject: { kind, id }, ...extra }) as TaskRow;
 
-    await expect(probeLocalDependencies({ fetchImpl, runCommand })).resolves.toEqual({
-      lmstudio: { ok: false, code: "lmstudio_unreachable" },
-      comfyui: { ok: false, code: "comfyui_unreachable" },
-      ffmpeg: { ok: false, code: "ffmpeg_not_found" },
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(runCommand).toHaveBeenCalledTimes(1);
+  it("精修与宫格切分与同一目标的常规出图共用 image 序列键", () => {
+    const policy = buildPoolPolicy(makeDb());
+    const generation = withRelated("storyboard_image_generation", "storyboard", "sb_1");
+    const refinement = withRelated("image_refinement", "storyboard", "sb_1");
+    const grid = withRelated("image_grid_split", "storyboard", "sb_1");
+    expect(policy.serialKey?.(generation)).toBe("media:image:prj_1:storyboard:sb_1");
+    expect(policy.serialKey?.(refinement)).toBe(policy.serialKey?.(generation));
+    expect(policy.serialKey?.(grid)).toBe(policy.serialKey?.(generation));
+  });
+
+  it("拉片走 video 序列键、识别与配音剪辑走 audio 序列键（按拉片 / 分镜目标）", () => {
+    const policy = buildPoolPolicy(makeDb());
+    expect(
+      policy.serialKey?.(withRelated("reference_breakdown", "reference_breakdown", "rbd_1")),
+    ).toBe("media:video:prj_1:reference_breakdown:rbd_1");
+    expect(
+      policy.serialKey?.(withRelated("speech_transcription", "reference_breakdown", "rbd_1")),
+    ).toBe("media:audio:prj_1:reference_breakdown:rbd_1");
+    const tts = withRelated("tts_generation", "storyboard", "sb_1");
+    const edit = withRelated("audio_candidate_edit", "storyboard", "sb_1");
+    expect(policy.serialKey?.(edit)).toBe(policy.serialKey?.(tts));
+  });
+
+  it("项目包导入按目标项目、兼容预览按缓存键各自一把序列键", () => {
+    const policy = buildPoolPolicy(makeDb());
+    expect(
+      policy.serialKey?.({ ...task("project_archive_import"), projectId: "prj_new" } as TaskRow),
+    ).toBe("project-import:prj_new");
+    expect(
+      policy.serialKey?.({
+        ...task("media_compat_preview"),
+        payload: { cacheKey: "abc123" },
+      } as TaskRow),
+    ).toBe("media-preview:abc123");
+    expect(policy.serialKey?.(task("media_compat_preview"))).toBeNull();
+  });
+
+  it("优先级：识别 1、精修 / 宫格 2、拉片 4，拉片排在视频生成之后", () => {
+    const policy = buildPoolPolicy(makeDb());
+    expect(policy.priority?.(task("speech_transcription"))).toBe(1);
+    expect(policy.priority?.(task("audio_candidate_edit"))).toBe(1);
+    expect(policy.priority?.(task("image_refinement"))).toBe(2);
+    expect(policy.priority?.(task("image_grid_split"))).toBe(2);
+    expect(policy.priority?.(task("reference_breakdown"))).toBe(4);
+    expect(policy.priority?.(task("reference_breakdown"))).toBeGreaterThan(
+      policy.priority?.(task("video_generation")) ?? 0,
+    );
+  });
+
+  it("精修走图片连接池、宫格切分不进任何 provider 池、拉片落在文本连接池", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "U", passwordHash: "h", locale: "en", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({ id: "prj_1", userId: "usr_1", name: "p", createdAt: 1, updatedAt: 1 })
+      .run();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "cfg_img",
+          providerId: "generic-image",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "cfg_text",
+          providerId: "deepseek",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    const policy = buildPoolPolicy(db);
+    expect(policy.poolKey?.(withRelated("image_refinement", "asset", "a1"))).toBe(
+      "generic-image::cfg_img",
+    );
+    expect(policy.poolKey?.(withRelated("image_grid_split", "asset", "a1"))).toBeNull();
+    expect(policy.poolKey?.(withRelated("reference_breakdown", "reference_breakdown", "r1"))).toBe(
+      "deepseek::cfg_text",
+    );
+  });
+
+  it("试生成按它冻结的连接配置行计池与序列键，行不存在时不进池", () => {
+    const db = makeDb();
+    db.insert(providerTrials)
+      .values({
+        id: "ptr_1",
+        userId: "usr_1",
+        providerConfigId: "cfg_personal",
+        providerId: "personal_x",
+        modelName: "m",
+        kind: "image",
+        state: "queued",
+        credentialFingerprint: "fp",
+        requestParams: {},
+        createdAt: 1,
+      })
+      .run();
+    const policy = buildPoolPolicy(db);
+    const trial = {
+      ...task("provider_trial"),
+      projectId: "",
+      relatedObject: { kind: "provider_trial", id: "ptr_1" },
+    } as TaskRow;
+    expect(policy.poolKey?.(trial)).toBe("personal_x::cfg_personal");
+    expect(policy.serialKey?.(trial)).toBe("provider-trial:cfg_personal");
+    const orphan = {
+      ...trial,
+      relatedObject: { kind: "provider_trial", id: "ptr_missing" },
+    } as TaskRow;
+    expect(policy.poolKey?.(orphan)).toBeNull();
+    expect(policy.serialKey?.(orphan)).toBeNull();
   });
 });

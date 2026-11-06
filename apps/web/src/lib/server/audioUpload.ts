@@ -5,6 +5,8 @@
  * 判不出来就拒收，不退回信任声明类型。边界：不解码音频，格式判定只证明「这是个音频容器」，
  * 时长 / 响度 / 采样率等真实质量由 ffmpeg 测量把关。
  */
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import {
   API_MUTATION_MAX_BYTES,
   RequestBodyError,
@@ -25,13 +27,14 @@ export const SOUND_UPLOAD_MAX_BYTES = 30 * 1024 * 1024;
 /** multipart 表单字段与边界的开销余量，单位字节（1 MiB）：体上限 = 文件上限 + 余量，文件本身再单独核对。 */
 const FORM_OVERHEAD_BYTES = 1024 * 1024;
 
-export type UploadAudioFormat = "wav" | "mp3" | "m4a" | "ogg";
+export type UploadAudioFormat = "wav" | "mp3" | "m4a" | "ogg" | "webm";
 
 const MIME_BY_FORMAT: Record<UploadAudioFormat, string> = {
   wav: "audio/wav",
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
   ogg: "audio/ogg",
+  webm: "audio/webm",
 };
 
 function ascii(bytes: Uint8Array, start: number, text: string): boolean {
@@ -53,6 +56,9 @@ export function sniffAudioFormat(
     format = "mp3";
   else if (ascii(bytes, 4, "ftyp")) format = "m4a";
   else if (ascii(bytes, 0, "OggS")) format = "ogg";
+  // Matroska / WebM 的 EBML 头；浏览器录音（MediaRecorder）默认产出它。
+  else if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)
+    format = "webm";
   if (!format || !allowed.includes(format)) return null;
   return { format, mime: MIME_BY_FORMAT[format] };
 }
@@ -84,4 +90,33 @@ export async function readAudioUploadForm(
       response: NextResponse.json({ error: "invalid_multipart" }, { status: 400 }),
     };
   }
+}
+
+/** 口述临时目录的残留判定年龄，单位 ms（1 小时）：正常请求在 3 分钟内结束并自删，更老的只能是进程中途退出留下的。 */
+export const DICTATION_STALE_DIR_MS = 60 * 60 * 1000;
+
+/**
+ * 启动时清扫 `storage/intermediate/speech/` 下修改时间早于 {@link DICTATION_STALE_DIR_MS} 的残留口述目录。
+ * 只删这个目录内的子目录，不碰其他分类、不碰散落文件；目录不存在是空操作。返回删除的目录数。
+ */
+export function sweepStaleDictationDirs(speechRoot: string, now: number): number {
+  let removed = 0;
+  let names: string[];
+  try {
+    names = readdirSync(speechRoot);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    const path = join(speechRoot, name);
+    try {
+      const info = statSync(path);
+      if (!info.isDirectory() || now - info.mtimeMs <= DICTATION_STALE_DIR_MS) continue;
+      rmSync(path, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // 清扫是尽力而为：单个目录失败不影响启动，也不影响其余目录。
+    }
+  }
+  return removed;
 }

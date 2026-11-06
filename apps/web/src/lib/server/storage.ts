@@ -2,15 +2,18 @@
  * 生成媒体的本地对象存储：provider 产出的图片、视频、音频都落到这里，运行时不再依赖远端还在线。
  *
  * 布局：根目录 = `dataRoot()` 下的 `storage`（Data Root 的取值只由 `packages/db/src/dataRoot.ts` 决定，
- * 本模块不复述默认路径），下面按用途分六个分类目录——`images` 生成图、`videos` 生成片段、
- * `audio` 生成或绑定的音频、`intermediate` 保留的中间产物、`final` 剪辑与导出结果、`library` 音效素材库。
+ * 本模块不复述默认路径），下面按用途分七个分类目录——`images` 生成图、`videos` 生成片段、
+ * `audio` 生成或绑定的音频、`intermediate` 保留的中间产物、`final` 剪辑与导出结果、`library` 音效素材库、
+ * `preview_cache` 浏览器放不了的媒体的兼容预览副本（可随时重建）。
  * 库里的引用一律是 data-root 相对 ref（如 `storage/images/obj_xxx.png`），不是宿主绝对路径；
  * ref 与宿主路径的换算统一走 `toDataRef` / `materializeForProvider`。
  * 原子性：下载先写 `<最终名>.<临时 id>`，成功后 `rename` 成最终名，读者不会看到半个文件；
  * 落盘失败（含超限）会把临时文件删掉，不会留下半成品。
- * 失败语义：远端响应非 2xx 抛错；超过 `MAX_GENERATED_MEDIA_BYTES` 抛 `ResourceBudgetError`（HTTP 413）。
+ * 失败语义：远端响应非 2xx 与 fetch 异常抛 `RemoteMediaDownloadError`（带分类）；超过 `MAX_GENERATED_MEDIA_BYTES` 抛 `ResourceBudgetError`（HTTP 413）。
  */
+import { createHash } from "node:crypto";
 import {
+  createWriteStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -21,6 +24,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
+import { type Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   type MuvkaDb,
   dataRoot,
@@ -31,13 +36,14 @@ import {
 } from "@muvka/db";
 import { newId } from "@muvka/shared";
 import { MAX_GENERATED_MEDIA_BYTES } from "@muvka/shared";
-import { fetchWithOutboundPolicy } from "./outboundPolicy";
+import { OutboundPolicyError, fetchWithOutboundPolicy } from "./outboundPolicy";
 import { ResourceBudgetError, writeResponseToFile } from "./resourceBudget";
 
 /**
- * 六个存储分类目录名，同时是 `/api/settings/storage` 展示与清理的分类口径。
+ * 七个存储分类目录名，同时是 `/api/settings/storage` 展示与清理的分类口径。
  * `intermediate`/`final` 与生成产物的 `images`/`videos`/`audio` 分开，便于按阶段清理而不误删成片；
  * `library` 放用户上传与程序合成的音效素材，单列是为了清理 `audio` 时不误删素材库（D-413）。
+ * `preview_cache` 只放可重建的兼容预览副本，单列让清理缓存不碰任何原始产物（D-1118）。
  */
 export const STORAGE_CATEGORIES = [
   "images",
@@ -46,6 +52,7 @@ export const STORAGE_CATEGORIES = [
   "intermediate",
   "final",
   "library",
+  "preview_cache",
 ] as const;
 
 /** 存储分类名，取值只能是 {@link STORAGE_CATEGORIES} 里的一个。 */
@@ -162,11 +169,55 @@ function extFromUrl(url: string): string | undefined {
 const REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
 /**
+ * 远端下载失败的分类：恢复循环据此决定重查链接、退避重试还是放弃。
+ * `link_expired` 链接过期或无权访问；`transient` 值得稍后重试；`rejected` 重试也不会好；
+ * `too_large` 超过资源预算。
+ */
+export type RemoteDownloadFailureKind = "link_expired" | "transient" | "rejected" | "too_large";
+
+/** 带分类的下载失败；`message` 保留原文（非 2xx 为 `Could not download generated asset (<status>)`）。 */
+export class RemoteMediaDownloadError extends Error {
+  readonly kind: RemoteDownloadFailureKind;
+  readonly httpStatus?: number;
+
+  constructor(
+    kind: RemoteDownloadFailureKind,
+    message: string,
+    options: { httpStatus?: number; cause?: unknown } = {},
+  ) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "RemoteMediaDownloadError";
+    this.kind = kind;
+    if (options.httpStatus !== undefined) this.httpStatus = options.httpStatus;
+  }
+}
+
+/**
+ * HTTP 状态 / 异常 → 失败分类。401 / 403 / 404 / 410 是签名过期或撤销；408 / 425 / 429 / 5xx、
+ * 网络错误与下载超时都当瞬时故障；其余 4xx（含意外的非 2xx）和出站策略拒绝重试无益；
+ * 预算超限单列。纯函数，不知道调用方有没有取消——调用方 signal 中止由 `storeRemoteAsset`
+ * 在分类之前原样抛出，不会进到这里。
+ */
+export function classifyRemoteDownloadFailure(input: {
+  httpStatus?: number;
+  error?: unknown;
+}): RemoteDownloadFailureKind {
+  if (input.error instanceof ResourceBudgetError) return "too_large";
+  if (input.error instanceof OutboundPolicyError) return "rejected";
+  const status = input.httpStatus;
+  if (status === undefined) return "transient";
+  if (status === 401 || status === 403 || status === 404 || status === 410) return "link_expired";
+  if (status === 408 || status === 425 || status === 429 || status >= 500) return "transient";
+  return "rejected";
+}
+
+/**
  * 把远端 URL 或 `data:` URL 下载进本地存储，返回 data-root 相对 ref。
  *
  * 已经是本地 ref 或宿主路径时原样返回（先过 `normalizeStoredRef` 归一化），重复调用不会重复下载。
  * 下载走 `fetchWithOutboundPolicy`（出站策略校验）并受 `MAX_GENERATED_MEDIA_BYTES` 限制；
- * 响应非 2xx 抛错，超限抛 `ResourceBudgetError`，两种情况都不会留下半成品文件。
+ * 响应非 2xx 与 fetch 异常包成 {@link RemoteMediaDownloadError}（消息保留原文）；超限仍抛
+ * `ResourceBudgetError`；调用方 `signal` 中止的异常原样抛出。任何一种都不会留下半成品文件。
  * `signal` 取消与 `allowedPrivateOrigins` 私有源白名单直接透传给出站策略。
  */
 export async function storeRemoteAsset(
@@ -177,13 +228,30 @@ export async function storeRemoteAsset(
   allowedPrivateOrigins: string[] = [],
 ): Promise<string> {
   if (!/^https?:|^data:/i.test(url)) return normalizeStoredRef(url) ?? url;
-  const res = await fetchWithOutboundPolicy(url, {
-    purpose: "remote_media",
-    signal,
-    allowedPrivateOrigins,
-    timeoutMs: REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS,
-  });
-  if (!res.ok) throw new Error(`Could not download generated asset (${res.status})`);
+  let res: Response;
+  try {
+    res = await fetchWithOutboundPolicy(url, {
+      purpose: "remote_media",
+      signal,
+      allowedPrivateOrigins,
+      timeoutMs: REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new RemoteMediaDownloadError(
+      classifyRemoteDownloadFailure({ error }),
+      error instanceof Error ? error.message : String(error),
+      { cause: error },
+    );
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new RemoteMediaDownloadError(
+      classifyRemoteDownloadFailure({ httpStatus: res.status }),
+      `Could not download generated asset (${res.status})`,
+      { httpStatus: res.status },
+    );
+  }
   const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ext = EXT_BY_TYPE[contentType] ?? extFromUrl(url) ?? ".bin";
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
@@ -212,6 +280,52 @@ export function storeBytes(
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
   writeFileSync(file, Buffer.from(bytes), { mode: 0o600 });
   return toDataRef(file);
+}
+
+/**
+ * 把本地可读流写进存储（例如项目包里的媒体条目），边写边算 sha256，返回 ref、哈希与字节数。
+ *
+ * 先写 `<最终名>.<临时 id>` 再 `rename`，读者看不到半个文件；文件权限 0600。
+ * 超过 `options.maxBytes`（缺省 `MAX_GENERATED_MEDIA_BYTES`）抛 `ResourceBudgetError`；
+ * `options.signal` 中止时原样抛出（`AbortError`）；任何失败都会删掉临时文件。
+ */
+export async function storeLocalStream(
+  db: MuvkaDb,
+  stream: Readable,
+  category: StorageCategory,
+  mediaType: string,
+  options: { maxBytes?: number; signal?: AbortSignal } = {},
+): Promise<{ ref: string; sha256: string; byteLength: number }> {
+  const maxBytes = options.maxBytes ?? MAX_GENERATED_MEDIA_BYTES;
+  const ext = EXT_BY_TYPE[mediaType.split(";")[0]?.trim() ?? ""] ?? ".bin";
+  const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
+  const temporary = `${file}.${newId("tmp")}`;
+  const hash = createHash("sha256");
+  let total = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        callback(new ResourceBudgetError("generated_media", maxBytes));
+        return;
+      }
+      hash.update(chunk);
+      callback(null, chunk);
+    },
+  });
+  try {
+    await pipeline(
+      stream,
+      meter,
+      createWriteStream(temporary, { flags: "wx", mode: 0o600 }),
+      options.signal ? { signal: options.signal } : {},
+    );
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  renameSync(temporary, file);
+  return { ref: toDataRef(file), sha256: hash.digest("hex"), byteLength: total };
 }
 
 /**

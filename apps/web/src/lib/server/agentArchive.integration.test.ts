@@ -118,6 +118,7 @@ function seedSession(
     title: string;
     chunks: unknown[];
     deletedAt?: number;
+    createdAt?: number;
     updatedAt?: number;
   },
 ): void {
@@ -131,7 +132,7 @@ function seedSession(
       model: "",
       title: input.title,
       deletedAt: input.deletedAt ?? 0,
-      createdAt: 1,
+      createdAt: input.createdAt ?? 1,
       updatedAt: input.updatedAt ?? 1,
     })
     .run();
@@ -406,6 +407,41 @@ describe("Agent 归档集中行为契约", () => {
     });
     expect(read).toMatchObject({ availability: "available", truncated: true });
     expect(read.availability === "available" ? read.content.length : 0).toBe(16);
+  });
+
+  it("两会话共享同一归档引用时列表与检索只出现一次，归属最早创建的会话（D-1009）", () => {
+    const { db } = makeDb();
+    const projectId = "prj_archive_shared";
+    seedUserAndProjects(db, [projectId]);
+    const shared = writeChunk(projectId, "shared.md", archiveMarkdown("共享块独有检索词"));
+    const own = writeChunk(projectId, "own.md", archiveMarkdown("分支自有检索词"));
+    seedSession(db, {
+      id: "ses-origin",
+      projectId,
+      title: "origin",
+      createdAt: 10,
+      updatedAt: 30,
+      chunks: [{ path: shared.ref, topics: "shared", createdAt: 5 }],
+    });
+    seedSession(db, {
+      id: "ses-branch",
+      projectId,
+      title: "branch",
+      createdAt: 20,
+      updatedAt: 40,
+      chunks: [
+        { path: shared.ref, topics: "shared", createdAt: 5 },
+        { path: own.ref, topics: "own", createdAt: 6 },
+      ],
+    });
+
+    const listed = listAgentArchiveChunks(db, { projectId });
+    expect(listed.total).toBe(2);
+    const sharedEntries = listed.items.filter((item) => item.topics === "shared");
+    expect(sharedEntries).toHaveLength(1);
+    expect(sharedEntries[0]?.sessionId).toBe("ses-origin");
+    expect(listed.items.filter((item) => item.sessionId === "ses-branch")).toHaveLength(1);
+    expect(searchAgentArchive(db, { projectId, query: "共享块独有检索词" }).items).toHaveLength(1);
   });
 
   it("兼容 portable ref 与历史 Data Root 绝对引用，并遮蔽 metadata/content 中的本地路径", () => {

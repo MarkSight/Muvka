@@ -47,9 +47,20 @@ vi.mock("node:child_process", async (importOriginal) => {
     execFile,
   };
 });
+vi.mock("./commerce", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./commerce")>();
+  return { ...actual, settleRecoveredRequest: vi.fn(actual.settleRecoveredRequest) };
+});
+import { settleRecoveredRequest } from "./commerce";
 import {
+  LINK_REFRESH_LIMIT,
+  RECOVERY_INTERRUPT_WINDOW_MS,
+  abandonVideoCandidateRecovery,
+  interruptBackoffMs,
   markVideoRemoteSubmitted,
   markVideoRemoteUnknownReceipt,
+  readVideoRemoteRecoveryView,
+  recheckVideoCandidateRecovery,
   recoverVideoRemoteResults,
   snapshotInputFingerprint,
   verifyFrozenVideoSnapshot,
@@ -905,5 +916,340 @@ describe("markVideoRemoteUnknownReceipt", () => {
     expect(candidate?.remoteState).toBe("unknown");
     expect(candidate?.recoveryState).toBe("blocked");
     expect(candidate?.errorReason).toBe("No jobId returned");
+  });
+});
+
+/** 轮询 URL 固定；`poll` 按调用序号决定返回什么，`download` 决定下载响应。 */
+function stubRemote(handlers: {
+  poll: (call: number) => Response | Promise<Response>;
+  download: (url: string) => Response | Promise<Response>;
+}) {
+  let polls = 0;
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.startsWith("https://video.test/v1/videos/tasks/")) return handlers.poll(++polls);
+    return handlers.download(url);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, pollCount: () => polls };
+}
+
+function readCandidate(db: ReturnType<typeof makeDb>, id = "cnd_recover") {
+  return db.select().from(videoCandidates).where(eq(videoCandidates.id, id)).get()!;
+}
+
+describe("video remote recovery: download failures and interruption window (D-1115)", () => {
+  beforeEach(() => {
+    probeMocks.execFile.mockReset().mockResolvedValue({ stdout: "0\n", stderr: "" });
+    vi.mocked(settleRecoveredRequest).mockClear();
+    storageRoot = mkdtempSync(join(tmpdir(), "mal-video-recovery-d1115-"));
+    originalDataDir = process.env.MUVKA_DATA_DIR;
+    process.env.MUVKA_DATA_DIR = storageRoot;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    if (originalDataDir === undefined) delete process.env.MUVKA_DATA_DIR;
+    else process.env.MUVKA_DATA_DIR = originalDataDir;
+    rmSync(storageRoot, { recursive: true, force: true });
+  });
+
+  // docs/fixlog/2026-11-05-视频远端恢复下载失败无限重试.md
+  it("regression: 远端结果下载 403 不落状态且每轮无限重试（2026-11-05）", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    stubRemote({
+      poll: () => Response.json({ status: "succeeded", url: "https://cdn.test/same.mp4?sig=1" }),
+      download: () => new Response("denied", { status: 403 }),
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result).toMatchObject({ checked: 1, blocked: 1, recovered: 0 });
+    const row = readCandidate(db);
+    expect(row.recoveryState).toBe("blocked");
+    expect(row.linkRefreshCount).toBe(1);
+    expect(row.recoverAfter).toBeGreaterThan(timestamp);
+    expect(row.lastPolledAt).toBe(timestamp);
+  });
+
+  it("regression: 单个候选下载异常阻断同批其余候选（2026-11-05）", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedTrack(db, { id: "trk_2", order: 1 });
+    seedRecoverableCandidate(db, { id: "cnd_first", remoteJobId: "remote_1" });
+    seedRecoverableCandidate(db, { id: "cnd_second", trackId: "trk_2", remoteJobId: "remote_2" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/tasks/remote_1"))
+          return Response.json({ status: "succeeded", url: "https://cdn.test/first.mp4" });
+        if (url.endsWith("/tasks/remote_2"))
+          return Response.json({ status: "succeeded", url: "https://cdn.test/second.mp4" });
+        if (url === "https://cdn.test/first.mp4") return new Response("gone", { status: 404 });
+        return new Response(Buffer.from("mp4"), { headers: { "content-type": "video/mp4" } });
+      }),
+    );
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result).toMatchObject({ checked: 2, recovered: 1, blocked: 1 });
+    expect(readCandidate(db, "cnd_second").state).toBe("succeeded");
+    expect(readCandidate(db, "cnd_first").recoveryState).toBe("blocked");
+  });
+
+  it("expired link triggers one immediate requery; a fresh URL downloads and recovers", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db, { linkRefreshCount: 2 });
+    const remote = stubRemote({
+      poll: (call) =>
+        Response.json({
+          status: "succeeded",
+          url: call === 1 ? "https://cdn.test/old.mp4?sig=a" : "https://cdn.test/new.mp4?sig=b",
+        }),
+      download: (url) =>
+        url.includes("old.mp4")
+          ? new Response("expired", { status: 403 })
+          : new Response(Buffer.from("mp4"), { headers: { "content-type": "video/mp4" } }),
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result).toMatchObject({ recovered: 1, blocked: 0 });
+    expect(remote.pollCount()).toBe(2);
+    expect(readCandidate(db)).toMatchObject({
+      state: "succeeded",
+      recoveryState: "recovered",
+      linkRefreshCount: 0,
+      recoveryFailingSince: null,
+    });
+  });
+
+  it("same URL or repeated expiry reaches LINK_REFRESH_LIMIT → expired / remote_result_link_expired", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    stubRemote({
+      poll: () => Response.json({ status: "succeeded", url: "https://cdn.test/same.mp4?sig=1" }),
+      download: () => new Response("denied", { status: 403 }),
+    });
+    expect(LINK_REFRESH_LIMIT).toBe(3);
+    let at = timestamp;
+    for (let round = 1; round < LINK_REFRESH_LIMIT; round += 1) {
+      await recoverVideoRemoteResults(db, { nowMs: at });
+      const row = readCandidate(db);
+      expect(row).toMatchObject({ linkRefreshCount: round, recoveryState: "blocked" });
+      at = row.recoverAfter!;
+    }
+    const last = await recoverVideoRemoteResults(db, { nowMs: at });
+    expect(last.failed).toBe(1);
+    expect(readCandidate(db)).toMatchObject({
+      state: "expired",
+      remoteState: "expired",
+      recoveryState: "ignored",
+      errorReason: "remote_result_link_expired",
+    });
+    expect(vi.mocked(settleRecoveredRequest)).not.toHaveBeenCalled();
+  });
+
+  it("rejected download (other 4xx) is a final failed state without retry", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    stubRemote({
+      poll: () => Response.json({ status: "succeeded", url: "https://cdn.test/x.mp4" }),
+      download: () => new Response("teapot", { status: 418 }),
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result.failed).toBe(1);
+    expect(readCandidate(db)).toMatchObject({
+      state: "failed",
+      recoveryState: "ignored",
+      errorReason: "remote_result_unavailable",
+    });
+    expect(vi.mocked(settleRecoveredRequest)).not.toHaveBeenCalled();
+  });
+
+  it("transient download failure blocks with backoff and starts the interruption window", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    stubRemote({
+      poll: () => Response.json({ status: "succeeded", url: "https://cdn.test/x.mp4" }),
+      download: () => new Response("busy", { status: 503 }),
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result.blocked).toBe(1);
+    expect(readCandidate(db)).toMatchObject({
+      recoveryState: "blocked",
+      recoveryFailingSince: timestamp,
+      recoverAfter: timestamp + interruptBackoffMs(0),
+    });
+  });
+
+  it("interruptBackoffMs is 30s for the first 10 minutes and 5 minutes afterwards", () => {
+    expect(interruptBackoffMs(0)).toBe(30_000);
+    expect(interruptBackoffMs(10 * 60_000 - 1)).toBe(30_000);
+    expect(interruptBackoffMs(10 * 60_000)).toBe(5 * 60_000);
+    expect(RECOVERY_INTERRUPT_WINDOW_MS).toBe(6 * 3_600_000);
+  });
+
+  it("poll errors back off and become interrupted after the 6h window; interrupted rows are not scanned", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    const remote = stubRemote({
+      poll: () => new Response("down", { status: 503 }),
+      download: () => new Response("unused"),
+    });
+    await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(readCandidate(db)).toMatchObject({
+      recoveryState: "pending",
+      recoveryFailingSince: timestamp,
+      recoverAfter: timestamp + 30_000,
+    });
+    const later = timestamp + RECOVERY_INTERRUPT_WINDOW_MS;
+    const result = await recoverVideoRemoteResults(db, { nowMs: later });
+    expect(result.blocked).toBe(1);
+    expect(readCandidate(db)).toMatchObject({
+      recoveryState: "interrupted",
+      errorReason: "remote_recovery_interrupted",
+      state: "remote_pending",
+    });
+    const polls = remote.pollCount();
+    const idle = await recoverVideoRemoteResults(db, { nowMs: later + 24 * 3_600_000 });
+    expect(idle.checked).toBe(0);
+    expect(remote.pollCount()).toBe(polls);
+  });
+
+  it("a successful running poll clears the failing window", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db, { recoveryFailingSince: timestamp - 1000 });
+    stubRemote({
+      poll: () => Response.json({ status: "running" }),
+      download: () => new Response("unused"),
+    });
+    await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(readCandidate(db).recoveryFailingSince).toBeNull();
+  });
+
+  it("provider failure stays a final state with recoveryState ignored and no settlement call", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db, { billingReference: "video:tsk_1:shot:0" });
+    stubRemote({
+      poll: () => Response.json({ status: "failed", error: "model refused" }),
+      download: () => new Response("unused"),
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result.failed).toBe(1);
+    expect(readCandidate(db)).toMatchObject({ state: "failed", recoveryState: "ignored" });
+    expect(vi.mocked(settleRecoveredRequest)).not.toHaveBeenCalled();
+  });
+});
+
+describe("video candidate recovery actions (D-1116)", () => {
+  function seedInterrupted(db: ReturnType<typeof makeDb>) {
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db, {
+      recoveryState: "interrupted",
+      recoveryFailingSince: timestamp - 7 * 3_600_000,
+      linkRefreshCount: 2,
+      errorReason: "remote_recovery_interrupted",
+      recoverAfter: null,
+    });
+    return timestamp;
+  }
+
+  it("recheck resets counters and schedules the candidate for now", () => {
+    const db = makeDb();
+    const timestamp = seedInterrupted(db);
+    const candidate = recheckVideoCandidateRecovery(db, {
+      projectId: "p1",
+      candidateId: "cnd_recover",
+      nowMs: timestamp,
+    });
+    expect(candidate).toMatchObject({
+      recoveryState: "pending",
+      recoverAfter: timestamp,
+      recoveryFailingSince: null,
+      linkRefreshCount: 0,
+    });
+  });
+
+  it("abandon finalizes the candidate as failed / abandoned", () => {
+    const db = makeDb();
+    seedInterrupted(db);
+    const candidate = abandonVideoCandidateRecovery(db, {
+      projectId: "p1",
+      candidateId: "cnd_recover",
+    });
+    expect(candidate).toMatchObject({
+      state: "failed",
+      recoveryState: "abandoned",
+      errorReason: "remote_recovery_abandoned",
+    });
+  });
+
+  it("rejects actions on a non-interrupted candidate and on foreign projects", () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    expect(() =>
+      recheckVideoCandidateRecovery(db, { projectId: "p1", candidateId: "cnd_recover" }),
+    ).toThrow("recovery_action_not_allowed");
+    expect(() =>
+      abandonVideoCandidateRecovery(db, { projectId: "p1", candidateId: "cnd_recover" }),
+    ).toThrow("recovery_action_not_allowed");
+    expect(() =>
+      abandonVideoCandidateRecovery(db, { projectId: "other", candidateId: "cnd_recover" }),
+    ).toThrow("candidate_not_found");
+  });
+});
+
+describe("readVideoRemoteRecoveryView (task detail remoteRecovery)", () => {
+  it("returns the latest candidate of the task with a stable error code, or null", () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    expect(readVideoRemoteRecoveryView(db, { projectId: "p1", taskId: "tsk_x" })).toBeNull();
+    seedRecoverableCandidate(db, { id: "cnd_old", taskId: "tsk_x", createdAt: 1 });
+    seedRecoverableCandidate(db, {
+      id: "cnd_new",
+      taskId: "tsk_x",
+      recoveryState: "interrupted",
+      errorReason: "remote_recovery_interrupted",
+      createdAt: timestamp + 10,
+    });
+    expect(readVideoRemoteRecoveryView(db, { projectId: "p1", taskId: "tsk_x" })).toEqual({
+      candidateId: "cnd_new",
+      trackId: "trk_1",
+      recoveryState: "interrupted",
+      state: "remote_pending",
+      errorCode: "remote_recovery_interrupted",
+    });
+    expect(readVideoRemoteRecoveryView(db, { projectId: "other", taskId: "tsk_x" })).toBeNull();
   });
 });

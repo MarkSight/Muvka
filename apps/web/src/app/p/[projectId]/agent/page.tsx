@@ -89,6 +89,7 @@ export default function AgentPage() {
             context={{ stage: "agent" }}
             sessionId={agentConversations.activeSessionId}
             onReady={setChat}
+            onSessionBranched={selectSession}
           />
         </section>
         <ConsoleRail projectId={projectId} chat={chat} agentConversations={agentConversations} />

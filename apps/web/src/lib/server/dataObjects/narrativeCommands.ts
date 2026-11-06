@@ -66,6 +66,8 @@ export type ChapterEventPatchInput = {
   action: "confirm" | "reject" | "unreject" | "edit";
   characters?: string[];
   coreEvent?: string;
+  sourceQuote?: string | null;
+  preserveConfirmation?: boolean;
   /** 主线相关度评分；取值域由抽取提示词定义。 */
   mainPlotRelevance?: number;
   informationDensity?: number;
@@ -79,7 +81,6 @@ export type ChapterEventPatchInput = {
 /**
  * 由动作与补丁算出章节事件的更新值（纯函数，不写库）。
  *
- * `confirm`/`reject`/`unreject` 是固定迁移；`edit` 只保留显式给出的字段并置 `edited`。
  * `confirmedAt` 沿用首次确认时间（`current.confirmedAt`），没有才用传入的时间戳。
  * `reject` 不清 `confirmedAt`，`unreject` 清空。
  */
@@ -88,7 +89,7 @@ export function applyEventPatch(
   input: ChapterEventPatchInput,
   timestamp: number,
 ) {
-  const { action, ...changes } = input;
+  const { action, preserveConfirmation, ...changes } = input;
   const confirmedAt = current.confirmedAt ?? timestamp;
   if (action === "confirm") return { confirmState: "confirmed", confirmedAt } as const;
   if (action === "reject") return { confirmState: "rejected" } as const;
@@ -96,12 +97,14 @@ export function applyEventPatch(
   const editable = Object.fromEntries(
     Object.entries(changes).filter(([, value]) => value !== undefined),
   ) as Partial<typeof chapterEvents.$inferInsert>;
-  return { ...editable, confirmState: "edited", confirmedAt };
+  return preserveConfirmation
+    ? { ...editable, confirmState: current.confirmState, confirmedAt: current.confirmedAt }
+    : { ...editable, confirmState: "edited", confirmedAt };
 }
 
 /** 按项目 + 事件 id 更新一条章节事件，返回更新后的行；事件不存在或不属于本项目返回 null。 */
 export function patchChapterEvent(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   eventId: string,
   input: ChapterEventPatchInput,
@@ -657,7 +660,7 @@ export function deleteChapterEvents(
  * 小说不属于本项目返回 `invalid_relation`。
  */
 export function upsertStoryBible(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: Partial<typeof storyBible.$inferInsert> & { novelId: string },
 ) {
@@ -700,7 +703,7 @@ export function upsertStoryBible(
  * 传入字段优先，未传字段沿用当前行；`lastChapterIndex` 缺省沿用当前值（新建时为 -1）。
  */
 export function upsertNovelMemory(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
   input: Partial<typeof novelMemory.$inferInsert> & { novelId: string },
 ) {

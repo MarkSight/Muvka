@@ -4,9 +4,7 @@ import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { describe, expect, it } from "vitest";
 import {
   buildCanvasMentionCatalog,
-  canvasEditorTextToPrompt,
   canvasMediaFrameClass,
-  canvasPromptToEditorText,
   canvasStructuredPromptView,
 } from "./CanvasCard";
 
@@ -30,40 +28,6 @@ const STRUCTURED = JSON.stringify({
     subject_and_action: `@[asset:${CHEN}] 转头`,
     lighting: "冷色侧光",
   },
-});
-
-describe("检查器提示词编辑文本", () => {
-  it("目录里有的资产 id 显示为资产名，不再露 ast_ id", () => {
-    const text = canvasPromptToEditorText(RAW, catalog);
-    expect(text).not.toMatch(/ast_[a-z0-9]{6,}/);
-    expect(text).toContain("@[asset:林晚]");
-    expect(text).toContain("@[asset:陈默]");
-  });
-
-  it("编辑后换回原文的 id 标记，存储内容不变", () => {
-    const shown = canvasPromptToEditorText(RAW, catalog);
-    expect(canvasEditorTextToPrompt(shown, RAW, catalog)).toBe(RAW);
-    const edited = canvasEditorTextToPrompt(`${shown}\n新增一行`, RAW, catalog);
-    expect(edited).toBe(`${RAW}\n新增一行`);
-  });
-
-  it("目录里没有的 id 原样保留（不编名）", () => {
-    const raw = "参考图：@[asset:ast_unknown0000000000]";
-    expect(canvasPromptToEditorText(raw, catalog)).toBe(raw);
-    expect(canvasEditorTextToPrompt(raw, raw, catalog)).toBe(raw);
-  });
-
-  it("重名资产不替换，避免换回时认错", () => {
-    const dup = buildCanvasMentionCatalog(
-      [
-        { id: "ast_aaaaaaaaaaaa", type: "character", name: "同名" },
-        { id: "ast_bbbbbbbbbbbb", type: "character", name: "同名" },
-      ],
-      [],
-    );
-    const raw = "@[asset:ast_aaaaaaaaaaaa]";
-    expect(canvasPromptToEditorText(raw, dup)).toBe(raw);
-  });
 });
 
 describe("检查器 Structured prompt", () => {
@@ -90,10 +54,9 @@ describe("检查器接线", () => {
     fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
     "utf8",
   );
-  it("提示词编辑框经展示文本转换并传入目录", () => {
-    expect(source).toContain("canvasPromptToEditorText(");
-    expect(source).toContain("canvasEditorTextToPrompt(");
+  it("提示词编辑框直接传存储文本，结构化视图经目录渲染", () => {
     expect(source).toContain("canvasStructuredPromptView(");
+    expect(source).toContain("onChange={setPrompt}");
   });
 });
 

@@ -26,7 +26,7 @@ describe("project queue integration wiring", () => {
     expect(source).toContain("<WorkspaceSupport");
     expect(support).toContain("<GlobalQueueWidget projectId={projectId} embedded />");
     expect(support).toContain("<ResumeRecapBanner projectId={projectId} />");
-    expect(source).toContain("useTaskNotifications(params.projectId)");
+    expect(source).toContain("useSystemNotifications(params.projectId)");
     expect(source).toContain("useDocumentBadge(params.projectId)");
   });
 

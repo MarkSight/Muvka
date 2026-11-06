@@ -9,6 +9,8 @@ import {
   mediaAssetVersions,
   mediaCandidates,
   projects,
+  referenceBreakdownShots,
+  referenceBreakdowns,
   runMigrations,
   users,
 } from "@muvka/db";
@@ -211,6 +213,51 @@ describe("旧媒体入口的真实授权", () => {
     expect(await (await read("storage/final/ep.sound-credits.txt")).text()).toBe("credits");
     expect((await read("storage/final/ep.exe")).status).toBe(403);
     expect((await read("storage/final/other.srt")).status).toBe(403);
+  });
+
+  it("本项目拉片镜头代表帧可读，同目录未登记文件与别项目的拉片代表帧不可读", async () => {
+    const files: Array<[string, string]> = [
+      ["storage/intermediate/breakdowns/rbd_a/shot-0.jpg", "frame-a"],
+      ["storage/intermediate/breakdowns/rbd_a/work/half.jpg", "half"],
+      ["storage/intermediate/breakdowns/rbd_b/shot-0.jpg", "frame-b"],
+    ];
+    for (const [ref, contents] of files) {
+      mkdirSync(dirname(join(scratch, ref)), { recursive: true });
+      writeFileSync(join(scratch, ref), contents);
+    }
+    for (const [id, projectId, versionId] of [
+      ["rbd_a", "prj_a", "version_a"],
+      ["rbd_b", "prj_b", "version_b"],
+    ] as const) {
+      db.insert(referenceBreakdowns)
+        .values({
+          id,
+          projectId,
+          sourceMediaVersionId: versionId,
+          params: {},
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      db.insert(referenceBreakdownShots)
+        .values({
+          id: `rbs_${id}`,
+          breakdownId: id,
+          projectId,
+          ord: 0,
+          startMs: 0,
+          endMs: 1000,
+          keyframeRef: `storage/intermediate/breakdowns/${id}/shot-0.jpg`,
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+    }
+    expect(await (await read("storage/intermediate/breakdowns/rbd_a/shot-0.jpg")).text()).toBe(
+      "frame-a",
+    );
+    expect((await read("storage/intermediate/breakdowns/rbd_a/work/half.jpg")).status).toBe(403);
+    expect((await read("storage/intermediate/breakdowns/rbd_b/shot-0.jpg")).status).toBe(403);
   });
 
   it("regression: 老绝对版本路径也阻止外部账号读取（2026-09-30）", async () => {

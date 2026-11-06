@@ -1,10 +1,6 @@
 import { PromptEnhancePanel } from "@/components/PromptEnhancePanel";
 import { listHistory, pushHistory } from "@/lib/client/genBarHistory";
-import {
-  DEFAULT_CANDIDATE_COUNT,
-  readGenerationBarMemory,
-  writeGenerationBarMemory,
-} from "@/lib/client/generationBarState";
+import { readGenerationBarMemory, writeGenerationBarMemory } from "@/lib/client/generationBarState";
 import { applyNegativePrompt, reviewSliceView } from "@/lib/client/usePromptEnhancement";
 import { splitNegativeSegment } from "@muvka/shared";
 import React from "react";
@@ -99,39 +95,27 @@ describe("E06 成功后的记忆与历史持久化（D-002/D-014/D-015）", () =
 
   it("writeGenerationBarMemory + pushHistory 在 accept 成功后落盘（按目标隔离）", () => {
     writeGenerationBarMemory("prj_1", "video_track", {
-      aspect: "9:16",
-      durationOrCount: 8,
       modelRef: "vidu::ViduQ3-pro",
-      candidateCount: 4,
       enhanceMode: "on",
       negativePromptEnabled: true,
     });
     pushHistory("prj_1", "video_track", "最终写回文本");
 
     expect(readGenerationBarMemory("prj_1", "video_track")).toMatchObject({
-      aspect: "9:16",
-      durationOrCount: 8,
       modelRef: "vidu::ViduQ3-pro",
       enhanceMode: "on",
       negativePromptEnabled: true,
     });
     expect(listHistory("prj_1", "video_track")).toEqual(["最终写回文本"]);
-    // 默认值域：candidateCount 未单独写则为默认 4
-    expect(readGenerationBarMemory("prj_1", "video_track").candidateCount).toBe(
-      DEFAULT_CANDIDATE_COUNT,
-    );
   });
 
   it("不同 targetKind 记忆互不污染", () => {
     writeGenerationBarMemory("prj_1", "video_track", {
-      aspect: "9:16",
-      durationOrCount: 8,
       modelRef: "vidu::ViduQ3-pro",
-      candidateCount: 4,
       enhanceMode: "on",
       negativePromptEnabled: false,
     });
-    expect(readGenerationBarMemory("prj_1", "asset").aspect).toBeNull();
+    expect(readGenerationBarMemory("prj_1", "asset").modelRef).toBeNull();
   });
 });
 

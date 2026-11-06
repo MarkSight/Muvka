@@ -13,9 +13,9 @@
  * 设计来源：D-027（ffmpeg 参数逐个 flag 写意图）。
  */
 
-import { execFile as execFileCallback } from "node:child_process";
+import { execFile as execFileCallback, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -196,101 +196,6 @@ export function buildOverlayFilters(input: {
     currentOutput = nextOutput;
     return filter;
   });
-}
-
-/** 抽帧 + 视觉评分的状态；`unchecked` 表示没评上（缺视觉服务或缺帧），不代表通过。 */
-export type PromoVisualGateStatus = "pass" | "fail" | "unchecked";
-
-/** 抽帧结果：`positionsSec` 是计划位置（单位秒），抽帧失败时 `framePaths` 为空。 */
-export interface SampledPromoFrames {
-  framePaths: string[];
-  positionsSec: number[];
-  gate: PromoVisualGateStatus;
-  /** 抽帧不可用或视觉模型不可用时给出原因；`unchecked` 才带。 */
-  reason?: "frame_extraction_unavailable" | "vision_model_unavailable";
-  checks?: unknown[];
-}
-
-/**
- * 确定性伪随机：FNV-1a 变体，把 `seed` 与序号混成一个 [0, 1) 的数。
- * 用它而不是 `Math.random`，是为了同一 `seed` 下抽帧位置可复现。
- */
-function seededUnit(seed: string, index: number): number {
-  let hash = 2166136261 ^ index;
-  for (const char of seed) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) / 0x100000000;
-}
-
-/**
- * 六个抽帧位置：固定取首帧、中点、末帧，再在 10%～90% 区间里按 `seed` 取三个伪随机点。
- * 前三个保证有代表性的边界帧，后三个覆盖中段可能的缺陷。位置都保留 3 位小数，单位秒。
- */
-function plannedPromoFramePositions(durationSec: number, seed: string): number[] {
-  const randomPositions = [0, 1, 2].map((index) => {
-    const position = durationSec * (0.1 + seededUnit(seed, index) * 0.8);
-    return Number(position.toFixed(3));
-  });
-  return [0, Number((durationSec / 2).toFixed(3)), durationSec, ...randomPositions];
-}
-
-/**
- * 抽六帧（`-ss` 定位 + `-frames:v 1` 单帧 PNG），并发跑完后再可选地交给视觉评分。
- *
- * 参数数组：`-y` 覆盖同名帧；`-ss` 放在 `-i` 前做输入定位，比输出定位快；
- * `-frames:v 1` 只取一帧。任一帧抽失败即整组按 `unchecked` 返回
- * `frame_extraction_unavailable`，已抽出的帧留在目录里不清理。
- * 评分函数抛错时同样 `unchecked`，原因是 `vision_model_unavailable`。
- */
-export async function sampleFrames(input: {
-  sourcePath: string;
-  outputDirectory: string;
-  durationSec: number;
-  seed: string;
-  runCommand?: FfmpegCommandRunner;
-  analyze?: (framePaths: string[]) => Promise<{ gate: "pass" | "fail"; checks?: unknown[] }>;
-}): Promise<SampledPromoFrames> {
-  if (!input.sourcePath.trim()) throw new Error("promo_source_path_required");
-  if (!input.outputDirectory.trim()) throw new Error("promo_output_directory_required");
-  if (!Number.isFinite(input.durationSec) || input.durationSec <= 0) {
-    throw new Error("promo_duration_invalid");
-  }
-  const positionsSec = plannedPromoFramePositions(input.durationSec, input.seed);
-  const framePaths = positionsSec.map((_, index) =>
-    join(input.outputDirectory, `frame-${index + 1}.png`),
-  );
-
-  try {
-    await Promise.all(
-      framePaths.map((framePath, index) =>
-        (() => {
-          const position = positionsSec[index];
-          if (position === undefined) throw new Error("promo_frame_position_missing");
-          return runFfmpeg(
-            ["-y", "-ss", position.toFixed(3), "-i", input.sourcePath, "-frames:v", "1", framePath],
-            { runCommand: input.runCommand },
-          );
-        })(),
-      ),
-    );
-  } catch {
-    return {
-      framePaths: [],
-      positionsSec,
-      gate: "unchecked",
-      reason: "frame_extraction_unavailable",
-    };
-  }
-
-  if (!input.analyze) return { framePaths, positionsSec, gate: "unchecked" };
-  try {
-    const result = await input.analyze(framePaths);
-    return { framePaths, positionsSec, gate: result.gate, checks: result.checks };
-  } catch {
-    return { framePaths, positionsSec, gate: "unchecked", reason: "vision_model_unavailable" };
-  }
 }
 
 /** 音频链的一段输入，只需要它在 ffmpeg 输入数组里的序号。 */
@@ -797,6 +702,400 @@ export async function runFfmpeg(
     const aborted =
       options.signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
     if (aborted) throw new FfmpegAbortedError({ cause: error });
+    throw error;
+  }
+}
+
+/** 拉片媒体处理的失败码；两者都可重试，已完成的段 / 帧由调用方的 checkpoint 保留。 */
+export type BreakdownMediaErrorCode = "breakdown_scan_failed" | "breakdown_frame_failed";
+
+export class BreakdownMediaError extends Error {
+  readonly code: BreakdownMediaErrorCode;
+
+  constructor(code: BreakdownMediaErrorCode, options?: { cause?: unknown }) {
+    super(code, options);
+    this.name = "BreakdownMediaError";
+    this.code = code;
+  }
+}
+
+/** 场景变化候选：`ptsMs` 是源媒体上的绝对时间（ms，取整），`score` 为 0～1 的帧间差异。 */
+export interface SceneCandidate {
+  ptsMs: number;
+  score: number;
+}
+
+/** 预筛阈值取用户可选阈值的下限，使候选集对任意合法阈值都是超集。 */
+export const SCENE_PREFILTER = 0.1;
+
+/** 单段扫描超时；120 s 段在低配机上解码远低于此值。 */
+export const SCENE_SCAN_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** 场景扫描时先缩到的画面高度，px；评分是归一化帧差，缩放不改变切点位置。 */
+const SCENE_SCAN_HEIGHT_PX = 240;
+
+/** 抽帧默认并发，避免长视频上百个子进程同时解码。 */
+const FRAME_EXTRACT_CONCURRENCY = 2;
+
+/**
+ * 滤镜图里的路径转义：反斜杠统一成正斜杠；冒号是选项分隔符，写成 `\:`，
+ * 外层单引号让反斜杠在滤镜图层保持字面，交给选项层解转义。
+ */
+function escapeFilterPath(path: string): string {
+  return path.replaceAll("\\", "/").replaceAll(":", "\\:").replaceAll("'", "'\\''");
+}
+
+/**
+ * 场景扫描参数。
+ * `-ss` 在 `-i` 前做输入定位（快）；`-t` 限定解码长度；`-an` 丢音频；
+ * 滤镜图：缩到 240 px 高 → `select` 只放行评分 ≥ 预筛阈值的帧（逗号需转义）→
+ * `metadata=print` 把候选帧的时间戳与评分写进元数据文件，不走标准输出（避开子进程输出缓冲上限）；
+ * `-f null -` 不输出画面。
+ */
+export function buildSceneScanArgs(input: {
+  sourcePath: string;
+  startMs: number;
+  durationMs: number;
+  prefilter: number;
+  metadataPath: string;
+}): string[] {
+  return [
+    "-y",
+    "-ss",
+    seconds(input.startMs),
+    "-t",
+    seconds(input.durationMs),
+    "-i",
+    input.sourcePath,
+    "-an",
+    "-vf",
+    `scale=-2:${SCENE_SCAN_HEIGHT_PX},select='gte(scene\\,${input.prefilter})',metadata=mode=print:file='${escapeFilterPath(input.metadataPath)}'`,
+    "-f",
+    "null",
+    "-",
+  ];
+}
+
+/**
+ * 解析元数据文件：成对的 `pts_time:` 行与 `lavfi.scene_score=` 行。
+ * 相对时间戳加回 `offsetMs`；给了 `window` 时丢弃 `[startMs, endMs)` 之外的候选
+ * （preroll 只让段首帧有前一帧可比，不产生段外切点）。
+ */
+export function parseSceneMetadata(
+  text: string,
+  offsetMs: number,
+  window?: { startMs: number; endMs: number },
+): SceneCandidate[] {
+  const out: SceneCandidate[] = [];
+  let pendingPtsMs: number | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const time = /pts_time:(-?[0-9.]+)/.exec(line);
+    if (time) {
+      pendingPtsMs = Math.round(Number(time[1]) * 1000) + offsetMs;
+      continue;
+    }
+    const score = /lavfi\.scene_score=([0-9.eE+-]+)/.exec(line);
+    if (score && pendingPtsMs !== null) {
+      const value = Number(score[1]);
+      const ptsMs = pendingPtsMs;
+      pendingPtsMs = null;
+      if (!Number.isFinite(value) || !Number.isFinite(ptsMs)) continue;
+      if (window && (ptsMs < window.startMs || ptsMs >= window.endMs)) continue;
+      out.push({ ptsMs, score: value });
+    }
+  }
+  return out;
+}
+
+/**
+ * 扫描 `[startMs, endMs)` 的场景变化评分。从 `startMs - prerollMs`（不小于 0）起解码；
+ * 元数据文件缺失抛 `breakdown_scan_failed`；评分为空（全片静态）返回空数组，不算失败。
+ * 取消透传 {@link FfmpegAbortedError}。元数据文件用完即删。
+ */
+export async function scanSceneScores(input: {
+  sourcePath: string;
+  startMs: number;
+  endMs: number;
+  prerollMs: number;
+  prefilter: number;
+  workDir: string;
+  signal?: AbortSignal;
+  runCommand?: FfmpegCommandRunner;
+}): Promise<SceneCandidate[]> {
+  const seekMs = Math.max(0, input.startMs - input.prerollMs);
+  const metadataPath = join(input.workDir, `scene-${input.startMs}-${randomUUID()}.txt`);
+  mkdirSync(input.workDir, { recursive: true });
+  try {
+    try {
+      await runFfmpeg(
+        buildSceneScanArgs({
+          sourcePath: input.sourcePath,
+          startMs: seekMs,
+          durationMs: input.endMs - seekMs,
+          prefilter: input.prefilter,
+          metadataPath,
+        }),
+        {
+          ...(input.runCommand ? { runCommand: input.runCommand } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+          timeoutMs: SCENE_SCAN_TIMEOUT_MS,
+        },
+      );
+    } catch (error) {
+      if (error instanceof FfmpegAbortedError || error instanceof FfmpegNotFoundError) throw error;
+      throw new BreakdownMediaError("breakdown_scan_failed", { cause: error });
+    }
+    let text: string;
+    try {
+      text = readFileSync(metadataPath, "utf8");
+    } catch (error) {
+      throw new BreakdownMediaError("breakdown_scan_failed", { cause: error });
+    }
+    return parseSceneMetadata(text, seekMs, { startMs: input.startMs, endMs: input.endMs });
+  } finally {
+    rmSync(metadataPath, { force: true });
+  }
+}
+
+/** 一帧抽取请求：`atMs` 相对源起点，`outputPath` 是目标 .jpg。 */
+export interface FrameRequest {
+  atMs: number;
+  outputPath: string;
+}
+
+/**
+ * 按时间点抽帧。每帧一次 ffmpeg：`-ss` 输入侧定位、`-frames:v 1` 只取一帧、
+ * `scale` 按长边等比缩到 `maxLongEdgePx` 以内（不放大）、`-q:v 3` 为 JPEG 质量，
+ * 写到 `<outputPath>.part`，非空后原子改名；目标已存在且非空则跳过（幂等续跑）。
+ * 任一帧失败抛 `breakdown_frame_failed`，已改名的帧保留，失败帧的 .part 删除。
+ */
+export async function extractFramesAt(input: {
+  sourcePath: string;
+  frames: readonly FrameRequest[];
+  maxLongEdgePx: number;
+  signal?: AbortSignal;
+  runCommand?: FfmpegCommandRunner;
+  concurrency?: number;
+}): Promise<void> {
+  const edge = Math.max(2, Math.round(input.maxLongEdgePx));
+  const queue = input.frames.filter(
+    (frame) => !(existsSync(frame.outputPath) && statSync(frame.outputPath).size > 0),
+  );
+  let next = 0;
+  let failure: unknown;
+  const worker = async (): Promise<void> => {
+    while (failure === undefined) {
+      const frame = queue[next++];
+      if (!frame) return;
+      const partPath = `${frame.outputPath}.part`;
+      try {
+        mkdirSync(dirname(frame.outputPath), { recursive: true });
+        await runFfmpeg(
+          [
+            "-y",
+            "-ss",
+            seconds(frame.atMs),
+            "-i",
+            input.sourcePath,
+            "-frames:v",
+            "1",
+            "-vf",
+            `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease`,
+            "-q:v",
+            "3",
+            "-f",
+            "image2",
+            partPath,
+          ],
+          {
+            ...(input.runCommand ? { runCommand: input.runCommand } : {}),
+            ...(input.signal ? { signal: input.signal } : {}),
+          },
+        );
+        if (!existsSync(partPath) || statSync(partPath).size <= 0) {
+          throw new Error("frame_output_empty");
+        }
+        renameSync(partPath, frame.outputPath);
+      } catch (error) {
+        rmSync(partPath, { force: true });
+        failure ??=
+          error instanceof FfmpegAbortedError || error instanceof FfmpegNotFoundError
+            ? error
+            : new BreakdownMediaError("breakdown_frame_failed", { cause: error });
+        return;
+      }
+    }
+  };
+  const width = Math.max(1, Math.min(input.concurrency ?? FRAME_EXTRACT_CONCURRENCY, queue.length));
+  await Promise.all(Array.from({ length: width }, worker));
+  if (failure !== undefined) throw failure;
+}
+
+/**
+ * 识别块规整参数：`[startMs, endMs)` 的 16 kHz 单声道 16-bit PCM wav。
+ * `-vn` 丢视频；`-ac 1 -ar 16000` 是识别服务通用的输入规格，也把 300 s 控制在约 9.6 MB；
+ * `-f wav` 显式指定容器，因为调用方写的是 `.part` 临时名。
+ */
+export function buildTranscriptionChunkArgs(input: {
+  sourcePath: string;
+  startMs: number;
+  endMs: number;
+  outputPath: string;
+}): string[] {
+  return [
+    "-y",
+    "-ss",
+    seconds(input.startMs),
+    "-t",
+    seconds(input.endMs - input.startMs),
+    "-i",
+    input.sourcePath,
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-c:a",
+    "pcm_s16le",
+    "-f",
+    "wav",
+    input.outputPath,
+  ];
+}
+
+/** 剪辑与分桶统一的内部采样率；先重采样到它再按样本数裁剪，样本坐标才与源文件采样率无关。 */
+const AUDIO_EDIT_SAMPLE_RATE = 48_000;
+
+/** 剪辑图的一段：源的 `[startSample, endSample)`（48 kHz 样本）或一段静音。 */
+export type AudioEditSegment =
+  | { kind: "clip"; inputIndex: number; startSample: number; endSample: number }
+  | { kind: "silence"; samples: number };
+
+/**
+ * 样本精确的剪辑图（D-1217）。
+ * clip 段先 `aresample` 到 48 kHz 再 `atrim` 按样本裁剪（按秒三位小数裁剪会丢精度）；
+ * 每段首尾各做 `edgeFadeSamples` 样本淡入淡出防爆音，不用交叉淡化，因为它会吃掉重叠时长，
+ * 使输出样本数不可预测。倍率为 1 时输出样本数恰好等于各段样本之和，不加变速滤镜；
+ * 否则在 concat 后追加单级保音高 `atempo`（区间由调用方的倍率求解保证）。
+ */
+export function buildAudioEditFfmpegArgs(input: {
+  inputs: readonly string[];
+  segments: readonly AudioEditSegment[];
+  speedFactor: number;
+  edgeFadeSamples: number;
+  outputPath: string;
+}): string[] {
+  const fade = input.edgeFadeSamples;
+  const lines = input.segments.map((segment, index) => {
+    if (segment.kind === "silence") {
+      return `anullsrc=r=${AUDIO_EDIT_SAMPLE_RATE}:cl=mono,atrim=end_sample=${segment.samples}[s${index}]`;
+    }
+    const length = segment.endSample - segment.startSample;
+    return [
+      `[${segment.inputIndex}:a:0]aresample=${AUDIO_EDIT_SAMPLE_RATE}`,
+      "aformat=sample_fmts=s16:channel_layouts=mono",
+      `atrim=start_sample=${segment.startSample}:end_sample=${segment.endSample}`,
+      "asetpts=PTS-STARTPTS",
+      `afade=t=in:ns=${fade}`,
+      `afade=t=out:start_sample=${Math.max(0, length - fade)}:ns=${fade}[s${index}]`,
+    ].join(",");
+  });
+  const labels = input.segments.map((_, index) => `[s${index}]`).join("");
+  const joined = `${labels}concat=n=${input.segments.length}:v=0:a=1`;
+  if (input.speedFactor === 1) {
+    lines.push(`${joined}[out]`);
+  } else {
+    // atempo 按帧处理，会在尾部丢掉不足一帧的样本（实测约 15 ms）；这里把总长钉在理论值，
+    // 丢掉的只是尾部，不足的用静音补齐，输出样本数因此可精确预测。
+    const total = input.segments.reduce(
+      (sum, segment) =>
+        sum +
+        (segment.kind === "silence" ? segment.samples : segment.endSample - segment.startSample),
+      0,
+    );
+    const target = Math.round(total / input.speedFactor);
+    lines.push(
+      `${joined},atempo=${input.speedFactor},apad=whole_len=${target},atrim=end_sample=${target}[out]`,
+    );
+  }
+  return [
+    "-y",
+    ...input.inputs.flatMap((path) => ["-i", path]),
+    "-filter_complex",
+    lines.join(";"),
+    "-map",
+    "[out]",
+    "-c:a",
+    "pcm_s16le",
+    "-ar",
+    String(AUDIO_EDIT_SAMPLE_RATE),
+    "-ac",
+    "1",
+    input.outputPath,
+  ];
+}
+
+/** 解码超过 `maxBytes` 时抛出；`code` 稳定，路由据此回 413。 */
+export class AudioTooLongError extends Error {
+  readonly code = "audio_too_long" as const;
+
+  constructor() {
+    super("audio_too_long");
+    this.name = "AudioTooLongError";
+  }
+}
+
+/**
+ * 把音频解码成单声道 16-bit 小端 PCM（D-1216，用于波形峰值）。
+ * PCM 走标准输出，`maxBuffer` 即字节上限，超限由 Node 终止子进程并转成 {@link AudioTooLongError}；
+ * 参数数组直传不经 shell。取消统一抛 {@link FfmpegAbortedError}。
+ */
+export async function decodeMonoPcm16(
+  absolutePath: string,
+  options: { sampleRateHz: number; maxBytes: number; signal?: AbortSignal; timeoutMs?: number },
+): Promise<Int16Array> {
+  if (options.signal?.aborted) throw new FfmpegAbortedError();
+  await requireFfmpeg();
+  try {
+    const { stdout } = await execFile(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        absolutePath,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        String(options.sampleRateHz),
+        "-f",
+        "s16le",
+        "-",
+      ],
+      {
+        encoding: "buffer",
+        windowsHide: true,
+        maxBuffer: options.maxBytes,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+      },
+    );
+    const even = stdout.byteLength - (stdout.byteLength % 2);
+    // Buffer 可能共享池内存，拷贝出独立且 2 字节对齐的缓冲再视作 Int16。
+    const copy = new Uint8Array(even);
+    copy.set(stdout.subarray(0, even));
+    return new Int16Array(copy.buffer);
+  } catch (error) {
+    if (
+      options.signal?.aborted === true ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      throw new FfmpegAbortedError({ cause: error });
+    }
+    if ((error as NodeJS.ErrnoException).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      throw new AudioTooLongError();
+    }
     throw error;
   }
 }
@@ -1495,4 +1794,314 @@ export function computeSeriesGainDb(
   }
   const delta = target - measuredLufs;
   return Math.abs(delta) <= toleranceLu ? 0 : delta;
+}
+
+/** 本地图像像素工具的失败码；探测与解码失败不可重试（输入本身有问题），编码与裁切失败按 IO 故障处理。 */
+export type ImageToolErrorCode =
+  | "image_probe_failed"
+  | "image_decode_failed"
+  | "image_encode_failed"
+  | "image_crop_failed";
+
+export class ImageToolError extends Error {
+  readonly code: ImageToolErrorCode;
+
+  constructor(code: ImageToolErrorCode, options?: { cause?: unknown }) {
+    super(code, options);
+    this.name = "ImageToolError";
+    this.code = code;
+  }
+}
+
+/** 原始像素缓冲：rgb24 每像素 3 字节、rgba 4 字节、gray 1 字节，行优先无填充。 */
+export interface RawImage {
+  width: number;
+  height: number;
+  channels: 1 | 3 | 4;
+  data: Buffer;
+}
+
+export interface PixelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const RAW_PIX_FMT_CHANNELS = { gray: 1, rgb24: 3, rgba: 4 } as const;
+
+/** 单次图像子进程的 stdout 上限：覆盖 4096×4096 rgba（约 64 MB）并留余量。 */
+const IMAGE_PROCESS_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * 以二进制管道跑一次 ffmpeg / ffprobe：stdout 收成 Buffer，可选从 stdin 喂数据。
+ * 不复用 `runFfmpeg`：它的 runner 约定 stdout 是字符串，会破坏原始像素字节。
+ */
+async function runImageProcess(
+  command: "ffmpeg" | "ffprobe",
+  args: string[],
+  options: { stdin?: Buffer; signal?: AbortSignal },
+): Promise<Buffer> {
+  if (options.signal?.aborted) throw new FfmpegAbortedError();
+  await requireFfmpeg();
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = spawn(command, args, {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let overflow = false;
+    child.stdout.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > IMAGE_PROCESS_MAX_BYTES) {
+        overflow = true;
+        child.kill();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    // stderr 只需要排空，避免管道写满卡住子进程
+    child.stderr.on("data", () => undefined);
+    child.stdin.on("error", () => undefined);
+    child.on("error", (error) => {
+      reject(
+        options.signal?.aborted || error.name === "AbortError"
+          ? new FfmpegAbortedError({ cause: error })
+          : error,
+      );
+    });
+    child.on("close", (code) => {
+      if (overflow) reject(new Error("image_process_output_too_large"));
+      else if (code === 0) resolve(Buffer.concat(chunks));
+      else reject(new Error(`${command}_exit_${code}`));
+    });
+    if (options.stdin) child.stdin.end(options.stdin);
+    else child.stdin.end();
+  });
+}
+
+function rethrowUnlessTool(error: unknown, code: ImageToolErrorCode): never {
+  if (error instanceof FfmpegAbortedError || error instanceof FfmpegNotFoundError) throw error;
+  throw new ImageToolError(code, { cause: error });
+}
+
+/** ffprobe 的容器名：静态图为 *_pipe 或 image2；视频与音频容器不算图片。 */
+const IMAGE_FORMAT_NAME = /^(?:image2|[a-z0-9]+_pipe)$/;
+
+/** 读图片宽高（像素）；非图片或读不出抛 `image_probe_failed`。 */
+export async function probeImageDimensions(
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ width: number; height: number }> {
+  try {
+    const out = await runImageProcess(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height:format=format_name",
+        "-of",
+        "json",
+        path,
+      ],
+      signal ? { signal } : {},
+    );
+    const parsed = JSON.parse(out.toString("utf8")) as {
+      streams?: { width?: number; height?: number }[];
+      format?: { format_name?: string };
+    };
+    const stream = parsed.streams?.[0];
+    const formatName = parsed.format?.format_name ?? "";
+    if (
+      !stream?.width ||
+      !stream.height ||
+      !formatName.split(",").every((name) => IMAGE_FORMAT_NAME.test(name))
+    ) {
+      throw new Error("not_an_image");
+    }
+    return { width: stream.width, height: stream.height };
+  } catch (error) {
+    return rethrowUnlessTool(error, "image_probe_failed");
+  }
+}
+
+/**
+ * 解码为原始像素；可选按 lanczos 缩放到指定尺寸（宽高必须同时给）。
+ * `-f rawvideo` 直接把像素写到 stdout，字节数不等于 宽*高*通道 视为解码失败。
+ */
+export async function decodeImageRaw(
+  path: string,
+  opts: { pixFmt: "rgb24" | "rgba" | "gray"; width?: number; height?: number },
+  signal?: AbortSignal,
+): Promise<RawImage> {
+  const channels = RAW_PIX_FMT_CHANNELS[opts.pixFmt];
+  try {
+    const target =
+      opts.width && opts.height
+        ? { width: opts.width, height: opts.height }
+        : await probeImageDimensions(path, signal);
+    const scale =
+      opts.width && opts.height ? ["-vf", `scale=${opts.width}:${opts.height}:flags=lanczos`] : [];
+    const data = await runImageProcess(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        path,
+        "-frames:v",
+        "1",
+        ...scale,
+        "-pix_fmt",
+        opts.pixFmt,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      signal ? { signal } : {},
+    );
+    if (data.length !== target.width * target.height * channels) {
+      throw new Error("raw_size_mismatch");
+    }
+    return { width: target.width, height: target.height, channels, data };
+  } catch (error) {
+    if (error instanceof ImageToolError) throw error;
+    return rethrowUnlessTool(error, "image_decode_failed");
+  }
+}
+
+/**
+ * rgb24 原始像素无损编码为 PNG。`-n` 让 ffmpeg 在目标已存在时拒绝覆盖（独占创建）；
+ * 失败只删本次创建的半成品，不碰事先就存在的文件。
+ */
+export async function encodeRawImagePng(
+  raw: RawImage,
+  outPath: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (raw.channels !== 3 || existsSync(outPath)) throw new ImageToolError("image_encode_failed");
+  try {
+    mkdirSync(dirname(outPath), { recursive: true });
+    await runImageProcess(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-n",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        `${raw.width}x${raw.height}`,
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-f",
+        "image2",
+        outPath,
+      ],
+      { stdin: raw.data, ...(signal ? { signal } : {}) },
+    );
+  } catch (error) {
+    rmSync(outPath, { force: true });
+    return rethrowUnlessTool(error, "image_encode_failed");
+  }
+}
+
+/**
+ * 按矩形列表裁出多张 PNG：一次子进程，`split` 复用同一份解码结果，输出顺序 = rects 顺序。
+ * `-update 1` 告诉 image2 单帧输出不需要序号模板；`-y` 使重试幂等。
+ */
+export async function cropImageRects(
+  path: string,
+  rects: readonly PixelRect[],
+  outPaths: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  if (rects.length === 0 || rects.length !== outPaths.length) {
+    throw new ImageToolError("image_crop_failed");
+  }
+  try {
+    for (const out of outPaths) mkdirSync(dirname(out), { recursive: true });
+    const splitLabels = rects.map((_, i) => `[s${i}]`).join("");
+    const graph = [
+      `[0:v]split=${rects.length}${splitLabels}`,
+      ...rects.map((r, i) => `[s${i}]crop=${r.width}:${r.height}:${r.x}:${r.y}[o${i}]`),
+    ].join(";");
+    const maps = outPaths.flatMap((out, i) => [
+      "-map",
+      `[o${i}]`,
+      "-frames:v",
+      "1",
+      "-update",
+      "1",
+      "-c:v",
+      "png",
+      "-f",
+      "image2",
+      out,
+    ]);
+    await runImageProcess(
+      "ffmpeg",
+      ["-v", "error", "-y", "-i", path, "-filter_complex", graph, ...maps],
+      signal ? { signal } : {},
+    );
+  } catch (error) {
+    for (const out of outPaths) rmSync(out, { force: true });
+    return rethrowUnlessTool(error, "image_crop_failed");
+  }
+}
+
+/**
+ * 兼容预览副本的转码参数（浏览器放不了的媒体生成一份可播放的副本，原文件始终是交付源）。
+ * `output` 由调用方传临时名（如 `.part`），所以每种形态都用 `-f` 显式指定封装，写完再原子改名。
+ */
+export function buildCompatPreviewArgs(input: {
+  kind: "image" | "video" | "audio";
+  input: string;
+  output: string;
+}): string[] {
+  const head = ["-y", "-i", input.input];
+  if (input.kind === "image") {
+    // 只取第一帧；png 无损，保持原分辨率
+    return [...head, "-frames:v", "1", "-c:v", "png", "-f", "image2", input.output];
+  }
+  if (input.kind === "audio") {
+    // -vn 丢封面等视频流；aac 双声道是浏览器通用组合；ipod 封装即 m4a
+    return [...head, "-vn", "-c:a", "aac", "-ac", "2", "-f", "ipod", input.output];
+  }
+  return [
+    ...head,
+    "-map",
+    "0:v:0",
+    // 末尾 ? 让没有音轨的源不报错
+    "-map",
+    "0:a:0?",
+    // libx264 + yuv420p 是所有浏览器都能解的 8 位 4:2:0；yuv420p 要求偶数宽高，所以只把奇数取偶，不缩放
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-vf",
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+    "-c:a",
+    "aac",
+    "-ac",
+    "2",
+    // moov 前置，边下边播
+    "-movflags",
+    "+faststart",
+    "-f",
+    "mp4",
+    input.output,
+  ];
 }

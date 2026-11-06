@@ -47,7 +47,7 @@ describe("Vidu Q3 endpoint compilation (T016, D-019)", () => {
     expect(buildViduRequest({ ...base }).path).toBe("/text2video");
   });
 
-  it("passes seed, audio/audio_type and off_peak through only when explicitly set", () => {
+  it("passes seed, audio and off_peak through only when explicitly set", () => {
     const plain = buildViduRequest({ ...base, mode: "text" }).body;
     expect("seed" in plain).toBe(false);
     expect("audio" in plain).toBe(false);
@@ -58,12 +58,10 @@ describe("Vidu Q3 endpoint compilation (T016, D-019)", () => {
       mode: "text",
       seed: 42,
       generateAudio: true,
-      audioType: "dialogue",
       offPeak: true,
     }).body;
     expect(full.seed).toBe(42);
     expect(full.audio).toBe(true);
-    expect(full.audio_type).toBe("dialogue");
     expect(full.off_peak).toBe(true);
   });
 

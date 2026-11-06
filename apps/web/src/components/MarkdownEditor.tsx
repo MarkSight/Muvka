@@ -202,7 +202,9 @@ export function MarkdownEditor({
   /** 选区变化时重判档位（select 与 keyup 都接，覆盖鼠标拖选与键盘选择）。 */
   const updateSelection = (event: SyntheticEvent<HTMLTextAreaElement>) => {
     const target = event.currentTarget;
-    setSelectedScope(classifyRewriteScope(draft, target.selectionStart, target.selectionEnd));
+    setSelectedScope(
+      classifyRewriteScope(target.value, target.selectionStart, target.selectionEnd),
+    );
   };
 
   // 有目标区间时只替换那一小段，其余编辑照旧；没有区间（老的全篇流）就用流文本整体替换。

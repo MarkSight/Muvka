@@ -125,3 +125,27 @@ export function isAgentApprovalStatus(value: unknown): value is AgentApprovalSta
 export function approvalActionValue(data: AgentApprovalUiData, action: "approve" | "deny"): string {
   return `approval:${data.requestId}:${action}`;
 }
+
+/** 回合内用户引导的数据块（非瞬态，随消息留存）：服务端在工具轮边界注入引导后写出。 */
+export const AGENT_STEER_DATA_PART_TYPE = "data-agent_steer" as const;
+
+/** 排队状态的瞬态数据块：`consumed` 是引导已被注入，`drained` 是回合结束后排队已续跑成新一轮。 */
+export const AGENT_QUEUE_DATA_PART_TYPE = "data-agent_queue" as const;
+
+/** 回合阶段的瞬态数据块：进入 / 退出上下文压缩，期间客户端不再允许新增排队。 */
+export const AGENT_PHASE_DATA_PART_TYPE = "data-agent_phase" as const;
+
+/** `data-agent_steer` 的载荷：本次注入的引导条目（id 与原文）。 */
+export interface AgentSteerUiData {
+  items: { id: string; text: string }[];
+}
+
+/** `data-agent_queue` 的载荷。 */
+export type AgentQueueUiData =
+  | { kind: "consumed"; ids: string[] }
+  | { kind: "drained"; nextTurnId: string; consumedIds: string[] };
+
+/** `data-agent_phase` 的载荷。 */
+export interface AgentPhaseUiData {
+  phase: "running" | "compressing";
+}

@@ -4,9 +4,12 @@
  * 带 `@` 提及补全与高亮的 textarea：真实输入框负责编辑，下面垫一层同名排版的镜像层负责着色。
  *
  * UI owner：提及输入框、补全下拉与解析反馈行的组装；解析归 `parseAssetMentions`，
- * 反馈行归 `MentionParseFeedback`，资产目录归调用方（`catalog` prop）。
+ * 反馈行归 `MentionParseFeedback`，资产目录由调用方 `catalog` 与组件自身的资产查询合并而成。
+ * 存储不变量（D-609）：`value` / `onChange` 一律是存储文本，资产 token 写 id；输入框内部持有「编辑文本」
+ * （目录里名称唯一的 id 显示为名称），每次编辑经 `canonicalizeAssetMentionTokens` 换回 id 再对外输出；
+ * 插入候选时把 名称→id 记进 `pinned`，同名资产也能落到用户点选的那个。
  * 数据通道：`["mention-assets", projectId]` 查询 GET `/api/projects/{projectId}/assets`（补全候选用，
- * 取前 8 条）；`catalog` 由调用方传入，用于解析反馈与高亮着色。项目切换会换查询键，缓存按项目隔离。
+ * 取前 8 条）；`catalog` 由调用方传入（可带衍生资产）。项目切换会换查询键，缓存按项目隔离。
  * 渲染状态：补全下拉（有匹配时）、正常输入、为空的输入、反馈行（已解析/未解析 chip，`aria-live`）。
  * 响应式：输入区随容器宽度伸缩，无断点分支；无动画。
  * 契约见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-013。
@@ -14,7 +17,12 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { resolveMentionFeedback } from "@/lib/mentionResolutionFeedback";
-import { parseAssetMentions } from "@muvka/shared";
+import {
+  type AssetMentionCatalogItem,
+  assetMentionTextForEditor,
+  canonicalizeAssetMentionTokens,
+  parseAssetMentions,
+} from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent, ReactNode, SyntheticEvent, UIEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,14 +35,15 @@ interface MentionAsset {
   name: string;
 }
 
-/** 解析用资产目录项；与 `MentionAsset` 形状相同，由调用方（编辑器/预览）构造。 */
+/** 解析用资产目录项；由调用方（编辑器/预览）构造，衍生资产需带 `assetKind`，缺省按基础资产。 */
 export interface MentionTextareaCatalogItem {
   id: string;
   type: string;
   name: string;
+  assetKind?: "asset" | "derived_asset";
 }
 
-/** 匹配一个 `@[asset:TOKEN]` 结构化提及；TOKEN 可能是 id（旧数据）也可能是名称。 */
+/** 匹配一个 `@[asset:TOKEN]` 结构化提及；存储文本里 TOKEN 是 id，编辑文本里是名称。 */
 const MENTION_RE = /@\[asset:([^\]]+)\]/g;
 /** 匹配不属于任何结构化提及的裸 `@词`：从 `@` 起取到空白或方括号为止，最长 20 字符。 */
 const BARE_MENTION_RE = /@([^\s\[\]]{1,20})/g;
@@ -62,25 +71,32 @@ export function extractBareMentions(text: string): string[] {
   return bare;
 }
 
-/** 把调用方的目录项转成 `parseAssetMentions` 要的形状；`assetKind` 固定为 `asset`。 */
-function catalogForParse(catalog?: MentionTextareaCatalogItem[]) {
+/** 把调用方的目录项转成共享引用函数要的形状；衍生资产保留 `assetKind`，缺省按基础资产。 */
+function catalogForParse(
+  catalog?: readonly MentionTextareaCatalogItem[],
+): AssetMentionCatalogItem[] {
   return (catalog ?? []).map((item) => ({
     assetId: item.id,
-    assetKind: "asset" as const,
+    assetKind: item.assetKind ?? "asset",
     name: item.name,
     type: item.type,
   }));
+}
+
+/** 合并目录项转回调用方形状，供 `computeMentionParseResult` 使用并保留 `assetKind`。 */
+function toCatalogItem(item: AssetMentionCatalogItem): MentionTextareaCatalogItem {
+  return { id: item.assetId, type: item.type, name: item.name, assetKind: item.assetKind };
 }
 
 /**
  * 算出 D-013 的解析反馈结果。
  *
  * 三类信息都为空时返回 `null`——调用方据此不渲染反馈行。`resolved` 只统计结构化提及命中数，
- * 不统计裸提及。
+ * 不统计裸提及。`value` 应是存储文本（token 为 id）。
  */
 export function computeMentionParseResult(
   value: string,
-  catalog?: MentionTextareaCatalogItem[],
+  catalog?: readonly MentionTextareaCatalogItem[],
 ): MentionParseResult | null {
   const parsed = parseAssetMentions(value, catalogForParse(catalog));
   const looksLikeMissedMention = extractBareMentions(value);
@@ -235,36 +251,81 @@ export function MentionTextarea({
     queryKey: ["mention-assets", projectId],
     queryFn: () => api<{ assets: MentionAsset[] }>(`/api/projects/${projectId}/assets`),
   });
+  /**
+   * 合并目录：调用方目录优先（带衍生资产），组件自己查到的基础资产补缺口，同一 id 只留一项。
+   * 编辑文本投影、规范化与解析反馈都用这一份，所以调用方不传 `catalog` 时补全与存 id 仍然可用。
+   */
+  const mergedCatalog = useMemo<AssetMentionCatalogItem[]>(() => {
+    const items = catalogForParse(catalog);
+    const seen = new Set(items.map((item) => item.assetId));
+    for (const asset of assets.data?.assets ?? []) {
+      if (seen.has(asset.id)) continue;
+      seen.add(asset.id);
+      items.push({ assetId: asset.id, assetKind: "asset", name: asset.name, type: asset.type });
+    }
+    return items;
+  }, [catalog, assets.data]);
+  /** 插入候选时记下的 名称→id；同名资产靠它落到用户点选的那个。 */
+  const [pinned, setPinned] = useState<ReadonlyMap<string, string>>(() => new Map());
+  /** 用户正在编辑的文本；null 表示跟随存储文本投影（外部改了 value 或尚未编辑）。 */
+  const [draft, setDraft] = useState<string | null>(null);
+  const editorText = draft ?? assetMentionTextForEditor(value, mergedCatalog);
+  // 外部 value 变化且与当前编辑文本规范化后的结果不一致时丢弃草稿，回到存储文本的投影。
+  useEffect(() => {
+    if (draft === null) return;
+    const canonical = canonicalizeAssetMentionTokens(draft, mergedCatalog, {
+      pinned,
+    }).text;
+    if (canonical !== value) {
+      setDraft(null);
+      setPinned(new Map());
+    }
+  }, [value, draft, mergedCatalog, pinned]);
+  /** 编辑文本换回存储文本；同名且无 pinned 的 token 原样保留，由解析反馈标出。 */
+  const storedText = useMemo(
+    () => canonicalizeAssetMentionTokens(editorText, mergedCatalog, { pinned }).text,
+    [editorText, mergedCatalog, pinned],
+  );
   /** 名称包含关键词的候选，最多 8 条，避免下拉盖住输入区。 */
   const matches = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return (assets.data?.assets ?? [])
-      .filter((asset) => asset.name.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [assets.data, mentionQuery]);
-  // 未命中/命中的逐条 chip 由 `resolveMentionFeedback` 给出；资产还没加载时按空结果处理。
+    return mergedCatalog
+      .filter((item) => item.name.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((item) => ({ id: item.assetId, type: item.type, name: item.name }));
+  }, [mergedCatalog, mentionQuery]);
+  // 未命中/命中的逐条 chip 由 `resolveMentionFeedback` 对编辑文本给出（编辑文本里是名称）；
+  // 资产还没加载、调用方也没给目录时按空结果处理。
   const feedback = useMemo(
     () =>
-      assets.data
+      mergedCatalog.length > 0
         ? resolveMentionFeedback(
-            value,
-            assets.data.assets.map((asset) => ({
-              id: asset.id,
-              name: asset.name,
-              aliases: [],
-            })),
+            editorText,
+            mergedCatalog.map((item) => ({ id: item.assetId, name: item.name, aliases: [] })),
           )
         : { recognized: [], unrecognized: [] },
-    [assets.data, value],
+    [mergedCatalog, editorText],
   );
 
-  /** 目录只用来判断「这个名字能不能解析」，所以值固定为 true 的集合即可。 */
-  const catalogMap = useMemo(
-    () => new Map((catalog ?? []).map((item) => [item.name, true])),
-    [catalog],
+  /** 高亮判定集合：id、名称唯一的名称、本次编辑 pinned 的名称都算命中；重名未 pinned 的不算。 */
+  const catalogMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of mergedCatalog) counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
+    const map = new Map<string, boolean>();
+    for (const item of mergedCatalog) {
+      map.set(item.assetId, true);
+      if (counts.get(item.name) === 1) map.set(item.name, true);
+    }
+    for (const name of pinned.keys()) map.set(name, true);
+    return map;
+  }, [mergedCatalog, pinned]);
+  // 解析反馈对规范化后的存储文本算：id 命中，名称重名或查不到都计未解析。
+  const parseResult = useMemo(
+    () =>
+      computeMentionParseResult(storedText, catalog ? mergedCatalog.map(toCatalogItem) : undefined),
+    [storedText, catalog, mergedCatalog],
   );
-  const parseResult = useMemo(() => computeMentionParseResult(value, catalog), [value, catalog]);
   // 用结果签名去重，避免每次重渲染（如父组件换了回调标识）都向上报一次相同结果。
   const lastParseRef = useRef<string>("");
   useEffect(() => {
@@ -280,7 +341,8 @@ export function MentionTextarea({
    * 命中这些终止条件就关掉下拉，否则把 `@` 后的片段当关键词。
    */
   function handleChange(next: string, caret: number) {
-    onChange(next);
+    setDraft(next);
+    onChange(canonicalizeAssetMentionTokens(next, mergedCatalog, { pinned }).text);
     const before = next.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at >= 0 && (at === 0 || /\s/.test(before[at - 1] ?? ""))) {
@@ -301,12 +363,17 @@ export function MentionTextarea({
    */
   function insert(asset: MentionAsset) {
     const el = ref.current;
-    const caret = el?.selectionStart ?? value.length;
-    const before = value.slice(0, caret);
+    const caret = el?.selectionStart ?? editorText.length;
+    const before = editorText.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at < 0) return;
-    const token = asset.name.includes("]") ? asset.id : asset.name;
-    onChange(`${before.slice(0, at)}@[asset:${token}] ${value.slice(caret)}`);
+    const nameUsable = !asset.name.includes("]") && asset.name.trim() !== "";
+    const token = nameUsable ? asset.name : asset.id;
+    const nextPinned = nameUsable ? new Map(pinned).set(asset.name, asset.id) : pinned;
+    setPinned(nextPinned);
+    const next = `${before.slice(0, at)}@[asset:${token}] ${editorText.slice(caret)}`;
+    setDraft(next);
+    onChange(canonicalizeAssetMentionTokens(next, mergedCatalog, { pinned: nextPinned }).text);
     setMentionQuery(null);
     el?.focus();
   }
@@ -351,13 +418,13 @@ export function MentionTextarea({
           aria-hidden
           className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-current"
         >
-          {renderHighlighted(value, catalogMap)}
+          {renderHighlighted(editorText, catalogMap)}
         </div>
         <textarea
           ref={ref}
           className="absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-2 text-transparent caret-fg outline-none placeholder:text-fg-placeholder"
           placeholder={placeholder}
-          value={value}
+          value={editorText}
           onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}
           onKeyDown={onKeyDown}
           onSelect={onSelect}

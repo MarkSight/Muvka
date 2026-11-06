@@ -5,10 +5,13 @@ import {
   adoptCandidatesSequentially,
   approveCandidateGate,
   canManuallyApprove,
+  canRefineCandidate,
   candidateGateLabelKey,
+  candidateLineage,
   latestUnadoptedPerTarget,
   needsAdoption,
   partitionCandidates,
+  pendingPreviewState,
   shouldRenderCandidateStrip,
   splitMissingKeyframeFailures,
 } from "./mediaCandidateStripModel";
@@ -346,5 +349,62 @@ describe("D-109: tracks missing an approved keyframe get one actionable notice",
     expect(page).toContain("splitMissingKeyframeFailures(");
     expect(page).toContain("t.trackMissingApprovedKeyframe");
     expect(page).toContain("onGoToStoryboardTable");
+  });
+});
+
+describe("精修入口与血缘角标", () => {
+  it("只有成功且有文件的图片候选给精修入口", () => {
+    expect(canRefineCandidate({ state: "succeeded", filePath: "a.png" }, "image")).toBe(true);
+    expect(canRefineCandidate({ state: "succeeded", filePath: null }, "image")).toBe(false);
+    expect(canRefineCandidate({ state: "generating", filePath: "a.png" }, "image")).toBe(false);
+    expect(canRefineCandidate({ state: "succeeded", filePath: "a.mp4" }, "video")).toBe(false);
+    expect(canRefineCandidate({ state: "succeeded", filePath: "a.wav" }, "audio")).toBe(false);
+  });
+
+  it("血缘角标取自 derivation：文案键沿用 refineLineage_<kind>，来源存在与否单独给出", () => {
+    expect(
+      candidateLineage({
+        kind: "inpaint",
+        sources: [
+          { role: "mask", sourceCandidateId: null, sourceExists: false },
+          { role: "base", sourceCandidateId: "c0", sourceExists: true },
+        ],
+      }),
+    ).toEqual({ labelKey: "refineLineage_inpaint", parentCandidateId: "c0", parentExists: true });
+    expect(
+      candidateLineage({
+        kind: "grid_split",
+        sources: [{ role: "base", sourceCandidateId: "c9", sourceExists: false }],
+      }),
+    ).toEqual({
+      labelKey: "refineLineage_grid_split",
+      parentCandidateId: "c9",
+      parentExists: false,
+    });
+  });
+
+  it("没有 derivation 或音频衍生方式时不给角标", () => {
+    expect(candidateLineage(undefined)).toBeNull();
+    expect(candidateLineage({ kind: "audio_trim", sources: [] })).toBeNull();
+  });
+
+  it("进行中占位的预览状态：排队与运行中各自对应既有占位态", () => {
+    expect(pendingPreviewState("queued")).toBe("queued");
+    expect(pendingPreviewState("running")).toBe("generating");
+  });
+});
+
+describe("MediaCandidateStrip 精修接线（源码 tripwire）", () => {
+  it("接入精修对话框、进行中投影与血缘角标，且不新增对任务列表的网络请求", () => {
+    expect(stripSource).toContain("ImageRefineDialog");
+    expect(stripSource).toContain("selectPendingRefinements(");
+    expect(stripSource).toContain("candidateLineage(");
+    expect(stripSource).toContain("canRefineCandidate(");
+    expect(stripSource).toContain("t.refineAction");
+    expect(stripSource).toContain("t.refineParentDeleted");
+    expect(stripSource).toContain("t.refinePending");
+    // 任务列表只读共享缓存（skipToken），不为候选条再发一次请求。
+    expect(stripSource).toContain("skipToken");
+    expect(stripSource).not.toContain("useTaskQueue");
   });
 });

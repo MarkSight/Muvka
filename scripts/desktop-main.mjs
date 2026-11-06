@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, app, dialog, shell } from "electron";
 import { ELECTRON_VERSION } from "./electron-runtime.mjs";
-import { decideNavigation, resolveRuntimeLayout } from "./runtime-host.mjs";
+import { decideNavigation, decidePermission, resolveRuntimeLayout } from "./runtime-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 打包后带上随包 Node（宿主文件系统路径 `resources/node/node[.exe]`）；开发态用启动器
@@ -116,11 +116,16 @@ async function openWorkspace() {
     if (decideNavigation(url, origin) !== "app") event.preventDefault();
   });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-  // 本地应用不需要摄像头、通知等权限：请求与查询一律拒绝。
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
-    callback(false),
+  // 只放行本窗口 origin 的系统通知与纯音频采集（语音输入），摄像头等其余权限一律拒绝；
+  // 请求与查询两个处理器共用 decidePermission，origin 未就绪时 fail-closed。
+  window.webContents.session.setPermissionRequestHandler(
+    (_contents, permission, callback, details) =>
+      callback(decidePermission(permission, details?.requestingUrl, origin, details)),
   );
-  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.webContents.session.setPermissionCheckHandler(
+    (_contents, permission, requestingOrigin, details) =>
+      decidePermission(permission, details?.requestingUrl ?? requestingOrigin, origin, details),
+  );
   window.webContents.on("render-process-gone", (_event, details) =>
     fail(`Window process exited: ${details.reason}`),
   );

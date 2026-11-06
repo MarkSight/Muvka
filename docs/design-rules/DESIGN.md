@@ -134,6 +134,9 @@ Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`�
 | `--mal-media-control-fg` | `#141414` | 圆形控制按钮图标 |
 | `--mal-media-overlay-fg` | `#ffffff` | 角标文字、进度条已播放段 |
 | `--mal-media-overlay-muted` | `rgb(255 255 255 / 0.4)` | 进度条未播放段 |
+| `--mal-media-mask-fill` | `rgb(255 59 92 / 0.45)` | 图像精修：局部重绘蒙版在画面上的显示色 |
+| `--mal-media-annotation` | `#ff3b5c` | 图像精修：标记重绘的笔迹、箭头与文字（tokens.css 存三元组） |
+| `--mal-media-grid-line` | `rgb(255 255 255 / 0.9)` | 图像精修：宫格切分预览线与格号 |
 | `--mal-overlay-modal` | Dark `rgb(0 0 0 / 0.6)` / Light `rgb(20 20 20 / 0.32)` | 对话框遮罩 |
 | `--mal-overlay-lightbox` | `rgb(0 0 0 / 0.85)` | 媒体放大预览遮罩（两模式同值） |
 
@@ -478,6 +481,7 @@ inspector/drawer
 
 - 实现统一复用 `useModalDialog` 与 `ConfirmDialog`，不再新造平行对话框。
 - 设置工作台例外（模板见 §4.5）：外框 `min(1040px, 100vw - 32px)`，窄屏横置导航、外框最高 `92dvh`；连接工作台字段为 42px 高、8px 圆角，按分区垂直排列。
+- 图像精修工作台例外（与设置工作台同类）：外框 `min(1040px, 100vw - 32px)`、最高 `92dvh`，左舞台右参数栏（参数栏宽 320）；mobile 档（< 768）舞台在上、参数在下、满宽。外壳只用 Tier-1/2 token，舞台上的蒙版、标记、宫格线与角标只用 §2.5 的媒体固定色，两模式同值。
 - 媒体放大预览（lightbox）例外：保留右上角 × 与 Esc，点遮罩关闭。
 
 ### 5.7 卡片、表格、列表

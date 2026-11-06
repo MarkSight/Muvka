@@ -412,3 +412,60 @@ describe("adoptTrackCandidate (F-106)", () => {
     expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
   });
 });
+
+describe("track prompt write boundary stores id tokens (D-610)", () => {
+  it("createTrack and updateTrack store ids for unique names; references prefer the track's own assets", () => {
+    const db = fixture();
+    db.insert(assets)
+      .values([
+        {
+          id: "ast_a",
+          projectId: "prj_1",
+          type: "character",
+          name: "Twin",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "ast_b",
+          projectId: "prj_1",
+          type: "character",
+          name: "Twin",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    const created = createTrack(db, context, {
+      id: "trk_2",
+      order: 1,
+      prompt: "@[asset:Hero] 对话",
+    });
+    expect(created).toMatchObject({ ok: true, value: { prompt: "@[asset:ast_1] 对话" } });
+
+    const ambiguous = updateTrack(db, context, "trk_1", { prompt: "@[asset:Twin] 登场" });
+    expect(ambiguous).toMatchObject({
+      ok: true,
+      details: { mentionIssues: { ambiguous: ["Twin"] } },
+    });
+    expect(db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get()?.prompt).toBe(
+      "@[asset:Twin] 登场",
+    );
+
+    db.insert(videoTrackReferences)
+      .values({
+        id: "vtr_1",
+        projectId: "prj_1",
+        videoTrackId: "trk_1",
+        sourceKind: "asset",
+        sourceId: "ast_b",
+        role: "reference_image",
+        order: 0,
+      })
+      .run();
+    updateTrack(db, context, "trk_1", { prompt: "@[asset:Twin] 登场，@[asset:Hero]" });
+    expect(db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get()?.prompt).toBe(
+      "@[asset:ast_b] 登场，@[asset:ast_1]",
+    );
+  });
+});

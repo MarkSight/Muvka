@@ -25,7 +25,7 @@ import { useEffect, useState } from "react";
 import { ModelVisionBadge } from "./PersonalConnectionModels";
 import { modelDisplayName } from "./modelDisplay";
 
-const KINDS = ["text", "image", "video", "tts"] as const;
+const KINDS = ["text", "image", "video", "tts", "transcription"] as const;
 type Kind = (typeof KINDS)[number];
 
 interface ModelsResponse {
@@ -171,7 +171,7 @@ export function ConnectionModels({
               <div className="min-w-0 flex-1">
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="break-words text-13 font-medium text-fg">
-                    {modelDisplayName(model.modelName, model.name, t)}
+                    {modelDisplayName(model.modelName, model.name, t, kind)}
                   </span>
                   {kind === "text" && <ModelVisionBadge support={visionByModel[model.modelName]} />}
                   {unavailable && (

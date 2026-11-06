@@ -37,7 +37,7 @@ export async function GET() {
 
 /** PUT body：一次只写一个能力槽；`slot` 由前端按 kind 给（例如 text 的默认槽）。 */
 const Body = z.object({
-  kind: z.enum(["text", "image", "video", "tts"]),
+  kind: z.enum(["text", "image", "video", "tts", "transcription"]),
   slot: z.string().min(1),
   providerId: z.string().min(1),
   /** 模型名；ComfyUI 工作流用 `comfyui-image:<fileId>` / `comfyui-video:<fileId>` 形式。 */

@@ -5,7 +5,8 @@
  * 不变量：
  *   1. key 为 `${projectId}:${sessionId}`，同一会话同时只有一个活动轮次；
  *   2. 缓冲区是尽力而为的实时反馈，历史事实以数据库 transcript 为准；
- *   3. 结束、取消都只影响自己那条轮次，不得误删后来者。
+ *   3. 结束、取消都只影响自己那条轮次，不得误删后来者；
+ *   4. 任何入口都经 `acquireAgentTurnLease` 准入，已有轮次时拿不到租约，绝不 abort 别人的轮次。
  * 进程本地状态：进程重启即清空，所以重连只对同一实例内的进行中轮次有效。
  */
 
@@ -18,17 +19,31 @@ interface ActiveTurn {
   controller: AbortController;
   /** 轮次开始时间，epoch 毫秒。 */
   startedAt: number;
+  /** 轮次 id：`${sessionId}:${startedAt}`。 */
+  turnId: string;
   /** 本轮已产生的会话事件，随流增长；重连时按顺序回放。 */
   events: SessionEvent[];
   /** 运行时清理（注册表释放、落库收尾）完成的信号。 */
   settled: Promise<void>;
+  /** 结算 settled 信号的回调。 */
+  resolveSettled: () => void;
+  /** 轮次阶段：`compressing` 期间客户端不允许新增排队（压缩会重建历史）；进程重启即丢，不持久化。 */
+  phase: AgentTurnPhase;
 }
 
-interface BeginOptions {
+export type AgentTurnPhase = "running" | "compressing";
+
+/**
+ * 一个会话的轮次租约：只有会话空闲时才拿得到，`release` 结束登记并结算 `settled`（幂等）。
+ * `turnId` 是 `${sessionId}:${startedAt}`，转写与审计都用它作轮次身份。
+ */
+export interface AgentTurnLease {
   projectId: string;
   sessionId: string;
   controller: AbortController;
-  settled?: Promise<void>;
+  startedAt: number;
+  turnId: string;
+  release(): void;
 }
 
 /** 轮次 key：项目与会话都要带上，避免不同项目的同名会话互相干扰。 */
@@ -39,42 +54,106 @@ function turnKey(projectId: string, sessionId: string) {
 /**
  * 创建一个轮次注册表。返回的方法都同步操作内存 Map，不落库。
  *
- * `settled` 缺省为已 resolve 的 Promise，调用方没传时 `cancelAndWait` 不会等待任何清理。
  */
 export function createAgentTurnRegistry() {
   const activeTurns = new Map<string, ActiveTurn>();
+  /** 每个会话上一轮的开始时间：同毫秒连开两轮（续跑紧接上一轮）时让 `turnId` 仍然唯一。 */
+  const lastStartedAt = new Map<string, number>();
 
   return {
-    /** 开始一轮并顶掉同会话的旧轮次：旧轮次会被 abort（原因 `Agent turn superseded`），新轮次进表。 */
-    begin(options: BeginOptions): ActiveTurn & { previous?: ActiveTurn } {
-      const key = turnKey(options.projectId, options.sessionId);
-      const previous = activeTurns.get(key);
-      previous?.controller.abort(new DOMException("Agent turn superseded", "AbortError"));
-      const turn: ActiveTurn = {
-        projectId: options.projectId,
-        sessionId: options.sessionId,
-        controller: options.controller,
-        settled: options.settled ?? Promise.resolve(),
-        startedAt: Date.now(),
-        events: [],
-      };
-      activeTurns.set(key, turn);
-      return { ...turn, previous };
-    },
-    /** 只在会话空闲时开新一轮；已有轮次在跑则返回 null，绝不 abort 正在跑的那一轮。 */
-    beginIfIdle(options: BeginOptions): ActiveTurn | null {
-      const key = turnKey(options.projectId, options.sessionId);
+    /**
+     * 租约式准入：会话空闲才返回租约，已有轮次返回 null，绝不 abort 别人的轮次——任何入口都只经这里开轮次。
+     * `release` = `finish` + 结算 `settled`，重复调用无害；取消接口等的就是这个 `settled`。
+     */
+    acquire(projectId: string, sessionId: string): AgentTurnLease | null {
+      const key = turnKey(projectId, sessionId);
       if (activeTurns.has(key)) return null;
-      const turn: ActiveTurn = {
-        projectId: options.projectId,
-        sessionId: options.sessionId,
-        controller: options.controller,
-        startedAt: Date.now(),
+      const controller = new AbortController();
+      let resolveSettled!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        resolveSettled = resolve;
+      });
+      const startedAt = Math.max(Date.now(), (lastStartedAt.get(key) ?? 0) + 1);
+      lastStartedAt.set(key, startedAt);
+      const turnId = `${sessionId}:${startedAt}`;
+      activeTurns.set(key, {
+        projectId,
+        sessionId,
+        controller,
+        startedAt,
+        turnId,
         events: [],
-        settled: options.settled ?? Promise.resolve(),
+        settled,
+        resolveSettled,
+        phase: "running",
+      });
+      return {
+        projectId,
+        sessionId,
+        controller,
+        startedAt,
+        turnId,
+        release: () => {
+          this.finish(projectId, sessionId, controller);
+          resolveSettled();
+        },
       };
-      activeTurns.set(key, turn);
-      return turn;
+    },
+    /**
+     * 原子续交租约：在当前租约持有期间无缝切到下一轮，中间不留活动轮次为空的窗口，
+     * 避免并发请求在两轮交接时抢到租约。若当前租约已被释放或已被取消/篡改则返回 null。
+     */
+    handover(lease: AgentTurnLease): AgentTurnLease | null {
+      const key = turnKey(lease.projectId, lease.sessionId);
+      const active = activeTurns.get(key);
+      if (!active || active.controller !== lease.controller) return null;
+
+      // 结算旧轮次的 settled 信号，解除等待者阻塞
+      active.resolveSettled();
+
+      const controller = new AbortController();
+      let resolveSettled!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        resolveSettled = resolve;
+      });
+      const startedAt = Math.max(Date.now(), (lastStartedAt.get(key) ?? 0) + 1);
+      lastStartedAt.set(key, startedAt);
+      const turnId = `${lease.sessionId}:${startedAt}`;
+      activeTurns.set(key, {
+        projectId: lease.projectId,
+        sessionId: lease.sessionId,
+        controller,
+        startedAt,
+        turnId,
+        events: [],
+        settled,
+        resolveSettled,
+        phase: "running",
+      });
+      return {
+        projectId: lease.projectId,
+        sessionId: lease.sessionId,
+        controller,
+        startedAt,
+        turnId,
+        release: () => {
+          this.finish(lease.projectId, lease.sessionId, controller);
+          resolveSettled();
+        },
+      };
+    },
+    /**
+     * 切换轮次阶段。只认登记在案的那条 controller：被取消后晚到的事件不会改后来者的阶段。
+     * 没有活动轮次（如空闲维护触发的压缩）时是空操作。
+     */
+    setPhase(
+      projectId: string,
+      sessionId: string,
+      controller: AbortController,
+      phase: AgentTurnPhase,
+    ): void {
+      const turn = activeTurns.get(turnKey(projectId, sessionId));
+      if (turn && turn.controller === controller) turn.phase = phase;
     },
     /** 追加一条事件到当前轮次缓冲；会话没有活动轮次时静默丢弃。 */
     record(projectId: string, sessionId: string, event: SessionEvent): void {
@@ -138,3 +217,13 @@ if (!runtimeGlobal.__muvkaAgentTurnRegistry) {
   runtimeGlobal.__muvkaAgentTurnRegistry = createAgentTurnRegistry();
 }
 export const agentTurnRegistry = runtimeGlobal.__muvkaAgentTurnRegistry;
+
+/** 租约式准入的进程级入口：流式 POST、审批续跑、非流式 POST、续跑回合与编辑重发都经这里。 */
+export function acquireAgentTurnLease(projectId: string, sessionId: string): AgentTurnLease | null {
+  return agentTurnRegistry.acquire(projectId, sessionId);
+}
+
+/** 原子续交租约的进程级入口：回合收尾且队列非空时无缝切换到下一轮，避免释放再获取之间的并发抢锁空窗。 */
+export function handoverAgentTurnLease(lease: AgentTurnLease): AgentTurnLease | null {
+  return agentTurnRegistry.handover(lease);
+}

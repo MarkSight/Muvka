@@ -18,12 +18,16 @@ interface TaskLike {
   relatedObject?: { kind: string; id: string } | null;
 }
 
+/** 状态灯展示的四个模态；语音识别没有状态灯，不在其中。 */
+type IndicatorKind = Exclude<ModelKind, "transcription">;
+
 /** 模态 → 字典 key；`Dict` 的类型约束保证这些 key 一定存在。 */
 const MODEL_KIND_LABEL_KEYS: Record<ModelKind, keyof Dict> = {
   text: "modelKindText",
   image: "modelKindImage",
   video: "modelKindVideo",
   tts: "modelKindTts",
+  transcription: "modelKindTranscription",
 };
 
 /**
@@ -34,7 +38,7 @@ const MODEL_KIND_LABEL_KEYS: Record<ModelKind, keyof Dict> = {
 export function connectionEntries(
   locale: string,
   labels?: Dict,
-): { key: ModelKind; label: string }[] {
+): { key: IndicatorKind; label: string }[] {
   const dict = labels ?? DICTIONARIES[isLocale(locale) ? locale : "en"];
   return [
     { key: "text", label: dict[MODEL_KIND_LABEL_KEYS.text] },

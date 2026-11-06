@@ -359,6 +359,85 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
   },
+  // ── 能力升级三期（2026-11-05）：八个新类型，全部只有页面路由入口，Agent 不可创建 ──────────
+  // 精修写新候选而不是目标状态，所以失败不会让已采用的图消失；派发后有本地合成步骤，可重启续跑。
+  image_refinement: {
+    type: "image_refinement",
+    modelKind: "image",
+    stage: "asset",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // 纯本地确定性裁切，不调模型，所以不进任何图片 provider 池。
+  image_grid_split: {
+    type: "image_grid_split",
+    modelKind: null,
+    stage: "asset",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // 视觉说明与节奏小结经带视觉能力的文本模型，所以模态是 text。
+  reference_breakdown: {
+    type: "reference_breakdown",
+    modelKind: "text",
+    stage: "storyboard",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // page_route 供「识别台词」重试，worker_internal 供拉片 worker 续建；带 page_route 必须是 public。
+  speech_transcription: {
+    type: "speech_transcription",
+    modelKind: "transcription",
+    stage: "project",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "worker_internal"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  project_archive_import: {
+    type: "project_archive_import",
+    modelKind: null,
+    stage: "project",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  media_compat_preview: {
+    type: "media_compat_preview",
+    modelKind: null,
+    stage: "production",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // 试生成只开放给个人连接，调度池按解析出的配置行计，所以模态不在能力表里声明。
+  provider_trial: {
+    type: "provider_trial",
+    modelKind: null,
+    stage: "project",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // 纯本地渲染，与 tts_generation 共用分镜音频序列键。
+  audio_candidate_edit: {
+    type: "audio_candidate_edit",
+    modelKind: null,
+    stage: "audio",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   // ── 场景专用任务类型 ────────────────────────────────────────────────────────
   //
   // 这些类型在枚举里已声明，但 `registerWorkers` 没有为它们注册 worker。任务中心只派发有 worker
@@ -501,9 +580,20 @@ export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
  * 「重启 / 租约过期可续跑」的任务类型（D-214）。任务中心回收失主的 running 行时，这些类型退回
  * `pending` 并写 {@link HOST_RECOVERY_PAYLOAD_KEY} 标记，而不是落 `cancelled`；其余类型仍取消。
  * 只有执行已按「同任务同工作单元」checkpoint 幂等、且续跑前能先对账的类型才可加入：
- * 目前仅 `video_generation`（回执 checkpoint、`billingReference` 去重、远端作业对账）。
+ * `video_generation`：回执 checkpoint、`billingReference` 去重、远端作业对账。
+ * `image_refinement` / `image_grid_split`：每阶段都有持久化事实，候选登记按 `derivation_key` 幂等。
+ * `reference_breakdown`：每个工作单元落库，无远端异步作业也无计费，重做最多重复一个单元。
+ * `audio_candidate_edit`：纯本地确定性渲染，输出确定名、登记按 `derivation_key` 幂等。
+ * 明确不加：`speech_transcription`（重启取消，用户从块 checkpoint 续）、`project_archive_import`
+ * （重启取消，经任务重试重跑）、`provider_trial`（真实付费请求不可重放）。
  */
-export const HOST_RESUMABLE_TASK_TYPES: readonly TaskType[] = ["video_generation"];
+export const HOST_RESUMABLE_TASK_TYPES: readonly TaskType[] = [
+  "video_generation",
+  "image_refinement",
+  "image_grid_split",
+  "reference_breakdown",
+  "audio_candidate_edit",
+];
 
 /** 同一任务最多被退回续跑的次数（自评：覆盖开发服务器 HMR 连续几次回收，又不会无限投递）。 */
 export const HOST_RECOVERY_MAX_ATTEMPTS = 3;

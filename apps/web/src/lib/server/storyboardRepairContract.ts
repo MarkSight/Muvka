@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { type MuvkaDb, projects, scriptEpisodes, storyboardAssets, storyboards } from "@muvka/db";
 import { normalizeStoryboardInput, resolveStoryboardAssetRefs } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { assetMentionCatalog, rowCarriesAssetRefs } from "./storyboardWrite";
+import { assetMentionCatalog } from "./assetMentionCatalog";
+import { rowCarriesAssetRefs } from "./storyboardWrite";
 
 type ReadDb = Pick<MuvkaDb, "select">;
 export function storyboardRepairSource(db: ReadDb, projectId: string, episodeId: string) {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetMentionTextForEditor,
+  canonicalizeAssetMentionTokens,
   canonicalizeStoryboardReferences,
   compileStoryboardImagePrompt,
   composeStoryboardImagePrompt,
@@ -28,14 +30,31 @@ describe("asset mention helpers", () => {
     });
   });
 
-  it("resolves legacy name mentions and derived asset mentions through the catalog", () => {
-    expect(parseAssetMentions("@[asset:病房] 内 @[asset:林晚·染血]", catalog)).toEqual({
+  it("resolves derived asset id mentions through the catalog", () => {
+    expect(parseAssetMentions("@[asset:ast_room] 内 @[asset:dst_blood]", catalog)).toEqual({
       refs: [
         { assetId: "ast_room", assetKind: "asset" },
         { assetId: "dst_blood", assetKind: "derived_asset" },
       ],
       unresolved: [],
     });
+  });
+
+  it("parse and render resolve id tokens only; a renamed asset still renders its new name", () => {
+    expect(parseAssetMentions("@[asset:病房] 内 @[asset:林晚·染血]", catalog)).toEqual({
+      refs: [],
+      unresolved: ["病房", "林晚·染血"],
+    });
+    expect(renderAssetMentionParts("@[asset:病房]", catalog)).toEqual([
+      { type: "text", text: "病房" },
+    ]);
+    expect(resolveAssetLabel("病房", undefined, catalog)).toBeUndefined();
+    const renamed = [
+      { assetId: "ast_room", assetKind: "asset" as const, name: "新病房", type: "scene" },
+    ];
+    expect(renderAssetMentionParts("@[asset:ast_room]", renamed)).toEqual([
+      { type: "mention", text: "新病房", assetId: "ast_room", assetKind: "asset" },
+    ]);
   });
 
   it("reports unresolved mention tokens without inventing refs", () => {
@@ -78,7 +97,7 @@ describe("asset mention helpers", () => {
       {
         assetIds: ["ast_room"],
         relatedAssetIds: ["ast_role"],
-        visualPrompt: "@[asset:林晚·染血]",
+        visualPrompt: "@[asset:dst_blood]",
       },
       catalog,
     );
@@ -197,5 +216,67 @@ describe("composeStoryboardImagePrompt（Qwen-Image 2.1 合成档）", () => {
     expect(prompt).toContain("出租车后座");
     expect(prompt).not.toContain("close_up");
     expect(prompt).not.toContain("→");
+  });
+});
+
+describe("asset mention storage projection", () => {
+  const twins = [
+    { assetId: "ast_a1", assetKind: "asset" as const, name: "林晚", type: "character" },
+    { assetId: "ast_a2", assetKind: "asset" as const, name: "林晚", type: "character" },
+    { assetId: "ast_room", assetKind: "asset" as const, name: "病房", type: "scene" },
+    { assetId: "ast_odd", assetKind: "asset" as const, name: "a]b", type: "prop" },
+  ];
+
+  it("canonicalize converts unique names, pinned names and preferred ids to ids and reports ambiguous/unresolved", () => {
+    const result = canonicalizeAssetMentionTokens(
+      "@[asset:病房] 内 @[asset:林晚] 遇见 @[asset:林晚] 与 @[asset:ast_room] 和 @[asset:缺失] @[asset:缺失]",
+      twins,
+    );
+    expect(result.text).toBe(
+      "@[asset:ast_room] 内 @[asset:林晚] 遇见 @[asset:林晚] 与 @[asset:ast_room] 和 @[asset:缺失] @[asset:缺失]",
+    );
+    expect(result.changed).toBe(true);
+    expect(result.ambiguous).toEqual(["林晚"]);
+    expect(result.unresolved).toEqual(["缺失"]);
+
+    const pinned = canonicalizeAssetMentionTokens("@[asset:林晚]", twins, {
+      pinned: new Map([["林晚", "ast_a2"]]),
+    });
+    expect(pinned).toEqual({
+      text: "@[asset:ast_a2]",
+      changed: true,
+      unresolved: [],
+      ambiguous: [],
+    });
+
+    const preferred = canonicalizeAssetMentionTokens("@[asset:林晚]", twins, {
+      preferredIds: new Set(["ast_a1", "ast_room"]),
+    });
+    expect(preferred.text).toBe("@[asset:ast_a1]");
+    const bothPreferred = canonicalizeAssetMentionTokens("@[asset:林晚]", twins, {
+      preferredIds: new Set(["ast_a1", "ast_a2"]),
+    });
+    expect(bothPreferred.ambiguous).toEqual(["林晚"]);
+    expect(bothPreferred.changed).toBe(false);
+
+    const stalePin = canonicalizeAssetMentionTokens("@[asset:林晚]", twins, {
+      pinned: new Map([["林晚", "ast_gone"]]),
+    });
+    expect(stalePin.ambiguous).toEqual(["林晚"]);
+
+    expect(canonicalizeAssetMentionTokens(result.text, twins).changed).toBe(false);
+    expect(canonicalizeAssetMentionTokens("no mention here", twins)).toEqual({
+      text: "no mention here",
+      changed: false,
+      unresolved: [],
+      ambiguous: [],
+    });
+  });
+
+  it("editor text shows unique names only, and round-trips back to ids", () => {
+    const stored = "@[asset:ast_room] @[asset:ast_a1] @[asset:ast_odd] @[asset:ghost]";
+    const editor = assetMentionTextForEditor(stored, twins);
+    expect(editor).toBe("@[asset:病房] @[asset:ast_a1] @[asset:ast_odd] @[asset:ghost]");
+    expect(canonicalizeAssetMentionTokens(editor, twins).text).toBe(stored);
   });
 });

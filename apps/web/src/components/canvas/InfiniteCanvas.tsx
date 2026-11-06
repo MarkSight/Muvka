@@ -35,6 +35,7 @@ import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCand
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { PromptSlotEditor } from "@/components/PromptSlotEditor";
+import { StateChip } from "@/components/StateChip";
 import { useAgentConversations } from "@/components/agent/useAgentConversations";
 import { api, requestJson } from "@/lib/api";
 import {
@@ -64,6 +65,7 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
+import { CanvasNotesSchema, canvasNotePositionKey } from "@muvka/shared";
 import type { AssetMentionCatalogItem } from "@muvka/shared/assetMentions";
 import { isActiveGenerationState } from "@muvka/shared/enums";
 import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@muvka/shared/projectOptions";
@@ -90,15 +92,18 @@ import {
 } from "lucide-react";
 // biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CanvasArrangeMenu } from "./CanvasArrangeMenu";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
-import { CanvasCandidateDetails } from "./CanvasCandidateDetails";
+import {
+  CanvasCandidateDetails,
+  buildMarkEditForm,
+  refineEditCandidate,
+} from "./CanvasCandidateDetails";
 import {
   type CanvasCardData,
   buildCanvasMentionCatalog,
   canvasCardDisplayText,
-  canvasEditorTextToPrompt,
   canvasMediaFrameClass,
-  canvasPromptToEditorText,
   canvasStructuredPromptView,
   findUnresolvedMentionIds,
   mergeCanvasMentionCatalogs,
@@ -106,14 +111,18 @@ import {
 import { CanvasConnectPicker } from "./CanvasConnectPicker";
 import { CanvasGenerationControls } from "./CanvasGenerationControls";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel";
+import { CanvasNoteCard } from "./CanvasNoteCard";
+import { CanvasPasteTypePicker, type PasteAssetType } from "./CanvasPasteTypePicker";
 import { CanvasShortcutOverlay } from "./CanvasShortcutOverlay";
 import { CanvasSnapGuides } from "./CanvasSnapGuides";
 import { CanvasToolbar } from "./CanvasToolbar";
 import { CanvasWaterfallView } from "./CanvasWaterfallView";
 import { nextCandidateId } from "./canvasCandidateCycle";
+import { classifyClipboardPayload, pastePlacement } from "./canvasClipboard";
 import { CanvasCheckpointSaver, CanvasCommandStack } from "./canvasCommandStack";
 import { type ConnectReasonKey, invalidConnectReason } from "./canvasConnectReason";
 import {
+  CANVAS_NODE_BASE_WIDTH,
   type CanvasCreateNodeKind,
   type CanvasNodeKind,
   canvasEdgePath,
@@ -128,6 +137,7 @@ import { type CanvasDirection, findNearestInDirection } from "./canvasKeyboardNa
 import { createLayoutWriter } from "./canvasLayoutPersistence";
 import { resolveLodTier } from "./canvasLod";
 import { pruneRatios } from "./canvasMediaRatio";
+import { type CanvasSearchResult, searchCanvasNodes } from "./canvasNodeSearch";
 import {
   type CanvasPointerSample,
   type DisposeCanvasPointerSession,
@@ -135,6 +145,7 @@ import {
 } from "./canvasPointerSession";
 import { resolveRegenerateFlow } from "./canvasRegenerateGate";
 import { relationHighlight } from "./canvasRelationHighlight";
+import { type ArrangeItem, type ArrangeOp, arrangeSelection } from "./canvasSelectionArrange";
 import {
   type NodeBounds,
   type SnapGuide,
@@ -151,7 +162,14 @@ import {
   projectWaterfallItems,
 } from "./canvasViewModel";
 import { type CanvasViewPrefs, DEFAULT_VIEW_PREFS, parseViewPrefs } from "./canvasViewPreferences";
-import { bindCanvasWheel, fitCanvasBounds, wheelZoomFactor, zoomCanvasAt } from "./canvasViewport";
+import {
+  bindCanvasWheel,
+  centerCanvasOn,
+  fitCanvasBounds,
+  wheelZoomFactor,
+  zoomCanvasAt,
+} from "./canvasViewport";
+import { focusScaleFor, interpolateView, nodesOutOfView } from "./canvasViewportFocus";
 import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 
 type NodeKind = CanvasNodeKind;
@@ -330,6 +348,13 @@ function nodePreviewRatio(node: CanvasNode, projectRatio: string): string {
 
 /** 节点的画布几何（含端口中线），单位 px；`nodePreviewRatio` 决定宽高比。 */
 function nodeDimensions(node: CanvasNode, projectRatio: string) {
+  if (node.kind === "note") {
+    return {
+      width: CANVAS_NODE_BASE_WIDTH,
+      mediaHeight: 0,
+      height: 100,
+    };
+  }
   return canvasNodeDimensions({
     previewRatio: nodePreviewRatio(node, projectRatio),
     projectRatio,
@@ -627,6 +652,7 @@ export function InfiniteCanvas({
           viewport?: ViewState;
           view?: unknown;
           mediaRatios?: Record<string, number>;
+          notes?: unknown;
         };
       }>(`/api/projects/${projectId}/canvas/${episodeId}`),
   });
@@ -779,6 +805,29 @@ export function InfiniteCanvas({
       });
     }
 
+    const notesParsed = CanvasNotesSchema.safeParse(layoutQ.data?.layout?.notes);
+    if (
+      !notesParsed.success &&
+      layoutQ.data?.layout?.notes !== undefined &&
+      layoutQ.data?.layout?.notes !== null
+    ) {
+      console.warn("failed to parse canvas notes", notesParsed.error);
+    }
+    const parsedNotes = notesParsed.success ? notesParsed.data : [];
+    for (const n of parsedNotes) {
+      nodes.push({
+        id: canvasNotePositionKey(n.id),
+        kind: "note",
+        refId: n.id,
+        title: n.text,
+        name: n.text,
+        prompt: n.text,
+        state: "ready",
+        media: { kind: "image", src: null },
+        createdAt: n.createdAt,
+      });
+    }
+
     const edges: Edge[] = [];
     const ids = new Set(nodes.map((n) => n.id));
     for (const l of storyboards.data?.storyboardAssets ?? []) {
@@ -824,7 +873,14 @@ export function InfiniteCanvas({
     }
 
     return { nodes, edges };
-  }, [assetsQ.data, storyboards.data, tracksQ.data, mentionCatalog, t]);
+  }, [
+    assetsQ.data,
+    storyboards.data,
+    tracksQ.data,
+    layoutQ.data?.layout?.notes,
+    mentionCatalog,
+    t,
+  ]);
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
   /** 自动布局算出的位置；用户拖过的节点由 `overrides` 覆盖，再存到服务端后由 `saved` 接管。 */
@@ -1207,14 +1263,22 @@ export function InfiniteCanvas({
   };
 
   /** 记录一帧「视口变化」并持久化（缩放按钮、fitView 等离散操作走这里）。 */
-  const setAndPersistView = (next: ViewState) => {
-    const state = recordLocalState(localState(), localState({ ...saved, ...overrides }, next));
-    persist(state);
-  };
+  const setAndPersistView = useCallback(
+    (next: ViewState) => {
+      const state = recordLocalState(localState(), localState({ ...saved, ...overrides }, next));
+      persist(state);
+    },
+    [recordLocalState, localState, saved, overrides, persist],
+  );
 
   /** 空白处按下：左键平移画布；Shift+左键改画框选，判据是位移是否超过点击阈值。 */
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !e.isPrimary) return;
+    if (transitionRafRef.current) {
+      cancelAnimationFrame(transitionRafRef.current);
+      transitionRafRef.current = null;
+      setAndPersistView(viewRef.current);
+    }
     setCreateMenu(null);
     setContextMenu(null);
     // Shift+拖拽画框选，不平移。
@@ -1291,16 +1355,19 @@ export function InfiniteCanvas({
   };
 
   /** 节点的包围盒（位置 + 当前比例下的几何），供吸附与命中判断使用，单位 px。 */
-  const boundsAt = (node: CanvasNode, position: XY): NodeBounds => {
-    const dimensions = nodeDimensions(node, ratio);
-    return {
-      id: node.id,
-      x: position.x,
-      y: position.y,
-      width: dimensions.width,
-      height: dimensions.height,
-    };
-  };
+  const boundsAt = useCallback(
+    (node: CanvasNode, position: XY): NodeBounds => {
+      const dimensions = nodeDimensions(node, ratio);
+      return {
+        id: node.id,
+        x: position.x,
+        y: position.y,
+        width: dimensions.width,
+        height: dimensions.height,
+      };
+    },
+    [ratio],
+  );
 
   /**
    * 节点按下：超过 `NODE_CLICK_MOVE_THRESHOLD` 才算拖拽，否则在 pointerup 时按点击处理。
@@ -1525,6 +1592,10 @@ export function InfiniteCanvas({
   /** 滚轮缩放处理放在 ref 里：`bindCanvasWheel` 只在视图模式变化时重挂监听，回调总能读到最新实现。 */
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {});
   wheelHandlerRef.current = (event) => {
+    if (transitionRafRef.current) {
+      cancelAnimationFrame(transitionRafRef.current);
+      transitionRafRef.current = null;
+    }
     const rect = surfaceRef.current?.getBoundingClientRect();
     if (!rect) return;
     setContextMenu(null);
@@ -1572,15 +1643,362 @@ export function InfiniteCanvas({
     persist(state);
   };
 
-  // ── 动作：画布上全部 mutation 的 owner ────────────────────────────────────────────
-  /** 业务写入成功后的统一失效：三个画布查询 + 任务提交查询（含任务列表）。 */
+  /** 选区排列（D-1105）：只改变选中节点的位置，作为单步本地撤销并持久化。 */
+  const arrangeSelected = useCallback(
+    (op: ArrangeOp) => {
+      const selectedNodes = selectedList
+        .map((id) => nodeById.get(id))
+        .filter((n): n is CanvasNode => Boolean(n));
+      if (selectedNodes.length === 0) return;
+      const items: ArrangeItem[] = selectedNodes.map((n) => {
+        const b = boundsAt(n, posOf(n.id));
+        return { id: n.id, x: b.x, y: b.y, w: b.width, h: b.height };
+      });
+      const result = arrangeSelection(items, op);
+      if (!result || Object.keys(result).length === 0) return;
+      const nextOverrides = { ...overrides, ...result };
+      setOverrides(nextOverrides);
+      const before = localState();
+      const after = localState({ ...saved, ...nextOverrides });
+      recordLocalState(before, after);
+      persist(after);
+    },
+    [
+      selectedList,
+      nodeById,
+      boundsAt,
+      posOf,
+      overrides,
+      localState,
+      saved,
+      recordLocalState,
+      persist,
+    ],
+  );
+
+  /** 业务写入成功后的统一失效：三个画布查询 + 任务提交查询（含任务列表与布局备注）。 */
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-tracks", projectId, episodeId] });
+    queryClient.invalidateQueries({ queryKey: ["canvas-layout", projectId, episodeId] });
     invalidateTaskSubmissionQueries(queryClient, projectId);
   }, [projectId, episodeId, queryClient]);
 
+  // ── 视口平滑过渡与「返回节点」（D-1107） ──────────────────────────────────────────
+  const transitionRafRef = useRef<number | null>(null);
+
+  const animateViewTo = useCallback(
+    (target: ViewState) => {
+      if (transitionRafRef.current) {
+        cancelAnimationFrame(transitionRafRef.current);
+        transitionRafRef.current = null;
+      }
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (prefersReducedMotion) {
+        setAndPersistView(target);
+        return;
+      }
+
+      const start = { ...viewRef.current };
+      const startTime = performance.now();
+      const duration = 250;
+
+      const step = (now: number) => {
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / duration);
+        const tVal = progress < 0.5 ? 2 * progress * progress : -1 + (4 - 2 * progress) * progress;
+        const current = interpolateView(start, target, tVal);
+        viewRef.current = current;
+        if (transformRef.current) {
+          transformRef.current.style.transform = `translate(${current.x}px, ${current.y}px) scale(${current.scale})`;
+        }
+        if (progress < 1) {
+          transitionRafRef.current = requestAnimationFrame(step);
+        } else {
+          transitionRafRef.current = null;
+          setAndPersistView(target);
+        }
+      };
+      transitionRafRef.current = requestAnimationFrame(step);
+    },
+    [setAndPersistView],
+  );
+
+  const [isOutOfView, setIsOutOfView] = useState(false);
+
+  const checkNodesOutOfView = useCallback(() => {
+    if (viewPrefs.mode !== "graph" || graphNodes.length === 0) {
+      setIsOutOfView(false);
+      return;
+    }
+    const bounds = graphNodes.map((n) => boundsAt(n, posOf(n.id)));
+    const surface = {
+      width: surfaceRef.current?.clientWidth ?? 800,
+      height: surfaceRef.current?.clientHeight ?? 600,
+    };
+    setIsOutOfView(nodesOutOfView(bounds, viewRef.current, surface));
+  }, [viewPrefs.mode, graphNodes, boundsAt, posOf]);
+
+  useEffect(() => {
+    checkNodesOutOfView();
+  }, [checkNodesOutOfView]);
+
+  const onBackToNodes = useCallback(() => {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    if (!rect || graphNodes.length === 0) return;
+    const target = fitCanvasBounds(
+      graphNodes.map((n) => boundsAt(n, posOf(n.id))),
+      rect.width,
+      rect.height,
+    );
+    animateViewTo(target);
+  }, [graphNodes, boundsAt, posOf, animateViewTo]);
+
+  // ── 节点搜索定位（D-1106） ────────────────────────────────────────────────────────
+  const kindLabel = useCallback(
+    (k: CanvasNodeKind) => {
+      const map: Record<CanvasNodeKind, string> = {
+        asset: t.canvasKindAsset,
+        derived: t.canvasKindDerived,
+        storyboard: t.canvasKindStoryboard,
+        track: t.canvasKindTrack,
+        resource: t.canvasKindResource,
+        operation: t.canvasKindOperation,
+        gate: t.canvasKindGate,
+        group: t.canvasKindGroup,
+        note: t.canvasKindNote,
+      };
+      return map[k] ?? k;
+    },
+    [t],
+  );
+
+  const searchResults = useMemo(() => {
+    if (viewPrefs.mode !== "graph" || !keyword.trim()) return [];
+    return searchCanvasNodes(graphNodes, keyword, kindLabel, (id) =>
+      nodeById.get(id)?.kind === "note" ? nodeById.get(id)?.prompt : undefined,
+    );
+  }, [viewPrefs.mode, keyword, graphNodes, kindLabel, nodeById]);
+
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const focusTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const onSelectSearchResult = useCallback(
+    (result: CanvasSearchResult) => {
+      const node = nodeById.get(result.nodeId);
+      if (!node) return;
+      setSelected(new Set([result.nodeId]));
+      const b = boundsAt(node, posOf(node.id));
+      const surface = {
+        width: surfaceRef.current?.clientWidth ?? 800,
+        height: surfaceRef.current?.clientHeight ?? 600,
+      };
+      const targetScale = focusScaleFor(viewRef.current.scale);
+      const targetView = centerCanvasOn(b, surface, targetScale);
+
+      const before = localState();
+      const after = { ...before, selected: [result.nodeId], viewport: targetView };
+      recordLocalState(before, after);
+
+      animateViewTo(targetView);
+
+      setFocusedNodeId(result.nodeId);
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = setTimeout(() => {
+        setFocusedNodeId(null);
+      }, 1200);
+
+      setKeyword("");
+    },
+    [nodeById, boundsAt, posOf, localState, recordLocalState, animateViewTo],
+  );
+
+  // ── 画布粘贴与拖放分发（D-1104 / D-1101） ─────────────────────────────────────────
+  const [pastePickerState, setPastePickerState] = useState<{
+    anchor: XY;
+    items: { file: File; pos: XY }[];
+  } | null>(null);
+  const [uploadingPlaceholders, setUploadingPlaceholders] = useState<
+    { id: string; x: number; y: number; name: string }[]
+  >([]);
+  const lastPointerWorldRef = useRef<XY>({ x: 100, y: 100 });
+
+  const executeMediaUploads = useCallback(
+    async (items: { file: File; pos: XY }[], assetType?: PasteAssetType) => {
+      for (const item of items) {
+        const placeholderId = `uploading:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+        setUploadingPlaceholders((prev) => [
+          ...prev,
+          { id: placeholderId, x: item.pos.x, y: item.pos.y, name: item.file.name },
+        ]);
+        try {
+          const form = new FormData();
+          form.set("episodeId", episodeId);
+          form.set("file", item.file);
+          form.set("x", String(Math.round(item.pos.x)));
+          form.set("y", String(Math.round(item.pos.y)));
+          if (assetType) form.set("assetType", assetType);
+          const baseName = item.file.name.replace(/\.[^/.]+$/, "");
+          form.set("baseName", baseName);
+
+          const res = await fetch(`/api/projects/${projectId}/canvas/paste`, {
+            method: "POST",
+            body: form,
+          });
+          if (!res.ok) {
+            const data = (await res.json().catch(() => ({}))) as { error?: string };
+            const errorReason =
+              data.error === "unsupported_mime" ? t.canvasPasteUnsupported : t.canvasPasteFailed;
+            useFeedbackStore.getState().notify({
+              tone: "error",
+              message: errorReason,
+              mergeKey: "canvas-paste",
+            });
+          } else {
+            invalidate();
+          }
+        } catch {
+          useFeedbackStore.getState().notify({
+            tone: "error",
+            message: t.canvasPasteFailed,
+            mergeKey: "canvas-paste",
+          });
+        } finally {
+          setUploadingPlaceholders((prev) => prev.filter((p) => p.id !== placeholderId));
+        }
+      }
+    },
+    [projectId, episodeId, invalidate, t],
+  );
+
+  const handleDropOrPaste = useCallback(
+    async (dataTransfer: DataTransfer | null, clientPos?: XY) => {
+      const files: File[] = [];
+      if (dataTransfer?.files) {
+        for (let i = 0; i < dataTransfer.files.length; i++) {
+          const f = dataTransfer.files.item(i);
+          if (f) files.push(f);
+        }
+      }
+      const text = dataTransfer?.getData("text/plain") ?? null;
+      const fileMetas = files.map((f, i) => ({
+        index: i,
+        name: f.name,
+        type: f.type,
+        size: f.size,
+      }));
+
+      const { actions, rejections } = classifyClipboardPayload({ files: fileMetas, text });
+
+      if (rejections.length > 0) {
+        const rejectionMessages: string[] = [];
+        for (const r of rejections) {
+          if (r.kind === "too_many_files") {
+            rejectionMessages.push(
+              interpolateMessage(t.canvasPasteTooMany, { limit: String(r.limit) }),
+            );
+          } else if (r.kind === "file_too_large") {
+            rejectionMessages.push(
+              interpolateMessage(t.canvasPasteTooLarge, {
+                limit: `${Math.round(r.limitBytes / (1024 * 1024))}MB`,
+              }),
+            );
+          } else if (r.kind === "unsupported_type") {
+            rejectionMessages.push(t.canvasPasteUnsupported);
+          } else if (r.kind === "note_too_long") {
+            rejectionMessages.push(
+              interpolateMessage(t.canvasNoteTooLong, { limit: String(r.limitChars) }),
+            );
+          }
+        }
+        if (rejectionMessages.length > 0) {
+          useFeedbackStore.getState().notify({
+            tone: "error",
+            message: [...new Set(rejectionMessages)].join("；"),
+            mergeKey: "canvas-paste",
+          });
+        }
+      }
+
+      if (actions.length === 0) return;
+
+      const worldPos = clientPos
+        ? screenToWorld(clientPos.x, clientPos.y)
+        : lastPointerWorldRef.current;
+      const sizes = actions.map(() => ({ w: CANVAS_NODE_BASE_WIDTH, h: 100 }));
+      const positions = pastePlacement(worldPos, sizes);
+
+      const imageItems: { file: File; pos: XY }[] = [];
+      const nonImageItems: { file: File; pos: XY }[] = [];
+
+      for (let i = 0; i < actions.length; i++) {
+        const action = actions[i];
+        const pos = positions[i];
+        if (!action || !pos) continue;
+        if (action.kind === "note") {
+          try {
+            await api(`/api/projects/${projectId}/canvas/${episodeId}/notes`, {
+              method: "POST",
+              json: { text: action.text, position: pos },
+            });
+            invalidate();
+          } catch {
+            useFeedbackStore.getState().notify({
+              tone: "error",
+              message: t.canvasPasteFailed,
+              mergeKey: "canvas-paste",
+            });
+          }
+        } else if (action.kind === "media") {
+          const file = files[action.fileIndex];
+          if (file) {
+            if (action.mediaKind === "image") {
+              imageItems.push({ file, pos });
+            } else {
+              nonImageItems.push({ file, pos });
+            }
+          }
+        }
+      }
+
+      if (nonImageItems.length > 0) {
+        void executeMediaUploads(nonImageItems);
+      }
+
+      if (imageItems.length > 0) {
+        const anchorScreen = clientPos ?? {
+          x: worldPos.x * viewRef.current.scale + viewRef.current.x,
+          y: worldPos.y * viewRef.current.scale + viewRef.current.y,
+        };
+        setPastePickerState({ anchor: anchorScreen, items: imageItems });
+      }
+    },
+    [screenToWorld, projectId, episodeId, invalidate, executeMediaUploads, t],
+  );
+
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        target?.isContentEditable ||
+        target?.closest("input, textarea, [contenteditable='true']")
+      ) {
+        return;
+      }
+      e.preventDefault();
+      void handleDropOrPaste(e.clipboardData);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [handleDropOrPaste]);
+
+  // ── 动作：画布上全部 mutation 的 owner ────────────────────────────────────────────
   /** 保存检查器编辑：按节点类型 PATCH 对应的业务行；分镜只写 `visualPrompt`，轨道只写 `prompt`。 */
   const savePrompt = useMutation({
     mutationFn: (input: { node: CanvasNode; prompt: string; name: string }) => {
@@ -1836,20 +2254,20 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
-  /** 指令改图（图生图）：只对已有图片产物的资产/衍生/分镜开放，模型取该节点选的生成模型。 */
+  /**
+   * 指令改图：投给选中候选的精修路由（标记重绘、无标记文件），模型取该节点选的生成模型。
+   * 入队即返回，不改节点状态；进行中由任务列表投影，成品作为新候选出现。
+   */
   const editImage = useMutation({
-    mutationFn: (input: { kind: NodeKind; id: string; instruction: string }) =>
-      api(`/api/projects/${projectId}/canvas/edit`, {
+    mutationFn: (input: { kind: NodeKind; id: string; candidateId: string; instruction: string }) =>
+      api(`/api/projects/${projectId}/media-candidates/${input.candidateId}/refine`, {
         method: "POST",
-        json: {
-          kind: input.kind,
-          id: input.id,
-          instruction: input.instruction,
-          model:
-            nodeModels[
-              `${input.kind === "asset" ? "as" : input.kind === "derived" ? "da" : "sb"}:${input.id}`
-            ] ?? null,
-        },
+        body: buildMarkEditForm(
+          input.instruction,
+          nodeModels[
+            `${input.kind === "asset" ? "as" : input.kind === "derived" ? "da" : "sb"}:${input.id}`
+          ] ?? null,
+        ),
       }),
     onSuccess: invalidate,
   });
@@ -2043,11 +2461,18 @@ export function InfiniteCanvas({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) {
         const node = nodeById.get(id);
-        if (node)
-          await api(`/api/projects/${projectId}/canvas/node`, {
-            method: "DELETE",
-            json: { kind: node.kind, id: node.refId },
-          });
+        if (node) {
+          if (node.kind === "note") {
+            await api(`/api/projects/${projectId}/canvas/${episodeId}/notes/${node.refId}`, {
+              method: "DELETE",
+            });
+          } else {
+            await api(`/api/projects/${projectId}/canvas/node`, {
+              method: "DELETE",
+              json: { kind: node.kind, id: node.refId },
+            });
+          }
+        }
       }
     },
     onSuccess: () => {
@@ -2066,10 +2491,13 @@ export function InfiniteCanvas({
   /** 删除入口（工具栏/右键/Delete 键共用）：先确认，再逐个删。 */
   const removeSelected = useCallback(async () => {
     if (selected.size === 0) return;
+    const isSingleNote = selected.size === 1 && soleNode?.kind === "note";
     if (
       !(await confirm({
-        title: t.deleteCanvasNodesTitle,
-        message: `${t.deleteCanvasNodesBody}\n${t.selectedCount}: ${selected.size}`,
+        title: isSingleNote ? t.delete : t.deleteCanvasNodesTitle,
+        message: isSingleNote
+          ? t.canvasNoteDeleteConfirm
+          : `${t.deleteCanvasNodesBody}\n${t.selectedCount}: ${selected.size}`,
         confirmLabel: t.delete,
         destructive: true,
       }))
@@ -2078,11 +2506,13 @@ export function InfiniteCanvas({
     deleteNodes.mutate([...selected]);
   }, [
     selected,
+    soleNode,
     confirm,
     deleteNodes,
     t.delete,
     t.deleteCanvasNodesBody,
     t.deleteCanvasNodesTitle,
+    t.canvasNoteDeleteConfirm,
     t.selectedCount,
   ]);
 
@@ -2561,6 +2991,13 @@ export function InfiniteCanvas({
             )}
             {selectedGenerateState.label}
           </button>
+          {viewPrefs.mode === "graph" && (
+            <CanvasArrangeMenu
+              selectedCount={selected.size}
+              onArrange={arrangeSelected}
+              disabled={busy}
+            />
+          )}
           <button
             type="button"
             className="btn-ghost btn-sm bg-panel"
@@ -2618,6 +3055,8 @@ export function InfiniteCanvas({
         onKindsChange={setFilterKinds}
         keyword={keyword}
         onKeywordChange={setKeyword}
+        searchResults={searchResults}
+        onSelectSearchResult={onSelectSearchResult}
         density={viewPrefs.density}
         onDensityChange={setDensity}
         graphLayoutMode={layoutMode}
@@ -2646,6 +3085,17 @@ export function InfiniteCanvas({
                 className="h-full w-full touch-none cursor-grab overscroll-none active:cursor-grabbing"
                 data-testid="canvas-surface"
                 onPointerDown={startPan}
+                onPointerMove={(e) => {
+                  lastPointerWorldRef.current = screenToWorld(e.clientX, e.clientY);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "copy";
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleDropOrPaste(e.dataTransfer, { x: e.clientX, y: e.clientY });
+                }}
                 onContextMenu={(event) => {
                   if (
                     (event.target as Element).closest("input, textarea, [contenteditable='true']")
@@ -2768,6 +3218,47 @@ export function InfiniteCanvas({
                   {graphNodes.map((node) => {
                     const p = posOf(node.id);
                     const isSel = selected.has(node.id);
+                    const isFocused = focusedNodeId === node.id;
+                    if (node.kind === "note") {
+                      return (
+                        <div key={node.id} className="absolute" style={{ left: p.x, top: p.y }}>
+                          {isFocused && (
+                            <div
+                              data-testid="canvas-node-focus-ring"
+                              className="pointer-events-none absolute -inset-1 rounded-xl ring-2 ring-accent animate-pulse"
+                            />
+                          )}
+                          <CanvasNoteCard
+                            id={node.id}
+                            noteId={node.refId}
+                            text={node.prompt}
+                            selected={isSel}
+                            onSelect={(mods) => {
+                              setSelected((prev) => {
+                                const next =
+                                  mods.shiftKey || mods.metaKey || mods.ctrlKey
+                                    ? new Set(prev)
+                                    : new Set<string>();
+                                if (next.has(node.id)) next.delete(node.id);
+                                else next.add(node.id);
+                                return next;
+                              });
+                            }}
+                            onUpdateText={async (newText) => {
+                              await api(
+                                `/api/projects/${projectId}/canvas/${episodeId}/notes/${node.refId}`,
+                                {
+                                  method: "PATCH",
+                                  json: { text: newText },
+                                },
+                              );
+                              invalidate();
+                            }}
+                            onPointerDown={(event) => startDrag(event, node.id)}
+                          />
+                        </div>
+                      );
+                    }
                     const isRelated =
                       graphHighlight.upstream.has(node.id) ||
                       graphHighlight.downstream.has(node.id);
@@ -2821,6 +3312,12 @@ export function InfiniteCanvas({
                           setHoveredId((current) => (current === node.id ? null : current))
                         }
                       >
+                        {isFocused && (
+                          <div
+                            data-testid="canvas-node-focus-ring"
+                            className="pointer-events-none absolute -inset-1 rounded-xl ring-2 ring-accent animate-pulse"
+                          />
+                        )}
                         {ports.input && (
                           <button
                             type="button"
@@ -2976,8 +3473,56 @@ export function InfiniteCanvas({
                       </div>
                     );
                   })}
+
+                  {/* 粘贴/拖放媒体上传占位卡（D-1104） */}
+                  {uploadingPlaceholders.map((p) => (
+                    <div
+                      key={p.id}
+                      data-testid="canvas-paste-uploading"
+                      className="absolute select-none rounded-xl border border-line bg-raised p-4 flex flex-col items-center justify-center gap-2"
+                      style={{
+                        left: p.x,
+                        top: p.y,
+                        width: CANVAS_NODE_BASE_WIDTH,
+                        minHeight: 120,
+                      }}
+                    >
+                      <StateChip state="running" showSpinner />
+                      <span className="truncate max-w-full text-11 text-fg font-medium">
+                        {p.name}
+                      </span>
+                      <span className="text-10 text-fg-subtle">{t.canvasPasteUploading}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
+
+              {/* 返回节点浮动按钮（D-1107） */}
+              {isOutOfView && (
+                <div className="absolute bottom-6 left-1/2 z-20 -translate-x-1/2">
+                  <button
+                    type="button"
+                    data-testid="canvas-back-to-nodes"
+                    className="btn btn-secondary shadow-menu animate-in fade-in zoom-in-95"
+                    onClick={onBackToNodes}
+                  >
+                    {t.canvasBackToNodes}
+                  </button>
+                </div>
+              )}
+
+              {/* 粘贴图片资产类型选择轻浮层（D-1104） */}
+              {pastePickerState && (
+                <CanvasPasteTypePicker
+                  anchor={pastePickerState.anchor}
+                  onSelect={(assetType) => {
+                    const items = pastePickerState.items;
+                    setPastePickerState(null);
+                    void executeMediaUploads(items, assetType);
+                  }}
+                  onCancel={() => setPastePickerState(null)}
+                />
+              )}
 
               {createMenu && nodeById.has(createMenu.sourceId) && (
                 <ConnectedNodeMenu
@@ -3236,8 +3781,13 @@ export function InfiniteCanvas({
                   ratio: nodePreviewRatio(soleNode, ratio),
                 })
               }
-              onEdit={(instruction) =>
-                editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
+              onEdit={(instruction, candidateId) =>
+                editImage.mutate({
+                  kind: soleNode.kind,
+                  id: soleNode.refId,
+                  candidateId,
+                  instruction,
+                })
               }
               onSelectCandidate={(candidateId) => {
                 if (soleNode.kind === "track") {
@@ -3423,7 +3973,7 @@ function Inspector({
   onSave: (prompt: string, name: string) => Promise<void>;
   onPreview: () => void;
   onGenerateAudio: () => void;
-  onEdit: (instruction: string) => void;
+  onEdit: (instruction: string, candidateId: string) => void;
   onSelectCandidate: (candidateId: string) => void;
   /** 本集 + 跨集补查的资产目录：编辑框把 id 标记显示成资产名（存储原文不变）。 */
   mentionCatalog: AssetMentionCatalogItem[];
@@ -3462,7 +4012,13 @@ function Inspector({
   };
   const [instruction, setInstruction] = useState("");
   const editorCatalog = useMemo(
-    () => mentionCatalog.map((item) => ({ id: item.assetId, type: item.type, name: item.name })),
+    () =>
+      mentionCatalog.map((item) => ({
+        id: item.assetId,
+        type: item.type,
+        name: item.name,
+        assetKind: item.assetKind,
+      })),
     [mentionCatalog],
   );
   const structuredView = canvasStructuredPromptView(prompt, mentionCatalog, t);
@@ -3473,6 +4029,8 @@ function Inspector({
     (node.kind === "asset" || node.kind === "derived" || node.kind === "storyboard") &&
     node.media.kind === "image" &&
     !!node.media.src;
+  // 精修路由按候选取来源：没有选中候选时入口保留但禁用。
+  const editSource = refineEditCandidate(node.candidates);
   const generateLabel =
     node.kind === "track" ? t.generateVideo : node.media.src ? t.repaint : t.generateImage;
   const generateState = taskButtonState({
@@ -3487,7 +4045,7 @@ function Inspector({
     activeLabel: t.generating,
     active: generationActive,
     submitting: editSubmitting,
-    disabled: busy || !instruction.trim(),
+    disabled: busy || !instruction.trim() || !editSource,
   });
   const promptState = taskButtonState({
     label: promptButtonLabel(t, Boolean(prompt.trim())),
@@ -3594,8 +4152,8 @@ function Inspector({
           className={`input min-h-24 w-full resize-y font-mono ${
             node.kind === "asset" || node.kind === "derived" ? "text-10" : "text-11"
           }`}
-          value={canvasPromptToEditorText(prompt, mentionCatalog)}
-          onChange={(edited) => setPrompt(canvasEditorTextToPrompt(edited, prompt, mentionCatalog))}
+          value={prompt}
+          onChange={setPrompt}
           catalog={editorCatalog}
         />
       </div>
@@ -3641,7 +4199,8 @@ function Inspector({
             className="btn btn-secondary w-full justify-center text-12"
             disabled={editState.disabled}
             onClick={() => {
-              onEdit(instruction.trim());
+              if (!editSource) return;
+              onEdit(instruction.trim(), editSource.id);
               setInstruction("");
             }}
           >
@@ -3757,6 +4316,7 @@ function Inspector({
       {node.kind === "storyboard" && (node.audioCandidates ?? []).length > 0 && (
         <MediaCandidateStrip
           projectId={projectId}
+          storyboardId={node.refId}
           candidates={node.audioCandidates ?? []}
           kind="audio"
           ratio={ratio}

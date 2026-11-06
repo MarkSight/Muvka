@@ -10,13 +10,14 @@
 import { DIAGNOSTIC_CODES, diagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { I18nProvider } from "@/lib/i18n/provider";
-import { render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TaskFailureDetails,
   TaskMetadata,
+  TaskRemoteRecoverySection,
   failureFirstSentence,
   formatTaskModel,
   taskStepLabel,
@@ -379,5 +380,124 @@ describe("formatTaskModel", () => {
     for (const text of [en, zh, ja]) expect(text).not.toContain("cwf_");
     expect(new Set([en, zh, ja]).size).toBe(3);
     expect(zh).toContain("ComfyUI");
+  });
+});
+
+describe("TaskRemoteRecoverySection (D-1116)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+  it("renders checking state with running chip", () => {
+    const view = render(
+      <I18nProvider>
+        <TaskRemoteRecoverySection
+          projectId="prj_test"
+          remoteRecovery={{
+            candidateId: "can_1",
+            trackId: "trk_1",
+            recoveryState: "pending",
+            state: "generating",
+            errorCode: null,
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(view.container.textContent).toContain("Remote result");
+    expect(view.container.textContent).toContain("Checking remote result");
+    expect(view.container.querySelector(".bg-status-running-soft")).toBeTruthy();
+  });
+
+  it("renders recovered state", () => {
+    const view = render(
+      <I18nProvider>
+        <TaskRemoteRecoverySection
+          projectId="prj_test"
+          remoteRecovery={{
+            candidateId: "can_1",
+            trackId: "trk_1",
+            recoveryState: "recovered",
+            state: "succeeded",
+            errorCode: null,
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(view.container.textContent).toContain("Remote result recovered");
+  });
+
+  it("renders interrupted state with neutral chip, recheck button and abandon button", () => {
+    const onAction = vi.fn();
+    const view = render(
+      <I18nProvider>
+        <TaskRemoteRecoverySection
+          projectId="prj_test"
+          remoteRecovery={{
+            candidateId: "can_1",
+            trackId: "trk_1",
+            recoveryState: "interrupted",
+            state: "generating",
+            errorCode: "remote_recovery_interrupted",
+          }}
+          onAction={onAction}
+        />
+      </I18nProvider>,
+    );
+    expect(view.container.textContent).toContain("Remote check paused");
+    expect(view.container.querySelector(".bg-chip")).toBeTruthy();
+    const recheckBtn = view.getByRole("button", { name: "Recheck" });
+    const abandonBtn = view.getByRole("button", { name: "Give up" });
+    expect(recheckBtn).toBeTruthy();
+    expect(abandonBtn).toBeTruthy();
+    recheckBtn.click();
+    expect(onAction).toHaveBeenCalledWith("recheck");
+  });
+
+  it("clicking abandon opens confirmation dialog and confirms", () => {
+    const onAction = vi.fn();
+    const view = render(
+      <I18nProvider>
+        <TaskRemoteRecoverySection
+          projectId="prj_test"
+          remoteRecovery={{
+            candidateId: "can_1",
+            trackId: "trk_1",
+            recoveryState: "interrupted",
+            state: "generating",
+            errorCode: "remote_recovery_interrupted",
+          }}
+          onAction={onAction}
+        />
+      </I18nProvider>,
+    );
+    const abandonBtn = view.getByRole("button", { name: "Give up" });
+    fireEvent.click(abandonBtn);
+    expect(view.container.textContent).toContain(
+      "Give up on this remote result? This action cannot be undone.",
+    );
+    const confirmButtons = view.getAllByRole("button", { name: "Give up" });
+    const modalConfirmBtn = confirmButtons[confirmButtons.length - 1];
+    expect(modalConfirmBtn).toBeDefined();
+    fireEvent.click(modalConfirmBtn!);
+    expect(onAction).toHaveBeenCalledWith("abandon");
+  });
+
+  it("renders abandoned or vendor failure with danger text and diagnostic code translation, without recheck button", () => {
+    const view = render(
+      <I18nProvider>
+        <TaskRemoteRecoverySection
+          projectId="prj_test"
+          remoteRecovery={{
+            candidateId: "can_1",
+            trackId: "trk_1",
+            recoveryState: "abandoned",
+            state: "failed",
+            errorCode: "remote_recovery_abandoned",
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(view.container.querySelector(".text-status-danger-fg")).toBeTruthy();
+    expect(view.container.textContent).toContain("You gave up on this result");
+    expect(view.queryByRole("button", { name: "Recheck" })).toBeNull();
   });
 });

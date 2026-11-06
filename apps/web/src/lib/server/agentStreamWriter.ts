@@ -12,7 +12,7 @@
  * writer 可能已被关闭（用户停止或断线）而 agent 循环还在发事件，所有写入都吞异常：死流不得带坏轮次与回放。
  */
 
-import { toAgentApprovalDataPart } from "@/lib/agentUiMessage";
+import { AGENT_STEER_DATA_PART_TYPE, toAgentApprovalDataPart } from "@/lib/agentUiMessage";
 import { defaultTextModelName } from "@/lib/server/llm";
 import type { SessionEvent } from "@muvka/agent";
 import type { MuvkaDb } from "@muvka/db";
@@ -20,6 +20,9 @@ import { estimateTextCost } from "@muvka/providers";
 import { collectProjectChanges } from "@muvka/shared";
 import type { UIMessageStreamWriter } from "ai";
 import type { AgentTranscriptUsage } from "./agentTranscript";
+
+/** 写入端只需要 `write`：POST 的流写入器满足它，无客户端的续跑回合用空实现。 */
+export type AgentStreamSink = Pick<UIMessageStreamWriter, "write">;
 
 /** 结果会改变页面结构化状态、需要面板重新拉取内容的工具。 */
 export const SYNC_TOOLS = new Set([
@@ -84,10 +87,11 @@ export function createAgentStreamWriterState(): AgentStreamWriterState {
  * `turn_started` → 历史刷新 `data-sync`；`assistant_delta` / `assistant_text` → 文本 part；
  * `reasoning_delta` → 推理 part；`tool_call` / `tool_result` → 动态工具 part，并按需补发
  * `data-tool_error`（稳定错误码）与 `data-tool_timing`（耗时）；`approval`、`user_question`、
- * `state_changed`、`usage` 各有对应 data part 或内部累计；`skill_started` 与未知事件不写流。
+ * `state_changed`、`usage` 各有对应 data part 或内部累计；`steer_injected` → `data-agent_steer`；
+ * `skill_started`、`compression_started` 与未知事件不写流。
  */
 export function writeAgentStreamEvent(
-  writer: UIMessageStreamWriter,
+  writer: AgentStreamSink,
   event: SessionEvent,
   state: AgentStreamWriterState,
   meta: { projectId: string; sessionId: string },
@@ -238,6 +242,15 @@ export function writeAgentStreamEvent(
         }),
       );
       break;
+    case "steer_injected":
+      // 非瞬态：引导是用户真实说出的话，历史回放与重连都要看到它出现在工具轮之间
+      safeWrite(() =>
+        writer.write({
+          type: AGENT_STEER_DATA_PART_TYPE,
+          data: { items: event.items.map((item) => ({ id: item.id, text: item.text })) },
+        }),
+      );
+      break;
     default:
       break;
   }
@@ -248,7 +261,7 @@ export function writeAgentStreamEvent(
  * 文本与推理的块切换逻辑必须成对，否则 UI 侧会收到没有 start 的 delta。
  */
 function writeTextDelta(
-  writer: UIMessageStreamWriter,
+  writer: AgentStreamSink,
   state: AgentStreamWriterState,
   text: string,
 ): void {
@@ -265,7 +278,7 @@ function writeTextDelta(
 
 /** 写推理增量，与 {@link writeTextDelta} 对称：先关文本块，没有推理块就以 `rsn-N` 新开一个。 */
 function writeReasoningDelta(
-  writer: UIMessageStreamWriter,
+  writer: AgentStreamSink,
   state: AgentStreamWriterState,
   text: string,
 ): void {
@@ -282,7 +295,7 @@ function writeReasoningDelta(
 
 /** 关掉打开中的文本/推理块，让下一次增量开新的 UI part。工具调用与轮次收尾前都要调。 */
 export function closeOpenStreamBlocks(
-  writer: UIMessageStreamWriter,
+  writer: AgentStreamSink,
   state: AgentStreamWriterState,
 ): void {
   if (state.openTextId) {
@@ -297,7 +310,7 @@ export function closeOpenStreamBlocks(
 
 /** 收尾一轮：关掉未闭合的块，写一条带 usage 的 `message-metadata`，最后发 `finish`。顺序不可调整。 */
 export function writeAgentTurnFinish(
-  writer: UIMessageStreamWriter,
+  writer: AgentStreamSink,
   state: AgentStreamWriterState,
   db: MuvkaDb,
   projectId: string,

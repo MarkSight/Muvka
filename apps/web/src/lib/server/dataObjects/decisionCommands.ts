@@ -693,6 +693,46 @@ export function deleteConfirmedDecision(
   return result;
 }
 
+/** 会话复制写入的候选行：由调用方（会话复制契约）算好全部字段，状态与确认信息原样带过来。 */
+export type CopiedDecisionCandidateRow = typeof agentDecisionCandidates.$inferInsert;
+
+/**
+ * 把已重映射的候选行写进调用方事务，返回写入行数。
+ * 不做幂等判重（新会话 id 让幂等键天然不冲突）、不记审计：复制不是新的决策产生。
+ */
+export function copyDecisionCandidates(
+  tx: MuvkaDb | DbTransaction,
+  rows: readonly CopiedDecisionCandidateRow[],
+): number {
+  if (rows.length === 0) return 0;
+  tx.insert(agentDecisionCandidates)
+    .values([...rows])
+    .run();
+  return rows.length;
+}
+
+/**
+ * 删除一批轮次上的**暂定**候选（编辑重发截断时）：已确认的是项目记忆事实、已拒绝的是审计，一律保留。
+ * 返回删除行数；在调用方事务内执行。
+ */
+export function deleteProvisionalDecisionCandidatesForTurns(
+  tx: MuvkaDb | DbTransaction,
+  input: { projectId: string; sessionId: string; turnIds: readonly string[] },
+): number {
+  if (input.turnIds.length === 0) return 0;
+  return tx
+    .delete(agentDecisionCandidates)
+    .where(
+      and(
+        eq(agentDecisionCandidates.projectId, input.projectId),
+        eq(agentDecisionCandidates.sessionId, input.sessionId),
+        eq(agentDecisionCandidates.status, "provisional"),
+        inArray(agentDecisionCandidates.turnId, [...input.turnIds]),
+      ),
+    )
+    .run().changes;
+}
+
 // 统一产出决策（production decision）是运行事实，既不是 creativeMemory 行，也不是工具审批。
 // 上面的旧候选/记忆命令保持原样；这里转出这四个入口，让 HTTP 与 agent 适配层对 RUN 事件流
 // 只依赖一个命令 owner，不必为它编造 session/turn id。

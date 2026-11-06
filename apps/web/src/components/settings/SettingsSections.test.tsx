@@ -1,6 +1,6 @@
 import { COMMERCE_STRINGS } from "@/lib/i18n/commerce";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -121,11 +121,67 @@ describe("settings section gating and commerce i18n (D-003)", () => {
 
   // T-E01-F03-003 moved here from the account dock (2026-09-26): the three-way
   // system/dark/light control lives in Settings → 通用 as the single home.
+  it("GeneralSection shows the network block only when serverNetwork is true", () => {
+    expect(renderToStaticMarkup(<GeneralSection />)).not.toContain("data-network-proxy");
+    expect(renderToStaticMarkup(<GeneralSection serverNetwork={false} />)).not.toContain(
+      "data-network-proxy",
+    );
+    const html = renderToStaticMarkup(<GeneralSection serverNetwork />);
+    expect(html).toContain("data-network-proxy");
+    expect(html).toContain(DICTIONARIES.zh.networkProxySection);
+    // 主题与语言两行仍在。
+    expect(html).toContain(DICTIONARIES.zh.theme);
+    expect(html).toContain(DICTIONARIES.zh.language);
+  });
+
+  describe("network block entry rule (U-901)", () => {
+    function openGeneral(user: Record<string, unknown> | null): boolean {
+      mocks.queryState.data = { user };
+      render(<SettingsModal open onClose={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: DICTIONARIES.zh.generalSection }));
+      return document.querySelector("[data-network-proxy]") !== null;
+    }
+    const person = (extra: Record<string, unknown>) => ({
+      id: "usr_1",
+      name: "U",
+      locale: "zh",
+      preview: false,
+      ...extra,
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("server deployment: only a system admin sees it", () => {
+      expect(openGeneral(person({ role: "user" }))).toBe(false);
+      cleanup();
+      expect(openGeneral(person({ role: "admin" }))).toBe(true);
+    });
+
+    it("local edition: any signed-in user sees it, an anonymous visitor does not", () => {
+      vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
+      expect(openGeneral(person({ role: "user" }))).toBe(true);
+      cleanup();
+      expect(openGeneral(null)).toBe(false);
+    });
+
+    it("trial edition counts as local", () => {
+      vi.stubEnv("NEXT_PUBLIC_MUVKA_EDITION", "trial");
+      expect(openGeneral(person({ role: "user" }))).toBe(true);
+    });
+
+    it("preview mode never shows it", () => {
+      vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
+      expect(openGeneral(person({ role: "user", preview: true }))).toBe(false);
+    });
+  });
+
   it("offers a three-way system/dark/light theme control with the active mode checked", () => {
     render(<GeneralSection />);
 
-    const radios = screen.getAllByRole("radio");
-    expect(radios).toHaveLength(3);
+    const themeGroup = screen.getByRole("radiogroup", { name: DICTIONARIES.zh.theme });
+    expect(within(themeGroup).getAllByRole("radio")).toHaveLength(3);
 
     const system = screen.getByRole("radio", { name: DICTIONARIES.zh.themeSystem });
     const dark = screen.getByRole("radio", { name: DICTIONARIES.zh.themeDark });
@@ -196,5 +252,58 @@ describe("Account & Plan placeholders (E2E F-037)", () => {
     const note = screen.getByText(COMMERCE_STRINGS.paymentReservedNote.zh);
     expect(note.className).not.toContain("status-warning");
     expect(note.className).toContain("text-fg-subtle");
+  });
+
+  describe("notification preference row (D-1013)", () => {
+    function stubNotification(permission: NotificationPermission | null) {
+      if (permission === null) {
+        vi.stubGlobal("Notification", undefined);
+        return;
+      }
+      const requestPermission = vi.fn().mockResolvedValue("granted");
+      vi.stubGlobal("Notification", { permission, requestPermission });
+      return requestPermission;
+    }
+
+    beforeEach(() => {
+      window.localStorage.removeItem("muvka.notifications.enabled");
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("renders an on/off radiogroup, on by default, and persists the choice", () => {
+      stubNotification("granted");
+      render(<GeneralSection />);
+      const group = screen.getByRole("radiogroup", { name: DICTIONARIES.zh.notificationsLabel });
+      const on = within(group).getByRole("radio", { name: DICTIONARIES.zh.notificationsOn });
+      const off = within(group).getByRole("radio", { name: DICTIONARIES.zh.notificationsOff });
+      expect(on).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByText(DICTIONARIES.zh.notificationsHint)).toBeInTheDocument();
+      expect(screen.getByText(DICTIONARIES.zh.notificationsAllowed)).toBeInTheDocument();
+
+      fireEvent.click(off);
+      expect(window.localStorage.getItem("muvka.notifications.enabled")).toBe("0");
+      expect(off).toHaveAttribute("aria-checked", "true");
+    });
+
+    it("offers an allow button while permission is default and requests on click", () => {
+      const request = stubNotification("default");
+      render(<GeneralSection />);
+      fireEvent.click(screen.getByRole("button", { name: DICTIONARIES.zh.notificationsAllow }));
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it("explains a blocked permission", () => {
+      stubNotification("denied");
+      render(<GeneralSection />);
+      expect(screen.getByText(DICTIONARIES.zh.notificationsBlocked)).toBeInTheDocument();
+    });
+
+    it("disables the control with an explanation when notifications are unavailable", () => {
+      stubNotification(null);
+      render(<GeneralSection />);
+      expect(screen.getByText(DICTIONARIES.zh.notificationsUnavailable)).toBeInTheDocument();
+      const group = screen.getByRole("radiogroup", { name: DICTIONARIES.zh.notificationsLabel });
+      expect(group).toHaveAttribute("aria-disabled", "true");
+    });
   });
 });

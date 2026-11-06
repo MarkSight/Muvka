@@ -31,12 +31,16 @@
 
 import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
+import { StoryboardSuggestionBadge } from "@/components/breakdown/StoryboardSuggestionBadge";
+import Link from "next/link";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import {
   AssetDerivedRows,
   type DerivedAssetPreviewItem,
   type DerivedAssetRow,
+  parseLightingBaseline,
+  sceneLightingForAssets,
 } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { BlockingEditor } from "@/components/BlockingEditor";
@@ -105,6 +109,13 @@ import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
 import {
+  type SuggestionField,
+  listStoryboardSuggestions,
+  resolveStoryboardSuggestions,
+  revertStoryboardSuggestion,
+  storyboardSuggestionsQueryKey,
+} from "@/lib/client/referenceBreakdowns";
+import {
   type RetryKind,
   latestVideoFailureReason,
   regenerateCreditsConfirm,
@@ -138,7 +149,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import type { StoryboardPlanFinding } from "@/lib/server/storyboardPlanValidator";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
-import type { PromptDependencyManifest } from "@muvka/shared";
+import type { ModelParameterValues, PromptDependencyManifest } from "@muvka/shared";
 import { type AssetMentionCatalogItem, renderAssetMentionParts } from "@muvka/shared/assetMentions";
 import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -299,6 +310,7 @@ function ProductionPageBody() {
   const [imageModel, setImageModel] = useState<string | null>(null);
   const [videoModel, setVideoModel] = useState<string | null>(null);
   const [manualVideoModel, setManualVideoModel] = useState(false);
+  const [videoModelParameters, setVideoModelParameters] = useState<ModelParameterValues>({});
 
   // 页签写回 URL：刷新和分享能回到同一个页签；用 replaceState 是为了不往历史里塞页签切换记录。
   useEffect(() => {
@@ -555,10 +567,16 @@ function ProductionPageBody() {
                 >
                   {modelKind === "video" ? (
                     <ProductionVideoModelControl
+                      projectId={projectId}
                       value={videoModel}
                       manual={manualVideoModel}
-                      onManualChange={setManualVideoModel}
+                      onManualChange={(manual) => {
+                        setManualVideoModel(manual);
+                        if (!manual) setVideoModelParameters({});
+                      }}
                       onChange={changeVideoModel}
+                      parameters={videoModelParameters}
+                      onParametersChange={setVideoModelParameters}
                     />
                   ) : (
                     <ModelPicker
@@ -661,6 +679,7 @@ function ProductionPageBody() {
               projectId={projectId}
               episodeId={episodeId}
               videoModel={manualVideoModel ? videoModel : null}
+              videoModelParameters={manualVideoModel ? videoModelParameters : undefined}
               onGoToStoryboardTable={() => setActive("storyboard_table")}
             />
           )}
@@ -734,6 +753,13 @@ interface Asset {
   generatedImagePath: string | null;
   referenceImagePath: string | null;
   filePath: string | null;
+  /** 场景光影基准（规范 JSON 文本，仅场景资产可能非空）；精修对话框的光影模式默认取它。 */
+  lightingBaseline?: string | null;
+}
+
+/** 宫格指派的目标选项：本资产的衍生行，值形如 `derived_asset:<id>`。 */
+function derivedGridDestinations(rows: readonly { id: string; name: string }[]) {
+  return rows.map((row) => ({ value: `derived_asset:${row.id}`, label: row.name }));
 }
 
 /** 从基础资产派生出的变体（例如同一角色的不同造型）。 */
@@ -1243,6 +1269,16 @@ function EpisodeAssetsPanel({
                         kind="image"
                         ratio={assetRatio}
                         onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                        refine={{
+                          newDerivedBaseAssetId: asset.id,
+                          gridDestinations: derivedGridDestinations(
+                            derivedByBase.get(asset.id) ?? [],
+                          ),
+                          lightingBaseline:
+                            asset.type === "scene"
+                              ? parseLightingBaseline(asset.lightingBaseline)
+                              : null,
+                        }}
                         onPreview={(candidate) => {
                           const item = candidatePreviewItem(
                             candidate,
@@ -1464,6 +1500,55 @@ function EpisodeStoryboardTable({
     onSuccess: () => {
       setOperationMessage(null);
       invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
+  const suggestionsQ = useQuery({
+    queryKey: storyboardSuggestionsQueryKey(projectId, episodeId),
+    queryFn: () => listStoryboardSuggestions(projectId, episodeId),
+  });
+
+  const suggestionsByStoryboard = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof suggestionsQ.data>>();
+    for (const item of suggestionsQ.data ?? []) {
+      const list = map.get(item.storyboardId) ?? [];
+      list.push(item);
+      map.set(item.storyboardId, list);
+    }
+    return map;
+  }, [suggestionsQ.data]);
+
+  const resolveSuggestions = useMutation({
+    mutationFn: (
+      items: {
+        suggestionId: string;
+        adopt: SuggestionField[];
+        dismiss: SuggestionField[];
+      }[],
+    ) => resolveStoryboardSuggestions(projectId, { items }),
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({
+        queryKey: storyboardSuggestionsQueryKey(projectId, episodeId),
+      });
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
+  const revertSuggestion = useMutation({
+    mutationFn: ({
+      suggestionId,
+      fields,
+    }: {
+      suggestionId: string;
+      fields: SuggestionField[];
+    }) => revertStoryboardSuggestion(projectId, suggestionId, fields),
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({
+        queryKey: storyboardSuggestionsQueryKey(projectId, episodeId),
+      });
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
@@ -1814,6 +1899,14 @@ function EpisodeStoryboardTable({
           {operationMessage}
         </div>
       )}
+      <div className="flex items-center justify-end">
+        <Link
+          href={`/p/${projectId}/breakdowns`}
+          className="flex items-center gap-1 text-12 font-medium text-accent hover:underline"
+        >
+          {t.breakdown_entryLink} →
+        </Link>
+      </div>
       {/* 批量工具条：key 绑定当前可操作集合，集合变了就重建，批量进度计数归零。 */}
       <StoryboardBatchToolbar
         key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
@@ -1936,13 +2029,22 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        <button
-                          type="button"
-                          className="chip bg-chip text-fg hover:bg-hover-panel"
-                          onClick={() => onFocusStoryboard?.(row.id)}
-                        >
-                          {row.sceneNo}-{row.order + 1}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="chip bg-chip text-fg hover:bg-hover-panel"
+                            onClick={() => onFocusStoryboard?.(row.id)}
+                          >
+                            {row.sceneNo}-{row.order + 1}
+                          </button>
+                          <StoryboardSuggestionBadge
+                            suggestions={suggestionsByStoryboard.get(row.id) ?? []}
+                            onResolve={(items) => resolveSuggestions.mutate(items)}
+                            onRevert={(suggestionId, fields) =>
+                              revertSuggestion.mutate({ suggestionId, fields })
+                            }
+                          />
+                        </div>
                       </td>
                       <td className="px-2 py-2 text-fg-muted tabular-nums">
                         {/* 时长列固定 56px：浮点秒数（如 5.166666666666667）先取整到 0.1s 再截断，
@@ -2100,6 +2202,21 @@ function EpisodeStoryboardTable({
                                 ratio={ratio}
                                 size="sm"
                                 onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                                refine={{
+                                  gridDestinations: rows
+                                    .filter((other) => other.id !== row.id)
+                                    .map((other) => ({
+                                      value: `storyboard:${other.id}`,
+                                      label: `${other.sceneNo}-${other.order + 1}`,
+                                    })),
+                                  lightingBaseline: sceneLightingForAssets(
+                                    links.map((link) => link.assetId),
+                                    [
+                                      ...(assetsQ.data?.assets ?? []),
+                                      ...(projectAssetsQ.data?.assets ?? []),
+                                    ],
+                                  ),
+                                }}
                                 onPreview={(candidate) =>
                                   setPreview({
                                     kind: "image",
@@ -2113,6 +2230,7 @@ function EpisodeStoryboardTable({
                             {(audioCandidates.length > 0 || row.audioPath) && (
                               <MediaCandidateStrip
                                 projectId={projectId}
+                                storyboardId={row.id}
                                 candidates={audioCandidates}
                                 kind="audio"
                                 ratio={ratio}
@@ -2257,12 +2375,15 @@ function EpisodeTracksPanel({
   projectId,
   episodeId,
   videoModel,
+  videoModelParameters,
   onGoToStoryboardTable,
 }: {
   projectId: string;
   episodeId: string;
   /** 页头选中的视频模型 ref；null = 轨自己的 model / 服务端默认解析链。 */
   videoModel: string | null;
+  /** 手动模式下配置的模型专属参数。 */
+  videoModelParameters?: Record<string, unknown>;
   /** 缺已批准关键帧提示上的跳转：切到分镜表页签（采用 / 批准分镜图的地方）。 */
   onGoToStoryboardTable?: () => void;
 }) {
@@ -2360,7 +2481,14 @@ function EpisodeTracksPanel({
     mutationFn: ({ trackIds, confirmed }: { trackIds: string[]; confirmed: boolean }) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/generate`, {
         method: "POST",
-        json: { trackIds, model: videoModel, confirmed },
+        json: {
+          trackIds,
+          model: videoModel,
+          confirmed,
+          ...(videoModel && videoModelParameters && Object.keys(videoModelParameters).length > 0
+            ? { modelParameters: videoModelParameters }
+            : {}),
+        },
       }),
     onSuccess: async (response, request) => {
       const summary = summarizeTaskSubmission(response);

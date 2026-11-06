@@ -16,6 +16,7 @@ import {
   mediaCandidates,
   normalizeStoredRef,
   projects,
+  referenceBreakdownShots,
   storyboards,
   videoCandidates,
   videoTracks,
@@ -68,6 +69,22 @@ function isDeliverySidecar(db: MuvkaDb, projectId: string, dataRef: string): boo
         return false;
       }
     });
+}
+
+/** 本项目某个拉片镜头的代表帧：只有 `keyframe_ref` 恰好等于该 ref 才算，同目录别的文件不放行。 */
+function isBreakdownKeyframe(db: MuvkaDb, projectId: string, dataRef: string): boolean {
+  return Boolean(
+    db
+      .select({ id: referenceBreakdownShots.id })
+      .from(referenceBreakdownShots)
+      .where(
+        and(
+          eq(referenceBreakdownShots.projectId, projectId),
+          eq(referenceBreakdownShots.keyframeRef, dataRef),
+        ),
+      )
+      .get(),
+  );
 }
 
 /** 已解析 realpath 的规范 data ref；用户身份必须来自 requireProject 等可信服务端上下文。 */
@@ -144,7 +161,8 @@ export function canReadProjectMediaRef(
   return (
     isProjectMediaRef(dataRef, projectId) &&
     (legacyProjectRefs(db, projectId).some((ref) => sameRef(ref, dataRef)) ||
-      isDeliverySidecar(db, projectId, dataRef))
+      isDeliverySidecar(db, projectId, dataRef) ||
+      isBreakdownKeyframe(db, projectId, dataRef))
   );
 }
 

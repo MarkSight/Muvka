@@ -8,7 +8,9 @@
  * 不变量：
  *   1. 每轮开一个 `chat_turn` 审计 trace，成功与失败都要 `closeTrace`；
  *   2. GET 发现「注册表里没有活动轮次、转写却还写着 `running`」时把它收口成 `interrupted`，
- *      这是上一次进程在轮次中途退出的痕迹。
+ *      这是上一次进程在轮次中途退出的痕迹；
+ *   3. 准入只走 `acquireAgentTurnLease`，收尾只走 `afterAgentTurn`（先释放租约再续跑排队），
+ *      任何路径都不顶掉别人的轮次。
  */
 
 import {
@@ -18,8 +20,10 @@ import {
   saveAgentSession,
   saveAgentTranscript,
 } from "@/lib/server/agent";
-import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
-import { finishAgentTranscriptTurn } from "@/lib/server/agentTranscript";
+import { acquireAgentTurnLease, agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { messageActionAvailability } from "@/lib/server/agentHistoryAnchors";
+import { finishAgentTranscriptTurn, transcriptMessageTurnId } from "@/lib/server/agentTranscript";
+import { type AgentTurnOutcome, afterAgentTurn } from "@/lib/server/agentTurnRunner";
 import { auditOwner } from "@/lib/server/audit/auditOwner";
 import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
@@ -45,7 +49,8 @@ const Body = z.object({ message: z.string().min(1) });
  * `sessionId` 时取项目活跃会话。
  * 输入：query `sessionId`（可选）。
  * 成功：`{sessionId, activeTurn, messages, pendingQuestion, turn, revision}`；`activeTurn` 为 null
- * 表示会话空闲。
+ * 表示会话空闲，否则带 `startedAt` 与 `phase`（`running` / `compressing`）；每条用户首条消息与每轮最后一条
+ * 助手消息附 `actions: { edit | branch: true | 不可用原因 }`，其余消息不带。
  * 错误：项目不可见、会话不存在或不属于本项目都是 404 `not_found`。
  * 副作用：唯一一处是崩溃收口——没有活动轮次但转写仍是 `running` 时，改写为 `interrupted` 并落库。
  */
@@ -74,23 +79,29 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
     });
     saveAgentTranscript(projectId, session.sessionId, transcript);
   }
-  // 轮次进行中：以持久化的用户消息为基线，当前助手回复由重连流负责；
-  // 轮次结束后，历史返回完整的持久化转写。
+  // 轮次进行中：以持久化的用户消息为基线，本轮助手回复与本轮引导由重连流回放（引导事件在缓冲里），
+  // 历史里再留一份会重复；轮次结束后，历史返回完整的持久化转写。
+  const activeTurnId = activeTurn ? transcript.turn?.id : undefined;
+  const actions = messageActionAvailability(session.history, transcript);
+  const messages = transcript.messages
+    .filter(
+      (message) =>
+        !(
+          activeTurnId &&
+          ((message.role === "assistant" && message.id.startsWith(`${activeTurnId}-assistant`)) ||
+            (message.origin === "steer" && transcriptMessageTurnId(message) === activeTurnId))
+        ),
+    )
+    .map((message) => {
+      const available = actions.get(message.id);
+      return available ? { ...message, actions: available } : message;
+    });
   return NextResponse.json({
     sessionId: session.sessionId,
     activeTurn: activeTurn
-      ? { sessionId: session.sessionId, startedAt: activeTurn.startedAt }
+      ? { sessionId: session.sessionId, startedAt: activeTurn.startedAt, phase: activeTurn.phase }
       : null,
-    messages:
-      activeTurn && transcript.turn
-        ? transcript.messages.filter(
-            (message) =>
-              !(
-                message.role === "assistant" &&
-                message.id.startsWith(`${transcript.turn?.id}-assistant`)
-              ),
-          )
-        : transcript.messages,
+    messages,
     pendingQuestion: transcript.pendingUserQuestion,
     turn: transcript.turn,
     revision: transcript.revision,
@@ -130,19 +141,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const { session, idle } = getAgentSession(projectId);
-  const controller = new AbortController();
-  let release!: () => void;
-  const settled = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const lease = agentTurnRegistry.beginIfIdle({
-    projectId,
-    sessionId: session.sessionId,
-    controller,
-    settled,
-  });
+  const lease = acquireAgentTurnLease(projectId, session.sessionId);
   if (!lease) return NextResponse.json({ error: "agent_turn_busy" }, { status: 409 });
+  const { controller } = lease;
   let unsubscribeAudit: (() => void) | undefined;
+  let outcome: AgentTurnOutcome = "failed";
   try {
     const auditTrace = auditOwner.openTrace({
       kind: "chat_turn",
@@ -163,7 +166,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         session.send(parsed.data.message, {
           authenticatedActorId: project.userId,
           signal: controller.signal,
-          turnId: `${session.sessionId}:${lease.startedAt}`,
+          turnId: lease.turnId,
           context: buildProjectAgentTurnContext(db, projectId),
         }),
       );
@@ -174,10 +177,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       idle.touch(); // 重置空闲计时，压缩与预热留到安静期做
       auditTurn.finalizeStreamedText();
       auditOwner.closeTrace(auditTrace, { status: "completed" });
+      outcome = "completed";
       return NextResponse.json({ reply });
     } catch (err) {
       console.error("[agent-turn] agent turn failed:", err);
       const message = normalizeSdkErrorCode(err, false);
+      outcome = abortOutcome(controller) ?? "failed";
       // 已持有会话租约：落下失败检查点与草稿后才允许替代者开始，避免后续保存截掉新历史。
       try {
         saveAgentSession(projectId, session.sessionId, {
@@ -194,8 +199,23 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       unsubscribeAudit?.();
     }
   } finally {
-    // 初始化/审计同步失败也必须释放租约，流式替代者才能等到 settled。
-    agentTurnRegistry.finish(projectId, session.sessionId, controller);
-    release();
+    // 初始化/审计同步失败也必须释放租约，流式替代者才能等到 settled；
+    // 续跑排队失败不能把已经成功的回复变成 500，只记日志。
+    try {
+      afterAgentTurn({ lease, outcome, persistence: null });
+    } catch (error) {
+      console.error("[agent-turn] after-turn queue handling failed:", error);
+    } finally {
+      lease.release();
+    }
   }
+}
+
+/** 轮次被 abort 时的归类：取消原因含 cancelled 是用户取消，其余 abort 算中断；没被 abort 返回 null。 */
+function abortOutcome(controller: AbortController): "cancelled" | "interrupted" | null {
+  if (!controller.signal.aborted) return null;
+  const reason = controller.signal.reason;
+  return reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`)
+    ? "cancelled"
+    : "interrupted";
 }

@@ -644,6 +644,7 @@ describe("GenerationComposer 工具条参数与目录说明（20261004）", () =
       rank: 0,
       recommended: { aspect: "16:9", resolution: "768p", durationSec: 6 },
       tierNotes: { "768p": "native" },
+      parameters: {},
       ...overrides,
     };
   }

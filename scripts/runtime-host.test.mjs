@@ -29,6 +29,7 @@ import test from "node:test";
 import {
   acquireRuntimeInstance,
   decideNavigation,
+  decidePermission,
   findReusableRuntime,
   findServingRuntimeLock,
   releaseRuntimeReservation,
@@ -90,6 +91,48 @@ test("navigation keeps only the exact origin in-app", () => {
   assert.equal(decideNavigation("http://localhost:4520", origin), "external");
   assert.equal(decideNavigation("file:///secret", origin), "deny");
   assert.equal(decideNavigation("not a url", origin), "deny");
+});
+
+test("permissions: only this window origin gets notifications and audio-only capture", () => {
+  const origin = "http://127.0.0.1:4520";
+  assert.equal(decidePermission("notifications", `${origin}/p/one`, origin), true);
+  assert.equal(decidePermission("notifications", origin, origin), true);
+  // 纯音频放行：请求处理器给 mediaTypes 数组，查询处理器给单数 mediaType。
+  assert.equal(decidePermission("media", origin, origin, { mediaTypes: ["audio"] }), true);
+  assert.equal(decidePermission("media", origin, origin, { mediaType: "audio" }), true);
+  // 摄像头、音视频混合、类型未知或缺失一律拒绝。
+  assert.equal(decidePermission("media", origin, origin, { mediaTypes: ["video"] }), false);
+  assert.equal(
+    decidePermission("media", origin, origin, { mediaTypes: ["audio", "video"] }),
+    false,
+  );
+  assert.equal(decidePermission("media", origin, origin, { mediaType: "video" }), false);
+  assert.equal(decidePermission("media", origin, origin, { mediaType: "unknown" }), false);
+  assert.equal(decidePermission("media", origin, origin, { mediaTypes: [] }), false);
+  assert.equal(decidePermission("media", origin, origin), false);
+  // 跨 origin（含 localhost 写法与别的端口）、未就绪 origin、非法 URL 一律拒绝。
+  assert.equal(decidePermission("notifications", "https://example.test", origin), false);
+  assert.equal(decidePermission("notifications", "http://localhost:4520", origin), false);
+  assert.equal(
+    decidePermission("media", "http://127.0.0.1:4521", origin, { mediaTypes: ["audio"] }),
+    false,
+  );
+  assert.equal(decidePermission("notifications", origin, undefined), false);
+  assert.equal(decidePermission("media", origin, "", { mediaTypes: ["audio"] }), false);
+  assert.equal(decidePermission("notifications", "not a url", origin), false);
+  assert.equal(decidePermission("notifications", undefined, origin), false);
+  // 其余权限全部拒绝，即使带了音频类型。
+  for (const permission of [
+    "geolocation",
+    "clipboard-read",
+    "midi",
+    "camera",
+    "display-capture",
+    "",
+    undefined,
+  ]) {
+    assert.equal(decidePermission(permission, origin, origin, { mediaTypes: ["audio"] }), false);
+  }
 });
 
 test("regression: runtime host reuses only a lock that proves product identity（2026-08-12；fixlog: docs/fixlog/20260812-runtime-host-test-version-drift.md）", async () => {

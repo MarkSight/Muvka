@@ -59,7 +59,7 @@ export async function GET(req: Request) {
   const definitions = visibleProviderDefinitions(db, userId);
 
   const projectId = new URL(req.url).searchParams.get("projectId");
-  const kinds: ModelKind[] = ["text", "image", "video", "tts"];
+  const kinds: ModelKind[] = ["text", "image", "video", "tts", "transcription"];
   const result: Record<string, ConnectionStatus | null> = {};
 
   for (const kind of kinds) {

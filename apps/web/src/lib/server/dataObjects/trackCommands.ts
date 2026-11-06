@@ -35,6 +35,7 @@ import {
 import { newId, now, projectChange } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { canonicalizeMentionFields, mentionIssueDetails } from "../assetMentionCatalog";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
@@ -299,13 +300,20 @@ export function createTrack(
     )
   )
     return domainFailure("invalid_relation", "Reference asset does not belong to project");
+  // 写入边界：优先把同名 token 落到本轨已选的参考资产上
+  const mention = canonicalizeMentionFields(
+    db,
+    projectId,
+    { prompt: input.prompt },
+    { preferredIds: new Set(input.referenceAssetIds ?? []) },
+  );
   const row = {
     id: input.id ?? newId("trk"),
     projectId,
     scriptEpisodeId: input.scriptEpisodeId ?? null,
     order: input.order,
     storyboardId: input.storyboardId ?? null,
-    prompt: input.prompt ?? "",
+    prompt: mention.fields.prompt ?? "",
     referenceAssetIds: input.referenceAssetIds ?? [],
     storyboardImagePath: input.storyboardImagePath ?? null,
     lastFrameImagePath: input.lastFrameImagePath ?? null,
@@ -321,7 +329,9 @@ export function createTrack(
     updatedAt: input.updatedAt ?? now(),
   };
   db.insert(videoTracks).values(row).run();
-  return domainSuccess(row, [projectChange("video_tracks", { projectId, objectId: row.id })]);
+  return domainSuccess(row, [projectChange("video_tracks", { projectId, objectId: row.id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /** 轨道时长（秒）夹到 `[minSec, maxSec]`；上下限来自所选视频模型声明的时长。 */
@@ -499,6 +509,13 @@ function applyTrackUpdate(
     }
   }
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
+  const mention = canonicalizeMentionFields(
+    db,
+    projectId,
+    { prompt: values.prompt },
+    { preferredIds: trackReferenceIds(db, projectId, id, values.referenceAssetIds) },
+  );
+  if (values.prompt !== undefined) values.prompt = mention.fields.prompt ?? "";
   if (!hasPatchChanges(current, values))
     return domainSuccess(current, [], recovered ? {} : { reused: true });
   db.update(videoTracks)
@@ -511,7 +528,37 @@ function applyTrackUpdate(
     .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, id)))
     .get();
   if (!value) return domainFailure("operation_failed", "Video track disappeared after update");
-  return domainSuccess(value, [projectChange("video_tracks", { projectId, objectId: id })]);
+  return domainSuccess(value, [projectChange("video_tracks", { projectId, objectId: id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
+}
+
+/** 本轨已关联的资产 id：参考关系表里的资产 / 衍生资产行，加上本次补丁带来的参考资产。 */
+function trackReferenceIds(
+  db: RelationDb,
+  projectId: string,
+  trackId: string,
+  patched: string[] | undefined,
+): Set<string> {
+  const rows = db
+    .select({
+      sourceId: videoTrackReferences.sourceId,
+      sourceKind: videoTrackReferences.sourceKind,
+    })
+    .from(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, trackId),
+      ),
+    )
+    .all();
+  return new Set([
+    ...rows
+      .filter((row) => row.sourceKind === "asset" || row.sourceKind === "derived_asset")
+      .map((row) => row.sourceId),
+    ...(patched ?? []),
+  ]);
 }
 
 /**
@@ -1178,7 +1225,26 @@ export function restoreEpisodeTracks(
     return domainFailure("invalid_relation", "Snapshot track relations are invalid");
   }
   const timestamp = now();
-  for (const row of rows) {
+  const issues = { unresolved: [] as string[], ambiguous: [] as string[] };
+  for (const original of rows) {
+    // 历史快照里的名称 token 在恢复时规范为 id（快照本身 append-only，不改写）
+    const mention = canonicalizeMentionFields(
+      db,
+      projectId,
+      { prompt: original.prompt },
+      {
+        preferredIds: new Set(
+          referenceRows
+            .filter((ref) => ref.videoTrackId === original.id)
+            .map((ref) => ref.sourceId),
+        ),
+      },
+    );
+    for (const token of mention.issues.unresolved)
+      if (!issues.unresolved.includes(token)) issues.unresolved.push(token);
+    for (const token of mention.issues.ambiguous)
+      if (!issues.ambiguous.includes(token)) issues.ambiguous.push(token);
+    const row = { ...original, prompt: mention.fields.prompt ?? original.prompt };
     db.insert(videoTracks)
       .values({
         ...row,
@@ -1202,7 +1268,9 @@ export function restoreEpisodeTracks(
     db.insert(videoTrackReferences)
       .values({ ...row, projectId })
       .run();
-  return domainSuccess({ count: rows.length }, [
-    projectChange("video_tracks", { projectId, scriptEpisodeId: episodeId }),
-  ]);
+  return domainSuccess(
+    { count: rows.length },
+    [projectChange("video_tracks", { projectId, scriptEpisodeId: episodeId })],
+    { details: mentionIssueDetails(issues) },
+  );
 }

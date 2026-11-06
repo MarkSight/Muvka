@@ -16,7 +16,7 @@ import { type InputContract, InputContractSchema, type ModelDef } from "@muvka/s
  *
  * 各 kind 的规则与默认值来源：
  * - `image`：参考图容量跟 `modes` 走——`multi_reference` 按 8 张、`single_image` 按 1 张、
- *   只有 `text` 则不给槽位（0 张）；
+ *   只有 `text` 则不给槽位（0 张）；`maskEdit` 为真另加 `edit_source` / `edit_mask` 两个必填槽位；
  * - `video`：参考图容量取 `maxReferenceImages`，下限夹到 1；`supportsLipsync` 为真时补
  *   `audio_follow` 槽位；`supportsAudio` 为真映射成 `audio: "optional"`（跟随请求），否则
  *   `false`——这个派生点不会产出 `true`（恒开）；`promptFormat` 原样透传；
@@ -35,8 +35,32 @@ export function inputContractFromModel(model: ModelDef): InputContract {
           : 0;
       return InputContractSchema.parse({
         kind: "image",
-        slots:
-          max > 0 ? [{ role: "identity_ref", min: 0, max, field: "images", as: "url_array" }] : [],
+        slots: [
+          ...(max > 0
+            ? [{ role: "identity_ref", min: 0, max, field: "images", as: "url_array" as const }]
+            : []),
+          // D-704：只有模型显式声明 maskEdit 才产出编辑槽位，未声明不推断。
+          ...(model.maskEdit
+            ? [
+                {
+                  role: "edit_source",
+                  required: true,
+                  min: 1,
+                  max: 1,
+                  field: "image",
+                  as: "url" as const,
+                },
+                {
+                  role: "edit_mask",
+                  required: true,
+                  min: 1,
+                  max: 1,
+                  field: "mask",
+                  as: "url" as const,
+                },
+              ]
+            : []),
+        ],
         // D-017：负向提示词 payload 键只在这里派生，空串表示该模型没有负向槽位。
         scalarFields: model.supportsNegativePrompt ? { negative: "negative" } : { negative: "" },
       });
@@ -68,5 +92,7 @@ export function inputContractFromModel(model: ModelDef): InputContract {
     }
     case "text":
       return InputContractSchema.parse({ kind: "text" });
+    case "transcription":
+      return InputContractSchema.parse({ kind: "transcription" });
   }
 }

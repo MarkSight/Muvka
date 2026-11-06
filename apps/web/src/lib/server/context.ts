@@ -9,14 +9,16 @@
  * 句柄没有关闭；现在初始化抛错时立即关闭句柄，见 docs/fixlog/20260912-旧库迁移冲突与数据恢复.md。
  */
 
-import { type MuvkaDb, createDb, runMigrations } from "@muvka/db";
+import { type MuvkaDb, createDb, dataPath, runMigrations } from "@muvka/db";
 import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import { projectChange } from "@muvka/shared";
 import { TaskCenter } from "@muvka/tasks";
+import { sweepStaleDictationDirs } from "./audioUpload";
 import { startBackgroundWarmup } from "./backgroundWarmup";
 import { restoreEnabledBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { purgeExpiredLoginAttempts } from "./loginRateLimit";
+import { publishOutboundNetworkState } from "./outboundNetworkSettings";
 import { measured } from "./perf";
 import {
   handleProductionTaskChange,
@@ -68,7 +70,14 @@ export function serverContext(): ServerContext {
     repairInvalidDefaultModelBindings(db);
     repairStaleTextGenerationStates(db);
     purgeExpiredLoginAttempts(Date.now(), db);
+    // 口述录音的临时目录正常请求内自删；这里收口进程中途退出留下的残留（只删 speech/ 下超过 1 小时的）。
+    // 测试进程不碰真实 Data Root。
+    if (!process.env.VITEST) {
+      sweepStaleDictationDirs(dataPath("storage", "intermediate", "speech"), Date.now());
+    }
   });
+  // 出站网络设置发布在修复之后、worker 注册之前：任何出站调用都先看到有效配置（系统模式的探测异步进行）。
+  measured("startup:outbound-network", () => publishOutboundNetworkState(db));
 
   // 每个模型连接是一个受管池；调度器通过这份策略实时读取各 provider 的并发/速率/健康状态。
   // maxConcurrency 是所有池合计的安全上限。

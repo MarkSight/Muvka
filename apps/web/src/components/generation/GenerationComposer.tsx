@@ -28,15 +28,20 @@
  * 下由 `creationHome.css` 关掉；组件没有 JS 动画。
  */
 
+import { DictationButton } from "@/components/speech/DictationButton";
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
+import { insertTextAtCursor } from "@/lib/client/dictation";
 import type { CreationModelCatalogEntry, ResolutionTierNote } from "@/lib/creationModelCatalog";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import type {
-  GenerationCapabilityConflict,
-  GenerationInputRole,
-  GenerationRecipe,
-  GenerationRecipeInput,
+import {
+  type GenerationCapabilityConflict,
+  type GenerationInputRole,
+  type GenerationRecipe,
+  type GenerationRecipeInput,
+  type VisibleModelParameterSpec,
+  pruneModelParameters,
 } from "@muvka/shared";
 import {
   ArrowUp,
@@ -57,6 +62,7 @@ import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState 
 import { createPortal } from "react-dom";
 import { formatMediaExtent, formatVersionDate } from "../home/mediaVersionFormat";
 import { ComposerReferenceStage } from "./ComposerReferenceStage";
+import { ModelParameterFields } from "./ModelParameterFields";
 import {
   ReferenceTray,
   inputMediaKind,
@@ -112,6 +118,7 @@ import {
   visibleComposerConflicts,
   visibleDraftIssues,
   withImageOutput,
+  withModelParameters,
   withPromptText,
   withRecipeControls,
   withRecipeInputs,
@@ -541,6 +548,59 @@ export function GenerationComposer(props: GenerationComposerProps) {
     return null;
   }, [conflictFields]);
 
+  const [droppedParamCount, setDroppedParamCount] = useState<number | null>(null);
+
+  const modelParamSpecs = useMemo<VisibleModelParameterSpec[]>(() => {
+    if (recipe.selection.policy !== "pinned") return [];
+    const specs = activeCatalogFamily?.parameters?.[recipe.mode];
+    return (specs as VisibleModelParameterSpec[] | undefined) ?? [];
+  }, [recipe.selection.policy, recipe.mode, activeCatalogFamily]);
+
+  const hasParamConflict = useMemo(() => {
+    return props.remoteConflicts?.some(
+      (c) => c.path[0] === "modelParameters" || c.path[c.path.length - 1] === "modelParameters",
+    );
+  }, [props.remoteConflicts]);
+
+  const prevRecipeRef = useRef<{ policy: string; model?: string; mode: string }>({
+    policy: recipe.selection.policy,
+    model: recipe.selection.policy === "pinned" ? recipe.selection.modelName : undefined,
+    mode: recipe.mode,
+  });
+
+  useEffect(() => {
+    const prev = prevRecipeRef.current;
+    const currentPolicy = recipe.selection.policy;
+    const currentModel =
+      recipe.selection.policy === "pinned" ? recipe.selection.modelName : undefined;
+    const currentMode = recipe.mode;
+
+    if (prev.policy !== currentPolicy || prev.model !== currentModel || prev.mode !== currentMode) {
+      prevRecipeRef.current = { policy: currentPolicy, model: currentModel, mode: currentMode };
+      if (recipe.modelParameters && Object.keys(recipe.modelParameters).length > 0) {
+        if (currentPolicy !== "pinned") {
+          const droppedCount = Object.keys(recipe.modelParameters).length;
+          setDroppedParamCount(droppedCount);
+          props.onRecipeChange(withModelParameters(recipe, null));
+        } else {
+          const specs =
+            (activeCatalogFamily?.parameters?.[currentMode] as
+              | VisibleModelParameterSpec[]
+              | undefined) ?? [];
+          const { kept, droppedKeys } = pruneModelParameters(
+            recipe.modelParameters,
+            specs,
+            currentMode,
+          );
+          if (droppedKeys.length > 0) {
+            setDroppedParamCount(droppedKeys.length);
+            props.onRecipeChange(withModelParameters(recipe, kept));
+          }
+        }
+      }
+    }
+  }, [recipe, activeCatalogFamily, props.onRecipeChange]);
+
   // 20260912：提示词输入框自动增高——玻璃卡里它是无边框的，随内容长到 CSS 的 max-height
   // （340px，creationHome.css）为止，更长就在框内滚动。每次渲染后重新量高，任何草稿变化
   //（含 hydration）都能调整到正确高度。
@@ -627,6 +687,23 @@ export function GenerationComposer(props: GenerationComposerProps) {
   /** 改提示词正文；受控组件，值经父级回流。 */
   function setPromptText(text: string) {
     props.onRecipeChange(withPromptText(recipe, text));
+  }
+
+  /** 语音输入结果插入提示词光标处（选区则替换）；只改草稿，不提交。 */
+  function insertDictation(text: string) {
+    const element = promptRef.current;
+    const value = recipe.prompt.text;
+    const next = insertTextAtCursor(
+      value,
+      element?.selectionStart ?? value.length,
+      element?.selectionEnd ?? value.length,
+      text,
+    );
+    setPromptText(next.value);
+    requestAnimationFrame(() => {
+      element?.focus();
+      element?.setSelectionRange(next.caret, next.caret);
+    });
   }
 
   /**
@@ -1330,6 +1407,49 @@ export function GenerationComposer(props: GenerationComposerProps) {
             </div>
           )}
 
+          {recipe.selection.policy === "pinned" &&
+            modelParamSpecs.length > 0 &&
+            (() => {
+              const overrideCount = Object.keys(recipe.modelParameters ?? {}).length;
+              const chipLabel =
+                (t as Record<string, string>)["generation.modelParams.chip"] ?? "Model settings";
+              return (
+                <ComposerMenu
+                  id="modelParameters"
+                  ariaLabel={chipLabel}
+                  conflict={hasParamConflict}
+                  popoverClassName="w-80 p-3"
+                  trigger={
+                    <span
+                      className="generation-composer-chip generation-composer-chip-bare"
+                      data-chip="modelParameters"
+                      data-conflict={hasParamConflict ? "true" : undefined}
+                    >
+                      {overrideCount > 0 ? `${chipLabel} · ${overrideCount}` : chipLabel}
+                    </span>
+                  }
+                >
+                  {() => (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between pb-1 border-b border-line">
+                        <span className="font-semibold text-12 text-fg">{chipLabel}</span>
+                      </div>
+                      <ModelParameterFields
+                        specs={modelParamSpecs}
+                        values={recipe.modelParameters ?? {}}
+                        conflicts={props.remoteConflicts}
+                        density="comfortable"
+                        onChange={(next) => {
+                          setDroppedParamCount(null);
+                          props.onRecipeChange(withModelParameters(recipe, next));
+                        }}
+                      />
+                    </div>
+                  )}
+                </ComposerMenu>
+              );
+            })()}
+
           {/*
            * #5：@ 按钮——下拉列出父级持有的库素材；选中一项把它追加成草稿参考（角色由 shell 推断）。
            * 素材库为空时显示共享的空态提示 `t.generationComposerMentionEmpty`。
@@ -1395,8 +1515,34 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
+          {/* 语音输入（D-813）：沿用工具栏触发器外观，识别文本进提示词光标处。 */}
+          <DictationButton className="generation-composer-trigger" onText={insertDictation} />
+
           {/* F-015：按 scope 的上传入口在提示词左侧的附件列里（20260925 输入卡重设计）。 */}
         </div>
+
+        {droppedParamCount !== null && droppedParamCount > 0 && (
+          <div
+            className="flex items-center justify-between text-11 text-fg-muted px-2.5 py-1.5 bg-surface border border-line rounded-lg mt-1"
+            data-testid="model-params-dropped-hint"
+          >
+            <span>
+              {interpolateMessage(
+                (t as Record<string, string>)["generation.modelParams.dropped"] ??
+                  "{count} model settings were removed because the selected model doesn't support them.",
+                { count: droppedParamCount },
+              )}
+            </span>
+            <button
+              type="button"
+              className="cursor-pointer text-fg-subtle hover:text-fg ml-2 text-12"
+              onClick={() => setDroppedParamCount(null)}
+              aria-label={t.close ?? "Close"}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* D-009 第二层：高级折叠区，按能力门控。放在 chip 滚动容器之外，面板才不会被裁掉。 */}
         <details className="generation-composer-advanced" data-advanced="true">

@@ -17,6 +17,31 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useState } from "react";
 
 /**
+ * 指令改图的来源候选：当前选中、成功且有文件的图片候选；没有则 null（入口按钮据此禁用）。
+ * 精修路由按候选 id 取来源，所以「改的是哪张图」只认已采用的那张，不猜最新一张。
+ */
+export function refineEditCandidate(
+  candidates: MediaCandidate[] | undefined,
+): MediaCandidate | null {
+  return (
+    candidates?.find(
+      (candidate) =>
+        candidate.selected &&
+        candidate.state === "succeeded" &&
+        !!candidate.filePath &&
+        (candidate.mediaKind ?? "image") === "image",
+    ) ?? null
+  );
+}
+
+/** 标记重绘（无标记文件）的精修请求体：`spec` 只含模式、说明与模型，路由要求 multipart。 */
+export function buildMarkEditForm(instruction: string, model: string | null): FormData {
+  const form = new FormData();
+  form.set("spec", JSON.stringify({ mode: "mark_edit", instruction, model }));
+  return form;
+}
+
+/**
  * 取一个候选「当时用的提示词」：优先候选行上的 `prompt`，否则解析 `generationSnapshotRef`。
  *
  * `generationSnapshotRef` 是生成时整份快照的 JSON 文本，只认 `prompt.final` 字段；

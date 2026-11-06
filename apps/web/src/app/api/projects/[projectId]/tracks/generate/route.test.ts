@@ -7,6 +7,11 @@ const state = vi.hoisted(() => ({
   synced: [] as string[],
   order: [] as string[],
   references: {} as Record<string, { role: string }[]>,
+  /** 为 false 时 requireProject 返回 null，模拟他人的项目。 */
+  projectVisible: true,
+  /** 注入的模型参数规格；null 表示模型不可见。 */
+  specs: null as unknown[] | null,
+  specResolutions: [] as string[][],
   rows: [
     { id: "trk_1", order: 0, model: null, scriptEpisodeId: null, legacyScriptEpisodeId: null },
   ] as Array<{
@@ -42,7 +47,19 @@ vi.mock("@/lib/server/mediaCandidates", () => ({
   },
 }));
 vi.mock("@/lib/server/guard", () => ({
-  requireProject: async () => ({ id: "project", userId: "user" }),
+  requireProject: async () => (state.projectVisible ? { id: "project", userId: "user" } : null),
+}));
+vi.mock("@/lib/server/modelParameterSpecs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/modelParameterSpecs")>()),
+  resolveModelParameterSpecsForProject: (
+    _db: unknown,
+    _projectId: string,
+    providerId: string,
+    modelName: string,
+  ) => {
+    state.specResolutions.push([providerId, modelName]);
+    return state.specs;
+  },
 }));
 vi.mock("@/lib/server/defaultModels", () => ({ defaultModelRefForKind: () => "p::video-model" }));
 vi.mock("@/lib/server/projectMediaSync", () => ({ ensureProjectProductionMediaVersions: vi.fn() }));
@@ -63,8 +80,16 @@ vi.mock("@/lib/server/workers", () => ({
   resolveComfyWorkflow: () => ({ id: "cwf_85a4295c9b6302f1", json: "{}" }),
   resolveJobProvider: () => ({
     def: {
+      id: "p",
       transport: "comfyui",
-      models: [{ kind: "video", modelName: "video-model", durations: [5, 8, 15] }],
+      models: [
+        {
+          kind: "video",
+          modelName: "video-model",
+          durations: [5, 8, 15],
+          supportsAudio: true,
+        },
+      ],
     },
     modelName: "video-model",
   }),
@@ -106,6 +131,9 @@ describe("POST tracks/generate 时长夹取", () => {
     state.synced = [];
     state.order = [];
     state.references = {};
+    state.projectVisible = true;
+    state.specs = null;
+    state.specResolutions = [];
     state.rows = [
       { id: "trk_1", order: 0, model: null, scriptEpisodeId: null, legacyScriptEpisodeId: null },
     ];
@@ -168,5 +196,102 @@ describe("POST tracks/generate 时长夹取", () => {
     expect(state.created[0]?.model).toBe(
       "comfyui::comfyui-minimax-h3-studio-i2v:cwf_1581cded21e80cd9",
     );
+  });
+
+  describe("模型专属参数", () => {
+    const SPEC = {
+      key: "audioKind",
+      wireKey: "audio_type",
+      labelKey: "generation.modelParams.audioKind",
+      type: "enum",
+      options: [
+        { value: "dialogue", labelKey: "generation.modelParams.audioKind.dialogue" },
+        { value: "sfx", labelKey: "generation.modelParams.audioKind.sfx" },
+      ],
+      default: "dialogue",
+      evidence: { kind: "deployment", ref: "docs/evidence/audio-kind.md" },
+    };
+
+    it("带参数但 model 为 null 返回 400 且不建任务", async () => {
+      state.specs = [SPEC];
+      const res = await call({ trackIds: ["trk_1"], modelParameters: { audioKind: "sfx" } });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "model_parameters_require_model" });
+      expect(state.created).toHaveLength(0);
+    });
+
+    it("空对象等同没有参数，model 为 null 照常提交", async () => {
+      const res = await call({ trackIds: ["trk_1"], modelParameters: {} });
+      expect(res.status).toBe(200);
+      expect(state.created[0]?.payload).not.toHaveProperty("modelParameters");
+    });
+
+    it("冲突整批不建任务返回 422 并带冲突列表", async () => {
+      state.specs = [SPEC];
+      state.rows = ["a", "b"].map((id, order) => ({
+        id,
+        order,
+        model: null,
+        scriptEpisodeId: null,
+        legacyScriptEpisodeId: null,
+      }));
+      const res = await call({
+        trackIds: ["a", "b"],
+        model: "p::video-model",
+        modelParameters: { audioKind: "music" },
+      });
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.error).toBe("model_parameter_conflict");
+      expect(body.conflicts).toEqual([
+        {
+          code: "model_parameter_invalid_value",
+          path: ["modelParameters", "audioKind"],
+          messageKey: "generation.capability.model_parameter_invalid_value",
+          actual: "music",
+          allowed: ["dialogue", "sfx"],
+        },
+      ]);
+      expect(state.created).toHaveLength(0);
+      expect(state.order).toEqual([]);
+    });
+
+    it("模型不可见时所有参数键按 model_parameter_unknown 拒绝", async () => {
+      state.specs = null;
+      const res = await call({
+        trackIds: ["trk_1"],
+        model: "p::video-model",
+        modelParameters: { audioKind: "sfx" },
+      });
+      expect(res.status).toBe(422);
+      expect((await res.json()).conflicts[0].code).toBe("model_parameter_unknown");
+    });
+
+    it("通过时任务 payload 含按 key 排序的 applied 列表，并按解析出的 provider 与模型取规格", async () => {
+      state.specs = [SPEC];
+      const res = await call({
+        trackIds: ["trk_1"],
+        model: "p::video-model",
+        modelParameters: { audioKind: "sfx" },
+      });
+      expect(res.status).toBe(200);
+      expect(state.specResolutions).toEqual([["p", "video-model"]]);
+      expect(state.created[0]?.payload).toMatchObject({
+        modelParameters: [{ key: "audioKind", wireKey: "audio_type", value: "sfx" }],
+      });
+    });
+
+    it("他人项目返回 404 且不解析规格", async () => {
+      state.projectVisible = false;
+      state.specs = [SPEC];
+      const res = await call({
+        trackIds: ["trk_1"],
+        model: "p::video-model",
+        modelParameters: { audioKind: "sfx" },
+      });
+      expect(res.status).toBe(404);
+      expect(state.specResolutions).toEqual([]);
+      expect(state.created).toHaveLength(0);
+    });
   });
 });

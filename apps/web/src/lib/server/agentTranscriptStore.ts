@@ -3,7 +3,7 @@
  *
  * 数据通道：session 事件 → 事件折叠（{@link applyAgentTranscriptEvent}）→ 快照 → `agentSessions.transcript`。
  * 时序：文本类增量采用「首个增量起 200ms 落一次」的节流（不是防抖，后续增量不会推迟这次写入）；
- * 轮次开始、工具调用/结果、审批、提问、usage 这些结构性事件会立刻落库，保证进程崩溃时历史至少停在结构边界上。
+ * 轮次开始、工具调用/结果、审批、提问、引导注入、usage 这些结构性事件会立刻落库，保证进程崩溃时历史至少停在结构边界上。
  * 边界：不自己读写数据库，`save` 由调用方提供（路由把它绑到具体会话行）。
  */
 
@@ -67,6 +67,7 @@ export function createAgentTranscriptPersistence(options: {
         event.type === "tool_result" ||
         event.type === "approval" ||
         event.type === "user_question" ||
+        event.type === "steer_injected" ||
         event.type === "usage"
       ) {
         flush();
@@ -75,6 +76,14 @@ export function createAgentTranscriptPersistence(options: {
     /** 收成终态并立即落库；轮次结束时必须调用，否则最后的改动只留在内存。 */
     finish(outcome: Parameters<typeof finishAgentTranscriptTurn>[1]) {
       snapshot = finishAgentTranscriptTurn(snapshot, outcome);
+      flush();
+    },
+    /**
+     * 对内存快照应用一次纯函数变换并立即落库，用于事件之外的改动（引导、未发送消息等）。
+     * `update` 必须返回新快照，不得修改传入对象。
+     */
+    apply(update: (current: AgentTranscriptSnapshot) => AgentTranscriptSnapshot) {
+      snapshot = update(snapshot);
       flush();
     },
     flush,

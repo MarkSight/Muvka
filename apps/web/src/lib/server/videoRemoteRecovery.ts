@@ -5,15 +5,22 @@
  * 数据通道：视频 worker 提交远端成功后写 `video_candidates`（远端 provider/model/jobId + 冻结输入
  * 指纹）→ 本模块按间隔扫可恢复候选 → 轮询 provider → `storeRemoteAsset` 落盘 → 候选 succeeded →
  * 满足条件时让轨道选中；候选变化经 `onCandidateChange` 发给项目变更流。
- * 判据：「远端可能还在跑」= 候选有 `remoteJobId`、state 属于 `RECOVERABLE_STATES` 且 `recoverAfter`
- * 已到，或 `submission_unknown` 已超过 `SUBMISSION_UNKNOWN_TIMEOUT_MS`；「远端结果拿不到」= provider
- * 报 failed/cancelled/expired，或 succeeded 但没有可下载的 URL（后者只标 blocked，下一轮再试）。
+ * 判据：「远端可能还在跑」= 候选有 `remoteJobId`、state 属于 `RECOVERABLE_STATES`、`recoveryState`
+ * 不是 `interrupted` 且 `recoverAfter` 已到，或 `submission_unknown` 已超过
+ * `SUBMISSION_UNKNOWN_TIMEOUT_MS`；「远端结果拿不到」= provider 报 failed/cancelled/expired，或
+ * succeeded 但结果链接重查后仍不可下载 / 被拒 / 超限（终态），或没有可下载的 URL（只标 blocked，
+ * 下一轮再试）。
  * 轮询与超时：本地 task 超时或取消只表示本地不再等，不代表远端失败；晚到的成功按候选接入，不静默
  * 丢弃，也不覆盖用户后来选中或更新的版本。
- * 失败的用户可见后果：候选落到 failed/expired 后不再自动恢复，只能等用户重试；blocked 的候选每轮
- * 重试，轨道保持原来的选中态。
- * 重试分类：generic 查询错误保留回执并退避一轮；provider 定义不可见或凭证解析
- * 不到直接判 failed；下载失败与非法 URL 落 blocked 继续重试。
+ * 失败的用户可见后果：候选落到 failed/expired 后不再自动恢复，`recoveryState` 记 `ignored`，只能等
+ * 用户重新生成；blocked 的候选按退避重试，轨道保持原来的选中态。
+ * 重试分类（D-1114～D-1116）：
+ * - 查询错误、瞬时下载失败、未预期异常算「查询中断类」，从首次失败起计窗口，退避前 10 分钟 30 s、
+ *   之后 5 min，满 `RECOVERY_INTERRUPT_WINDOW_MS` 转 `interrupted` 并停止自动轮询，等用户重查或放弃；
+ * - 下载 `link_expired`：同一轮立即重查原任务，拿到不同 URL 就再下载，仍过期累计
+ *   `LINK_REFRESH_LIMIT` 次判 `expired`；`rejected` / `too_large` 直接判 failed；
+ * - provider 定义不可见或凭证解析不到直接判 failed；非法 URL 与无 URL 落 blocked 继续重试；
+ * - 所有终态都不调用结算。
  * 隔离：owner 由 `resolveOwnerIdForProject` 从候选所属项目反查，凭证按 owner 解析；解析不到就失败，
  * 不换别人的端点（D-024）。
  * @see docs/designs/2026-06-22-video-remote-result-recovery-design.md
@@ -56,7 +63,7 @@ import {
 } from "./providerConfigResolution";
 import { findVisibleProviderDefinition } from "./providerDefinitions";
 import { hydrateProviderConfig } from "./secrets";
-import { storeRemoteAsset } from "./storage";
+import { RemoteMediaDownloadError, storeRemoteAsset } from "./storage";
 import { VideoIngestPostprocessError, finalizeVideoForIngest } from "./videoAudioPolicy";
 
 type Candidate = typeof videoCandidates.$inferSelect;
@@ -75,6 +82,19 @@ const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"]
  * 没有配置项，改这里会同时改变扫描频率和重试间隔。
  */
 const RECOVERY_INTERVAL_MS = 30_000;
+/** 同一候选结果链接重查后仍过期的累计上限，达到即终态 `expired`。 */
+export const LINK_REFRESH_LIMIT = 3;
+/** 「查询中断类」失败持续多久转 `interrupted`（6 小时），覆盖一夜断网之外的短时故障。 */
+export const RECOVERY_INTERRUPT_WINDOW_MS = 6 * 3_600_000;
+/** 中断窗口里前 10 分钟用短退避。 */
+const INTERRUPT_FAST_PHASE_MS = 10 * 60_000;
+/** 不再自动轮询、等待用户处理的 `recoveryState`。 */
+const HALTED_RECOVERY_STATES = ["interrupted", "abandoned"];
+
+/** 查询中断窗口里的退避：前 10 分钟 30 s，之后 5 min。参数是已持续失败的毫秒数。 */
+export function interruptBackoffMs(failingForMs: number): number {
+  return failingForMs < INTERRUPT_FAST_PHASE_MS ? RECOVERY_INTERVAL_MS : 5 * 60_000;
+}
 const execFile = promisify(execFileCallback);
 
 /**
@@ -580,6 +600,8 @@ export async function recoverVideoRemoteResults(
           row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
         );
       }
+      // interrupted / abandoned 等用户处理：不自动轮询。
+      if (HALTED_RECOVERY_STATES.includes(row.recoveryState)) return false;
       // 其余状态看退避时刻；未设置表示立即可查。
       return row.recoverAfter == null || row.recoverAfter <= timestamp;
     })
@@ -596,13 +618,17 @@ export async function recoverVideoRemoteResults(
   };
 
   for (const row of rows) {
-    const outcome = await recoverOneVideoCandidate(
-      db,
-      row,
-      timestamp,
-      true,
-      options.shouldStripAudio,
-    );
+    // 逐行隔离：一个候选的未预期异常只落在它自己身上，不能挡住同批其余候选。
+    let outcome: Awaited<ReturnType<typeof recoverOneVideoCandidate>>;
+    try {
+      outcome = await recoverOneVideoCandidate(db, row, timestamp, true, options.shouldStripAudio);
+    } catch (error) {
+      console.warn("[video-remote-recovery] candidate recovery failed", row.id, error);
+      outcome = recordInterruptFailure(db, row, timestamp, {
+        reason: `recovery_unexpected_error: ${errorMessage(error).slice(0, 200)}`,
+        recoveryState: "blocked",
+      });
+    }
     result[outcome] += 1;
     // pending 不算真正的状态变化，不推变更事件。
     if (outcome !== "pending") {
@@ -939,7 +965,7 @@ async function recoverOneVideoCandidate(
   timestamp: number,
   updateTrackLifecycle = true,
   shouldStripAudio?: ShouldStripAudio,
-): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
+): Promise<RecoveryOutcome> {
   const track = db
     .select()
     .from(videoTracks)
@@ -981,63 +1007,16 @@ async function recoverOneVideoCandidate(
   }
   // 用候选自己记的 provider/model 查：远端任务是用当时那份提交的，不跟着轨道当前模型走。
   const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
-  let polled: Awaited<ReturnType<typeof pollRemoteCandidate>>;
+  let polled: PolledCandidate;
   try {
     polled = await pollRemoteCandidate(db, providerId, ownerId, candidate.remoteModel, remoteJobId);
   } catch (error) {
     if (!(error instanceof AsyncJobPollError)) throw error;
-    // HTTP/网络查询失败无法证明远端失败。保留同一回执，恢复循环下一轮再查。
-    db.update(videoCandidates)
-      .set({
-        recoveryState: "pending",
-        lastPolledAt: timestamp,
-        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
-      })
-      .where(
-        and(
-          eq(videoCandidates.projectId, candidate.projectId),
-          eq(videoCandidates.id, candidate.id),
-        ),
-      )
-      .run();
-    return "pending";
+    // HTTP/网络查询失败无法证明远端失败。保留同一回执，按中断窗口退避后下一轮再查。
+    return recordInterruptFailure(db, candidate, timestamp, { recoveryState: "pending" });
   }
-  if (polled.state === "running") {
-    db.update(videoCandidates)
-      .set({
-        remoteState: "running",
-        recoveryState: "pending",
-        lastPolledAt: timestamp,
-        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
-      })
-      .where(
-        and(
-          eq(videoCandidates.projectId, candidate.projectId),
-          eq(videoCandidates.id, candidate.id),
-        ),
-      )
-      .run();
-    return "pending";
-  }
-  // 终态失败：过期是 provider 的保留窗口过了，只记状态、不当成错误重试。
-  if (polled.state !== "succeeded") {
-    db.update(videoCandidates)
-      .set({
-        state: polled.state === "expired" ? "expired" : "failed",
-        remoteState: polled.state,
-        recoveryState: polled.state === "expired" ? "ignored" : "recovered",
-        errorReason: polled.error ?? `Remote video job ${polled.state}`,
-        lastPolledAt: timestamp,
-      })
-      .where(
-        and(
-          eq(videoCandidates.projectId, candidate.projectId),
-          eq(videoCandidates.id, candidate.id),
-        ),
-      )
-      .run();
-    return "failed";
-  }
+  const notSucceeded = applyNonSuccessPoll(db, candidate, polled, timestamp);
+  if (notSucceeded) return notSucceeded;
   // 成功但拿不到结果地址：标 blocked 等下一轮（可能是 provider 侧回执延迟或响应缺字段）。
   if (!polled.resultUrl) {
     blockCandidate(
@@ -1052,18 +1031,8 @@ async function recoverOneVideoCandidate(
 
   // provider 给的结果必须是可下载的 URL，不能是本地存储引用，也不能是长得像命令的字符串——
   // 否则 `storeRemoteAsset` 的本地路径快路径会把它当本地文件处理。
-  let remoteResultUrl: string;
-  try {
-    const resultUrl = new URL(polled.resultUrl);
-    if (
-      !["http:", "https:"].includes(resultUrl.protocol) ||
-      resultUrl.username ||
-      resultUrl.password
-    ) {
-      throw new Error("invalid_remote_video_url");
-    }
-    remoteResultUrl = resultUrl.toString();
-  } catch {
+  const remoteResultUrl = parseRemoteResultUrl(polled.resultUrl);
+  if (!remoteResultUrl) {
     blockCandidate(
       db,
       candidate.projectId,
@@ -1075,15 +1044,31 @@ async function recoverOneVideoCandidate(
   }
 
   // 落盘远端结果；原生音画 provider（H3、Seedance 等）顺带确认音轨在不在。
-  const { filePath, audioValidated, audioMissing } = await storeRemoteAssetWithAudioValidation(
-    db,
-    remoteResultUrl,
-    polled.allowedPrivateOrigins ?? [],
-    polled.hasNativeAudio,
-    candidate.id,
-    candidate.projectId,
-    timestamp,
-  );
+  // 下载失败按 D-1114 分类处理：过期链接同轮重查，瞬时失败退避，被拒 / 超限判终态。
+  let downloaded: Awaited<ReturnType<typeof storeRemoteAssetWithAudioValidation>>;
+  try {
+    downloaded = await storeRemoteAssetWithAudioValidation(
+      db,
+      remoteResultUrl,
+      polled.allowedPrivateOrigins ?? [],
+      polled.hasNativeAudio,
+      candidate.id,
+      candidate.projectId,
+      timestamp,
+    );
+  } catch (error) {
+    if (!(error instanceof RemoteMediaDownloadError)) throw error;
+    const handled = await handleDownloadFailure(db, candidate, error, {
+      providerId,
+      ownerId,
+      remoteJobId,
+      failedUrl: remoteResultUrl,
+      timestamp,
+    });
+    if (handled.outcome) return handled.outcome;
+    downloaded = handled.downloaded;
+  }
+  const { filePath, audioMissing } = downloaded;
 
   const currentTrack = db
     .select()
@@ -1166,6 +1151,8 @@ async function recoverOneVideoCandidate(
         filePath,
         remoteState: "succeeded",
         recoveryState: "recovered",
+        recoveryFailingSince: null,
+        linkRefreshCount: 0,
         errorReason: recoveryNotes.length > 0 ? recoveryNotes.join(" ") : null,
         lastPolledAt: timestamp,
       })
@@ -1202,6 +1189,357 @@ async function recoverOneVideoCandidate(
     }
   }
   return "recovered";
+}
+
+type RecoveryOutcome = "recovered" | "pending" | "failed" | "blocked" | "ignored";
+type PolledCandidate = Awaited<ReturnType<typeof pollRemoteCandidate>>;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 比较结果链接是否同一个：去掉查询串（签名 token 每次都变）后的完整 URL。 */
+function stripUrlQuery(url: string): string {
+  const parsed = new URL(url);
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+/** 结果地址必须是不带凭证的 http(s) URL；不合格返回 null。 */
+function parseRemoteResultUrl(raw: string): string | null {
+  try {
+    const resultUrl = new URL(raw);
+    if (
+      !["http:", "https:"].includes(resultUrl.protocol) ||
+      resultUrl.username ||
+      resultUrl.password
+    ) {
+      return null;
+    }
+    return resultUrl.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 记一次「查询中断类」失败（查询错误、瞬时下载失败、未预期异常）：首次失败写 `recoveryFailingSince`，
+ * 按已持续时长退避；满 `RECOVERY_INTERRUPT_WINDOW_MS` 转 `interrupted` 并清空 `recoverAfter`，
+ * 扫描不再拾起。`interrupted` 对外按 blocked 计数（等人处理）。
+ */
+function recordInterruptFailure(
+  db: MuvkaDb,
+  candidate: Candidate,
+  timestamp: number,
+  input: { reason?: string; recoveryState: "pending" | "blocked" },
+): "pending" | "blocked" {
+  const failingSince = candidate.recoveryFailingSince ?? timestamp;
+  const failingFor = timestamp - failingSince;
+  const interrupted = failingFor >= RECOVERY_INTERRUPT_WINDOW_MS;
+  db.update(videoCandidates)
+    .set(
+      interrupted
+        ? {
+            recoveryState: "interrupted",
+            errorReason: "remote_recovery_interrupted",
+            recoveryFailingSince: failingSince,
+            lastPolledAt: timestamp,
+            recoverAfter: null,
+          }
+        : {
+            recoveryState: input.recoveryState,
+            ...(input.reason ? { errorReason: input.reason } : {}),
+            recoveryFailingSince: failingSince,
+            lastPolledAt: timestamp,
+            recoverAfter: timestamp + interruptBackoffMs(failingFor),
+          },
+    )
+    .where(
+      and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
+    )
+    .run();
+  return interrupted ? "blocked" : input.recoveryState;
+}
+
+/**
+ * 处理一次轮询的非成功结果：running 只更新退避并清空中断窗口；failed / cancelled / expired
+ * 落供应商终态（`recoveryState = ignored`，不结算）。成功返回 null，交调用方取结果。
+ */
+function applyNonSuccessPoll(
+  db: MuvkaDb,
+  candidate: Candidate,
+  polled: PolledCandidate,
+  timestamp: number,
+): "pending" | "failed" | null {
+  const where = and(
+    eq(videoCandidates.projectId, candidate.projectId),
+    eq(videoCandidates.id, candidate.id),
+  );
+  if (polled.state === "running") {
+    db.update(videoCandidates)
+      .set({
+        remoteState: "running",
+        recoveryState: "pending",
+        recoveryFailingSince: null,
+        lastPolledAt: timestamp,
+        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+      })
+      .where(where)
+      .run();
+    return "pending";
+  }
+  if (polled.state === "succeeded") return null;
+  // 终态失败：过期是 provider 的保留窗口过了，只记状态、不当成错误重试。
+  db.update(videoCandidates)
+    .set({
+      state: polled.state === "expired" ? "expired" : "failed",
+      remoteState: polled.state,
+      recoveryState: "ignored",
+      recoveryFailingSince: null,
+      errorReason: polled.error ?? `Remote video job ${polled.state}`,
+      lastPolledAt: timestamp,
+    })
+    .where(where)
+    .run();
+  return "failed";
+}
+
+/** 结果拿不到且重试无益：写失败 / 过期终态，`recoveryState = ignored`，不结算。 */
+function finalizeUnavailableResult(
+  db: MuvkaDb,
+  candidate: Candidate,
+  input: { state: "failed" | "expired"; reason: string; timestamp: number },
+): "failed" {
+  db.update(videoCandidates)
+    .set({
+      state: input.state,
+      ...(input.state === "expired" ? { remoteState: "expired" } : {}),
+      recoveryState: "ignored",
+      recoveryFailingSince: null,
+      errorReason: input.reason,
+      lastPolledAt: input.timestamp,
+      recoverAfter: null,
+    })
+    .where(
+      and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
+    )
+    .run();
+  return "failed";
+}
+
+/** 非 `link_expired` 的下载失败分类：rejected / too_large 终态，transient 退避并计入中断窗口。 */
+function settleNonExpiredDownloadFailure(
+  db: MuvkaDb,
+  candidate: Candidate,
+  error: RemoteMediaDownloadError,
+  timestamp: number,
+): RecoveryOutcome {
+  if (error.kind === "rejected") {
+    return finalizeUnavailableResult(db, candidate, {
+      state: "failed",
+      reason: "remote_result_unavailable",
+      timestamp,
+    });
+  }
+  if (error.kind === "too_large") {
+    return finalizeUnavailableResult(db, candidate, {
+      state: "failed",
+      reason: "remote_result_too_large",
+      timestamp,
+    });
+  }
+  return recordInterruptFailure(db, candidate, timestamp, {
+    reason: `remote_result_download_transient: ${error.message.slice(0, 200)}`,
+    recoveryState: "blocked",
+  });
+}
+
+/**
+ * 下载失败的分类处理（D-1115）。`link_expired`：同一轮立即重查一次原任务；查询失败走中断窗口，
+ * 非成功终态走供应商终态，拿到与上次不同的 URL 就再下载一次（成功则返回新结果继续入库）；
+ * 仍过期或 URL 相同则累计 `linkRefreshCount`，达到 `LINK_REFRESH_LIMIT` 判 `expired`，否则
+ * blocked + 退避。返回 `outcome` 表示本候选本轮已处理完，否则返回重查后下载成功的结果。
+ */
+async function handleDownloadFailure(
+  db: MuvkaDb,
+  candidate: Candidate,
+  error: RemoteMediaDownloadError,
+  context: {
+    providerId: string;
+    ownerId: string | null;
+    remoteJobId: string;
+    failedUrl: string;
+    timestamp: number;
+  },
+): Promise<
+  | { outcome: RecoveryOutcome }
+  | {
+      outcome?: undefined;
+      downloaded: Awaited<ReturnType<typeof storeRemoteAssetWithAudioValidation>>;
+    }
+> {
+  const { timestamp } = context;
+  if (error.kind !== "link_expired") {
+    return { outcome: settleNonExpiredDownloadFailure(db, candidate, error, timestamp) };
+  }
+
+  let requeried: PolledCandidate;
+  try {
+    requeried = await pollRemoteCandidate(
+      db,
+      context.providerId,
+      context.ownerId,
+      candidate.remoteModel,
+      context.remoteJobId,
+    );
+  } catch (pollError) {
+    if (!(pollError instanceof AsyncJobPollError)) throw pollError;
+    return {
+      outcome: recordInterruptFailure(db, candidate, timestamp, { recoveryState: "pending" }),
+    };
+  }
+  const notSucceeded = applyNonSuccessPoll(db, candidate, requeried, timestamp);
+  if (notSucceeded) return { outcome: notSucceeded };
+  const freshUrl = requeried.resultUrl ? parseRemoteResultUrl(requeried.resultUrl) : null;
+  if (!freshUrl) {
+    blockCandidate(
+      db,
+      candidate.projectId,
+      candidate.id,
+      requeried.resultUrl
+        ? "Remote video returned an invalid URL."
+        : "Remote video succeeded without a result URL.",
+      timestamp,
+    );
+    return { outcome: "blocked" };
+  }
+
+  if (stripUrlQuery(freshUrl) !== stripUrlQuery(context.failedUrl)) {
+    try {
+      const downloaded = await storeRemoteAssetWithAudioValidation(
+        db,
+        freshUrl,
+        requeried.allowedPrivateOrigins ?? [],
+        requeried.hasNativeAudio,
+        candidate.id,
+        candidate.projectId,
+        timestamp,
+      );
+      return { downloaded };
+    } catch (retryError) {
+      if (!(retryError instanceof RemoteMediaDownloadError)) throw retryError;
+      if (retryError.kind !== "link_expired") {
+        return { outcome: settleNonExpiredDownloadFailure(db, candidate, retryError, timestamp) };
+      }
+    }
+  }
+
+  const refreshCount = candidate.linkRefreshCount + 1;
+  const where = and(
+    eq(videoCandidates.projectId, candidate.projectId),
+    eq(videoCandidates.id, candidate.id),
+  );
+  if (refreshCount >= LINK_REFRESH_LIMIT) {
+    finalizeUnavailableResult(db, candidate, {
+      state: "expired",
+      reason: "remote_result_link_expired",
+      timestamp,
+    });
+    db.update(videoCandidates).set({ linkRefreshCount: refreshCount }).where(where).run();
+    return { outcome: "failed" };
+  }
+  blockCandidate(db, candidate.projectId, candidate.id, "remote_result_link_expired", timestamp);
+  db.update(videoCandidates).set({ linkRefreshCount: refreshCount }).where(where).run();
+  return { outcome: "blocked" };
+}
+
+/** 重查中断的候选：回到待轮询并清空计数；仅 `interrupted` 允许（D-1116）。 */
+export function recheckVideoCandidateRecovery(
+  db: MuvkaDb,
+  input: { projectId: string; candidateId: string; nowMs?: number },
+) {
+  return applyInterruptedAction(db, input, (timestamp) => ({
+    recoveryState: "pending",
+    recoverAfter: timestamp,
+    recoveryFailingSince: null,
+    linkRefreshCount: 0,
+    errorReason: null,
+  }));
+}
+
+/** 放弃一个中断的候选：落 `failed` / `abandoned`，不再提供重查。 */
+export function abandonVideoCandidateRecovery(
+  db: MuvkaDb,
+  input: { projectId: string; candidateId: string; nowMs?: number },
+) {
+  return applyInterruptedAction(db, input, () => ({
+    state: "failed",
+    recoveryState: "abandoned",
+    recoverAfter: null,
+    errorReason: "remote_recovery_abandoned",
+  }));
+}
+
+/** 任务中心「远端结果」小节的数据：该任务最新一条候选的恢复进度；任务没有候选时为 null。 */
+export interface VideoRemoteRecoveryView {
+  candidateId: string;
+  trackId: string;
+  recoveryState: string;
+  state: string;
+  /** 诊断码（`errorReason` 是稳定码时返回，否则 null）。 */
+  errorCode: string | null;
+}
+
+const STABLE_RECOVERY_CODES = new Set([
+  "remote_result_link_expired",
+  "remote_result_unavailable",
+  "remote_result_too_large",
+  "remote_recovery_interrupted",
+  "remote_recovery_abandoned",
+]);
+
+/** 按 `videoCandidates.taskId` 取最新候选，供 `tasks/[taskId]` 路由附 `remoteRecovery`。 */
+export function readVideoRemoteRecoveryView(
+  db: MuvkaDb,
+  input: { projectId: string; taskId: string },
+): VideoRemoteRecoveryView | null {
+  const row = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(eq(videoCandidates.projectId, input.projectId), eq(videoCandidates.taskId, input.taskId)),
+    )
+    .orderBy(desc(videoCandidates.createdAt))
+    .get();
+  if (!row) return null;
+  return {
+    candidateId: row.id,
+    trackId: row.trackId,
+    recoveryState: row.recoveryState,
+    state: row.state,
+    errorCode:
+      row.errorReason && STABLE_RECOVERY_CODES.has(row.errorReason) ? row.errorReason : null,
+  };
+}
+
+/** 动作的共同前置：`candidate_not_found`（路由 404）与 `recovery_action_not_allowed`（路由 409）。 */
+function applyInterruptedAction(
+  db: MuvkaDb,
+  input: { projectId: string; candidateId: string; nowMs?: number },
+  patch: (timestamp: number) => Partial<typeof videoCandidates.$inferInsert>,
+) {
+  const timestamp = input.nowMs ?? now();
+  return db.transaction((tx) => {
+    const where = and(
+      eq(videoCandidates.projectId, input.projectId),
+      eq(videoCandidates.id, input.candidateId),
+    );
+    const candidate = tx.select().from(videoCandidates).where(where).get();
+    if (!candidate) throw new Error("candidate_not_found");
+    if (candidate.recoveryState !== "interrupted") throw new Error("recovery_action_not_allowed");
+    return tx.update(videoCandidates).set(patch(timestamp)).where(where).returning().get();
+  });
 }
 
 /**
@@ -1260,7 +1598,9 @@ export async function recoverVideoCandidateForTask(
   if (candidate.state === "succeeded") return "recovered";
   if (["failed", "expired"].includes(candidate.state)) return "failed";
   if (candidate.state === "ignored") return "ignored";
-  if (!candidate.remoteJobId) return "blocked";
+  if (!candidate.remoteJobId || HALTED_RECOVERY_STATES.includes(candidate.recoveryState)) {
+    return "blocked";
+  }
   return recoverOneVideoCandidate(db, candidate, now(), false, input.shouldStripAudio);
 }
 

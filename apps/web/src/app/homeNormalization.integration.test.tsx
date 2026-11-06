@@ -1018,6 +1018,7 @@ function projectRow(
     videoRatio: "16:9",
     imageQuality: "standard",
     deletedAt: 0,
+    importState: "ready",
     updatedAt: Date.UTC(2026, 0, 1),
     ...overrides,
   };

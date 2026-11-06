@@ -28,6 +28,9 @@ export const SlotRole = z.enum([
   // 语音合成输入。
   "voice_text", // 需要朗读的文本。
   "voice_id", // 需要使用的已声明声音。
+  // 图像蒙版编辑输入。
+  "edit_source", // 被编辑的原图。
+  "edit_mask", // 编辑区蒙版：白 = 编辑，黑 = 保留，PNG，与原图同尺寸。
 ]);
 export type SlotRole = z.infer<typeof SlotRole>;
 

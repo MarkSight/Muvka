@@ -4,9 +4,9 @@
  * 数据通道：页面/Agent → 本路由 → `narrativeCommands` 落小说与章节行，或 `novelTasks` 入队故事圣经任务
  * → 后续章节由大纲 worker 产出。
  * 边界：本层不写正文、不调 LLM；原创模式只建小说行并排队，章节稍后才出现。
- * 不变量：导入模式的章节拆分是同步完成的，响应回来时章节已经可读；原创模式不是。
+ * 不变量：导入模式的章节写入是同步完成的，响应回来时章节已经可读；原创模式不是。路由不再切分文本，
+ * 分章只发生在导入预览里。
  */
-import { splitChapters } from "@/lib/server/chapterSplit";
 import { serverContext } from "@/lib/server/context";
 import type { DomainErrorCode } from "@/lib/server/dataObjects/contracts";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
@@ -20,23 +20,23 @@ import { enqueueStoryBibleGenerationResult } from "@/lib/server/novelTasks";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { novels } from "@muvka/db";
-import { NOVEL_PROJECT_PREFILL_VERSION, NovelSetupSchema, newId } from "@muvka/shared";
+import {
+  ManuscriptImportConfirmSchema,
+  NOVEL_PROJECT_PREFILL_VERSION,
+  NovelSetupSchema,
+  newId,
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 /**
  * 创建小说请求体，按 `mode` 分叉：
- *  - `import`：粘贴已有书稿，按章节标题切成多章（旧路径，同步完成）。
+ *  - `import`：导入已有书稿，提交的是用户在预览（`import-preview` 路由）里确认过的章节数组，同步写库。
  *  - `authored`：给一个点子加创作设定，建小说行并入队故事圣经生成，章节稍后由大纲 worker 产出。
  */
 const Body = z.discriminatedUnion("mode", [
-  z.object({
-    mode: z.literal("import"),
-    title: z.string().min(1),
-    author: z.string().default(""),
-    text: z.string().refine((text) => text.trim().length > 0),
-  }),
+  ManuscriptImportConfirmSchema,
   z.object({
     mode: z.literal("authored"),
     title: z.string().min(1),
@@ -60,7 +60,7 @@ class NovelImportAbort extends Error {
  * 输入：body 为上方 `Body`（`packages/shared` 的 `NovelSetupSchema` 是 `authored` 模式的设定结构）。
  * 输出：导入模式 `{novel, chapterCount}`；原创模式 `{novel, ...任务提交结构, taskId}`，`taskId` 是
  * 故事圣经生成任务。
- * 错误：404 `not_found`；400 `invalid_input`（含空白正文）；导入领域错误按 `domainErrorStatus` 映射，
+ * 错误：404 `not_found`；400 `invalid_input`（章节为空或超限、已移除的 `text` 字段等）；导入领域错误按 `domainErrorStatus` 映射，
  * 失败会回滚小说和章节，未知持久化异常继续抛出。
  * 副作用：导入模式在同一事务创建小说与章节；原创模式插入小说行并另建一条
  * `story_bible_generation` 任务（判重交 `TaskCenter.createOrReuseActive`）。
@@ -107,7 +107,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const input = parsed.data;
-  const split = splitChapters(input.text);
   try {
     const novel = db.transaction((tx) => {
       const created = createNovel(
@@ -116,7 +115,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         {
           id: newId("nvl"),
           title: input.title,
-          author: input.author,
+          author: input.author ?? "",
           sourcePath: null,
           mode: "import",
         },
@@ -127,7 +126,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         tx,
         { projectId, actor: "user", source: "api", operationId: newId("op") },
         novel.id,
-        split.map((chapter, index) => ({
+        input.chapters.map((chapter, index) => ({
           id: newId("chp"),
           novelId: novel.id,
           index,
@@ -139,7 +138,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       if (!replaced.ok) throw new NovelImportAbort(replaced.code);
       return novel;
     });
-    return NextResponse.json({ novel, chapterCount: split.length });
+    return NextResponse.json({ novel, chapterCount: input.chapters.length });
   } catch (error) {
     if (error instanceof NovelImportAbort) {
       return NextResponse.json({ error: error.code }, { status: domainErrorStatus(error.code) });

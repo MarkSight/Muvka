@@ -9,7 +9,13 @@ import {
   scriptEpisodes,
   users,
 } from "@muvka/db";
-import { AssetVisualSpecSchema, readAssetVisualSpec } from "@muvka/shared";
+import {
+  AssetVisualSpecSchema,
+  LIGHTING_PRESETS,
+  type LightingSpec,
+  type ViewAngleSpec,
+  readAssetVisualSpec,
+} from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,13 +24,16 @@ import {
   deleteAssets,
   deriveAsset,
   deriveThreeViewPoses,
+  deriveViewPose,
   enrichAssetVisualSpec,
   linkEpisodeAsset,
   mergeAssetVisualSpec,
   promoteDerivedAsset,
   readCharacterSheetStatus,
   resetCharacterSheetConfirmation,
+  setSceneLightingBaseline,
   updateAsset,
+  updateDerivedAsset,
 } from "./assetCommands";
 
 function makeDb() {
@@ -893,5 +902,283 @@ describe("asset visual enrichment", () => {
         code: "not_found",
       });
     });
+  });
+});
+
+describe("asset write boundary stores id tokens (D-610)", () => {
+  function seeded() {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_room", type: "scene", name: "病房" });
+    createAsset(db, context(), { id: "ast_hero", type: "character", name: "林晚" });
+    return db;
+  }
+
+  it("updateAsset stores the id for a unique name and surfaces leftovers in details.mentionIssues", () => {
+    const db = seeded();
+    const result = updateAsset(db, context(), "ast_hero", {
+      prompt: "@[asset:林晚] 站在 @[asset:病房] 里，@[asset:不存在]",
+      description: "@[asset:病房]",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      details: { mentionIssues: { unresolved: ["不存在"], ambiguous: [] } },
+    });
+    const row = db.select().from(assets).where(eq(assets.id, "ast_hero")).get();
+    expect(row?.prompt).toBe("@[asset:ast_hero] 站在 @[asset:ast_room] 里，@[asset:不存在]");
+    expect(row?.description).toBe("@[asset:ast_room]");
+  });
+
+  it("createAsset, deriveAsset and updateDerivedAsset canonicalize their text fields", () => {
+    const db = seeded();
+    const created = createAsset(db, context(), {
+      id: "ast_new",
+      type: "prop",
+      name: "信",
+      description: "给 @[asset:林晚]",
+      prompt: "在 @[asset:病房]",
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      value: { description: "给 @[asset:ast_hero]", prompt: "在 @[asset:ast_room]" },
+    });
+    const derived = deriveAsset(db, context(), {
+      id: "das_1",
+      baseAssetId: "ast_hero",
+      kind: "costume",
+      name: "病号服",
+      prompt: "@[asset:林晚] 穿病号服",
+    });
+    expect(derived).toMatchObject({ ok: true, value: { prompt: "@[asset:ast_hero] 穿病号服" } });
+    updateDerivedAsset(db, context(), "das_1", { prompt: "@[asset:病房] 里的 @[asset:林晚]" });
+    expect(db.select().from(derivedAssets).where(eq(derivedAssets.id, "das_1")).get()?.prompt).toBe(
+      "@[asset:ast_room] 里的 @[asset:ast_hero]",
+    );
+  });
+
+  it("does not touch text that has no asset tokens", () => {
+    const db = seeded();
+    const result = updateAsset(db, context(), "ast_hero", { prompt: "plain 100% text" });
+    expect(result).toMatchObject({ ok: true });
+    expect(result).not.toHaveProperty("details");
+  });
+});
+
+const VIEW_RIGHT_45: ViewAngleSpec = {
+  version: 1,
+  azimuthDeg: 45,
+  elevationDeg: 15,
+  shotSize: "medium",
+  lensMm: 50,
+};
+
+const SOFT_DAYLIGHT: LightingSpec = {
+  version: 1,
+  preset: "soft_daylight",
+  ...LIGHTING_PRESETS.soft_daylight,
+};
+
+describe("deriveViewPose (D-713)", () => {
+  function seed(type = "character") {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_base",
+      type,
+      name: "Base",
+      prompt: "银发女骑士",
+      referenceImagePath: "reference://base.png",
+    });
+    return db;
+  }
+
+  it("creates a pose row carrying the canonical view spec and the base image as reference", () => {
+    const db = seed();
+    const result = deriveViewPose(db, context(), {
+      baseAssetId: "ast_base",
+      view: VIEW_RIGHT_45,
+      name: "右前 45°",
+    });
+    if (!result.ok) throw new Error(result.message);
+    expect(result.reused).toBeFalsy();
+    expect(result.value).toMatchObject({
+      baseAssetId: "ast_base",
+      kind: "pose",
+      name: "右前 45°",
+      referenceImagePath: "reference://base.png",
+      generatedImagePath: null,
+    });
+    expect(JSON.parse(result.value.viewSpec ?? "null")).toEqual(VIEW_RIGHT_45);
+    expect(result.changes.map((c) => c.domain)).toContain("derived_assets");
+  });
+
+  it("prefers the base generated image over the reference image", () => {
+    const db = seed();
+    updateAsset(db, context(), "ast_base", { generatedImagePath: "generated://base.png" });
+    const result = deriveViewPose(db, context(), {
+      baseAssetId: "ast_base",
+      view: VIEW_RIGHT_45,
+      name: "v",
+    });
+    if (!result.ok) throw new Error(result.message);
+    expect(result.value.referenceImagePath).toBe("generated://base.png");
+  });
+
+  it("reuses the same view without resetting an existing generated image", () => {
+    const db = seed();
+    const first = deriveViewPose(db, context(), {
+      baseAssetId: "ast_base",
+      view: VIEW_RIGHT_45,
+      name: "first",
+    });
+    if (!first.ok) throw new Error(first.message);
+    db.update(derivedAssets)
+      .set({ generatedImagePath: "generated://pose.png", generationState: "ready" })
+      .where(eq(derivedAssets.id, first.value.id))
+      .run();
+    // 键顺序不同、值相同的视角必须命中同一行（规范 JSON 比较）
+    const reordered = {
+      lensMm: 50,
+      shotSize: "medium",
+      elevationDeg: 15,
+      azimuthDeg: 45,
+      version: 1,
+    } as ViewAngleSpec;
+    const again = deriveViewPose(db, context(), {
+      baseAssetId: "ast_base",
+      view: reordered,
+      name: "another name",
+    });
+    if (!again.ok) throw new Error(again.message);
+    expect(again.reused).toBe(true);
+    expect(again.value.id).toBe(first.value.id);
+    expect(again.changes).toEqual([]);
+    const rows = db.select().from(derivedAssets).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ generatedImagePath: "generated://pose.png" });
+  });
+
+  it("creates a separate row for a different view", () => {
+    const db = seed();
+    deriveViewPose(db, context(), { baseAssetId: "ast_base", view: VIEW_RIGHT_45, name: "a" });
+    const other = deriveViewPose(db, context(), {
+      baseAssetId: "ast_base",
+      view: { ...VIEW_RIGHT_45, azimuthDeg: -90 },
+      name: "b",
+    });
+    if (!other.ok) throw new Error(other.message);
+    expect(other.reused).toBeFalsy();
+    expect(db.select().from(derivedAssets).all()).toHaveLength(2);
+  });
+
+  it("works for scene and prop bases and rejects an unsupported type", () => {
+    for (const type of ["scene", "prop"]) {
+      expect(
+        deriveViewPose(seed(type), context(), {
+          baseAssetId: "ast_base",
+          view: VIEW_RIGHT_45,
+          name: "v",
+        }).ok,
+      ).toBe(true);
+    }
+    const result = deriveViewPose(seed("voice"), context(), {
+      baseAssetId: "ast_base",
+      view: VIEW_RIGHT_45,
+      name: "v",
+    });
+    expect(result).toMatchObject({ ok: false, code: "invalid_relation" });
+  });
+
+  it("rejects a base asset without any image", () => {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_bare", type: "character", name: "Bare" });
+    expect(
+      deriveViewPose(db, context(), { baseAssetId: "ast_bare", view: VIEW_RIGHT_45, name: "v" }),
+    ).toMatchObject({ ok: false, code: "invalid_transition" });
+  });
+
+  it("rejects another project's base asset and an invalid view without writing", () => {
+    const db = seed();
+    expect(
+      deriveViewPose(db, context("prj_2"), {
+        baseAssetId: "ast_base",
+        view: VIEW_RIGHT_45,
+        name: "v",
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(
+      deriveViewPose(db, context(), {
+        baseAssetId: "ast_base",
+        view: { ...VIEW_RIGHT_45, azimuthDeg: 40 },
+        name: "v",
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(db.select().from(derivedAssets).all()).toHaveLength(0);
+  });
+
+  it("accepts the expression derived kind through deriveAsset", () => {
+    const db = seed();
+    const result = deriveAsset(db, context(), {
+      baseAssetId: "ast_base",
+      kind: "expression",
+      name: "smile",
+    });
+    expect(result).toMatchObject({ ok: true, value: { kind: "expression" } });
+  });
+});
+
+describe("setSceneLightingBaseline (D-714)", () => {
+  function seed(type = "scene") {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_scene", type, name: "Hall" });
+    return db;
+  }
+  const readBaseline = (db: ReturnType<typeof makeDb>) =>
+    db.select().from(assets).where(eq(assets.id, "ast_scene")).get()?.lightingBaseline ?? null;
+
+  it("sets, replays and clears the baseline", () => {
+    const db = seed();
+    const set = setSceneLightingBaseline(db, context(), "ast_scene", SOFT_DAYLIGHT);
+    if (!set.ok) throw new Error(set.message);
+    expect(set.reused).toBeFalsy();
+    expect(set.changes.map((c) => c.domain)).toContain("assets");
+    expect(JSON.parse(readBaseline(db) ?? "null")).toEqual(SOFT_DAYLIGHT);
+
+    const same = setSceneLightingBaseline(db, context(), "ast_scene", { ...SOFT_DAYLIGHT });
+    expect(same).toMatchObject({ ok: true, reused: true, changes: [] });
+
+    const cleared = setSceneLightingBaseline(db, context(), "ast_scene", null);
+    expect(cleared.ok).toBe(true);
+    expect(readBaseline(db)).toBeNull();
+    expect(setSceneLightingBaseline(db, context(), "ast_scene", null)).toMatchObject({
+      ok: true,
+      reused: true,
+    });
+  });
+
+  it("refuses a non-scene asset with invalid_transition", () => {
+    const db = seed("character");
+    expect(setSceneLightingBaseline(db, context(), "ast_scene", SOFT_DAYLIGHT)).toMatchObject({
+      ok: false,
+      code: "invalid_transition",
+    });
+  });
+
+  it("refuses other projects, unknown assets and invalid lighting", () => {
+    const db = seed();
+    expect(
+      setSceneLightingBaseline(db, context("prj_2"), "ast_scene", SOFT_DAYLIGHT),
+    ).toMatchObject({ ok: false, code: "not_found" });
+    expect(
+      setSceneLightingBaseline(db, context(), "ast_scene", {
+        ...SOFT_DAYLIGHT,
+        colorTempK: 1,
+      } as unknown as LightingSpec),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(readBaseline(db)).toBeNull();
+  });
+
+  it("keeps updateAsset from writing the baseline (single writer, type level)", () => {
+    const db = seed();
+    // @ts-expect-error lightingBaseline 只能经 setSceneLightingBaseline 写入
+    updateAsset(db, context(), "ast_scene", { lightingBaseline: "x" });
   });
 });

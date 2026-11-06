@@ -553,6 +553,12 @@ optgroup {
     @apply flex h-12 items-center justify-between border-b border-line px-4 sm:px-6;
   }
 
+  /* 智能体面板收起且开关显示时，为右上角悬浮按钮预留避让空位；
+   * 开关宽度约 34px、距右 12px（共占 46px），此处右内边距留出 56px（mobile）/ 64px（sm 及以上）。 */
+  [data-agent-panel-collapsed="true"] .toolbar {
+    @apply pr-14 sm:pr-16;
+  }
+
   .page-title {
     @apply text-20 font-medium text-fg-heading;
     font-family: var(--font-display);

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 常驻生成条：四个固定控件（画幅 / 时长或数量 / 模型 / 候选数）加一个「更多」抽屉（负面提示词、参考强度、
+ * 常驻生成条：模型选择与增强模式切换，加一个「更多」抽屉（负面提示词、参考强度、
  * 译文预览、槽位编辑器、预设与历史）。
  *
  * 纯 UI：本组件不发任何请求。调用方拿到 `GenerationBarSubmission`——其中的 `reviewMode` 与 `translateTo`
@@ -14,7 +14,6 @@
 
 import {
   AUTO_ENHANCE_THRESHOLD,
-  DEFAULT_CANDIDATE_COUNT,
   type EnhanceMode,
   clearGenerationBarMemory,
   readGenerationBarMemory,
@@ -49,11 +48,7 @@ export interface GenerationBarModelOption {
 
 /** 一次提交的完整参数；`negativePrompt` 已按开关归一（关闭时为空串）。 */
 export interface GenerationBarParams {
-  aspect: string;
-  /** 时长（秒）或数量（张），随目标类型而定；界面统一带 `s` 后缀显示。 */
-  durationOrCount: number;
   modelRef: string;
-  candidateCount: number;
   enhanceMode: EnhanceMode;
   negativePrompt: string;
   referenceStrength: ReferenceStrength;
@@ -94,8 +89,6 @@ export function GenerationBar({
   value,
   models,
   defaultModelRef,
-  aspects,
-  durations,
   capabilities,
   autoThreshold = AUTO_ENHANCE_THRESHOLD,
   onSubmit,
@@ -107,10 +100,6 @@ export function GenerationBar({
   value: string;
   models: GenerationBarModelOption[];
   defaultModelRef: string;
-  /** 画幅候选；不传用内置常见档位。 */
-  aspects?: string[];
-  /** 时长（秒）候选；不传用 `[5]`。 */
-  durations?: number[];
   /** 模型能力声明；null 表示取不到，只保留主提交通路。 */
   capabilities: GenerationCapabilities | null;
   /** 「自动」增强判定用的长度阈值；默认取共享常量。 */
@@ -123,12 +112,7 @@ export function GenerationBar({
   // 记忆只在挂载时读一次做初值：之后的修改留在本地 state，由调用方在成功提交后落库。
   const memory = readGenerationBarMemory(projectId, target.kind);
 
-  const [aspect, setAspect] = useState<string>(memory.aspect ?? aspects?.[0] ?? "16:9");
-  const [durationOrCount, setDurationOrCount] = useState<number>(
-    memory.durationOrCount ?? durations?.[0] ?? 5,
-  );
   const [modelRef, setModelRef] = useState<string>(memory.modelRef ?? defaultModelRef);
-  const [candidateCount, setCandidateCount] = useState<number>(memory.candidateCount);
   const [enhanceMode, setEnhanceMode] = useState<EnhanceMode>(memory.enhanceMode);
   const [negativePromptEnabled, setNegativePromptEnabled] = useState<boolean>(
     memory.negativePromptEnabled,
@@ -144,10 +128,7 @@ export function GenerationBar({
   /** 组装参数；负面提示词只在开关打开时取去空白后的文本，关闭即空串（不留残留内容）。 */
   function buildParams(overrides?: Partial<GenerationBarParams>): GenerationBarParams {
     return {
-      aspect,
-      durationOrCount,
       modelRef,
-      candidateCount,
       enhanceMode,
       negativePrompt: negativePromptEnabled ? negativePrompt.trim() : "",
       referenceStrength,
@@ -162,10 +143,7 @@ export function GenerationBar({
   /** 「恢复默认」：先清掉持久化记忆，再把本地控件重置到调用方声明的初值。 */
   function restoreDefault() {
     clearGenerationBarMemory(projectId, target.kind);
-    setAspect(aspects?.[0] ?? "16:9");
-    setDurationOrCount(durations?.[0] ?? 5);
     setModelRef(defaultModelRef);
-    setCandidateCount(DEFAULT_CANDIDATE_COUNT);
     setEnhanceMode("auto");
     setNegativePromptEnabled(false);
     setNegativePrompt("");
@@ -180,10 +158,7 @@ export function GenerationBar({
   function replayLast() {
     const last = readGenerationBarMemory(projectId, target.kind);
     const params: GenerationBarParams = {
-      aspect: last.aspect ?? aspect,
-      durationOrCount: last.durationOrCount ?? durationOrCount,
       modelRef: last.modelRef ?? modelRef,
-      candidateCount: last.candidateCount,
       enhanceMode: last.enhanceMode,
       negativePrompt: last.negativePromptEnabled ? negativePrompt : "",
       referenceStrength,
@@ -199,35 +174,6 @@ export function GenerationBar({
     <div className="space-y-2 rounded-xl border border-line bg-panel p-3 text-12">
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
-          <span className="text-fg-subtle">{t.genBarAspect}</span>
-          <select
-            className="input w-auto"
-            value={aspect}
-            onChange={(event) => setAspect(event.target.value)}
-          >
-            {/* 画幅候选取调用方声明；当前唯一调用方不传，用这组常见档位兜底。 */}
-            {(aspects?.length ? aspects : ["16:9", "9:16", "1:1", "3:4", "4:3"]).map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
-          <span className="text-fg-subtle">{t.genBarDuration}</span>
-          <select
-            className="input w-auto"
-            value={durationOrCount}
-            onChange={(event) => setDurationOrCount(Number(event.target.value))}
-          >
-            {(durations?.length ? durations : [5]).map((d) => (
-              <option key={d} value={d}>
-                {d}s
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
           <span className="text-fg-subtle">{t.genBarModel}</span>
           <select
             className="input w-auto"
@@ -240,17 +186,6 @@ export function GenerationBar({
               </option>
             ))}
           </select>
-        </label>
-        <label className="flex items-center gap-1">
-          <span className="text-fg-subtle">{t.genBarCandidates}</span>
-          <input
-            type="number"
-            min={1}
-            max={16}
-            className="input w-16"
-            value={candidateCount}
-            onChange={(event) => setCandidateCount(clampCount(event.target.value))}
-          />
         </label>
         <div className="flex items-center gap-0.5 rounded-full border border-line p-0.5">
           {ENHANCE_MODES.map((mode) => (
@@ -356,12 +291,4 @@ export function GenerationBar({
       </button>
     </div>
   );
-}
-
-/** 候选数夹取：非数字回落默认候选数，其余向下取整后夹在 1..16。上限 16 与输入框的 `max` 必须同步；
- * 该上限的来源未核实（设计文档只给了默认值 4）。 */
-function clampCount(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_CANDIDATE_COUNT;
-  return Math.min(Math.max(Math.floor(n), 1), 16);
 }

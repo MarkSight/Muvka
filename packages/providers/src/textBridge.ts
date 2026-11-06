@@ -153,14 +153,14 @@ function isRecord(value: unknown): value is Record<string, any> {
  * 从声明式 provider 配置解析出 Vercel AI SDK 的 `LanguageModel`；仓库里只有这一处构造文本 transport。
  *
  * 先按模型折叠 transport/endpoints（多模态 provider 的文本模型可能跑在别的 transport/endpoint 上）。
- * `openai_compatible` 解析不出 baseUrl 时抛错，其余未知 transport 也抛错。`fetchImpl` 与
- * `materializeForProvider` 只作用于 OpenAI 兼容分支，供调用方注入代理或本地图片物化。
+ * `openai_compatible` 解析不出 baseUrl 时抛错，其余未知 transport 也抛错。`fetchImpl` 必填，三个分支都交给 SDK；
+ * `materializeForProvider` 只作用于 OpenAI 兼容分支，供调用方注入本地图片物化。
  */
 export function resolveTextModel(
   providerDef: ProviderDef,
   config: ProviderConfig,
   modelName: string,
-  fetchImpl?: typeof fetch,
+  fetchImpl: typeof fetch,
   materializeForProvider?: MaterializeForProvider,
 ): LanguageModel {
   // 多模态 provider 的文本模型可能跑在与图片/视频模型不同的 transport/endpoint 上，读这两个字段前先折叠到本模型。
@@ -173,7 +173,7 @@ export function resolveTextModel(
       const anthropic = createAnthropic({
         apiKey,
         ...(baseUrl ? { baseURL: baseUrl } : {}),
-        ...(fetchImpl ? { fetch: fetchImpl } : {}),
+        fetch: fetchImpl,
       });
       return anthropic(modelName);
     }
@@ -181,7 +181,7 @@ export function resolveTextModel(
       const minimax = createMiniMax({
         apiKey,
         ...(baseUrl ? { baseURL: baseUrl } : {}),
-        ...(fetchImpl ? { fetch: fetchImpl } : {}),
+        fetch: fetchImpl,
       });
       return minimax(modelName);
     }
@@ -199,7 +199,7 @@ export function resolveTextModel(
         baseURL: baseUrl,
         // 显式声明的头排在 SDK 自己那个之后，所以声明的前缀（例如 `Token `）也真正生效。
         ...(apiKey ? { headers: { [authHeader]: `${authPrefix}${apiKey}` } } : {}),
-        fetch: createOpenAICompatibleFetch(fetchImpl ?? globalThis.fetch, materializeForProvider),
+        fetch: createOpenAICompatibleFetch(fetchImpl, materializeForProvider),
       });
       return provider(modelName);
     }

@@ -195,11 +195,29 @@ describe("theme token guard (docs/design-rules/DESIGN.md §11.4)", () => {
       "mal-status-running",
       "mal-status-danger",
       "mal-media-letterbox",
+      "mal-media-mask-fill",
+      "mal-media-annotation",
+      "mal-media-grid-line",
       "motion-fast",
       "text-14",
     ];
     for (const name of sample) {
       expect(invariantBlock?.vars.has(name), `:root missing --${name}`).toBe(true);
+    }
+  });
+
+  it("documents every --mal-media-* token of tokens.css in DESIGN.md §2.5", () => {
+    const design = readFileSync(
+      fileURLToPath(new URL("../../../../docs/design-rules/DESIGN.md", import.meta.url)),
+      "utf8",
+    );
+    const section = design.slice(design.indexOf("### 2.5 "), design.indexOf("### 2.6 "));
+    const mediaTokens = [...(invariantBlock?.vars.keys() ?? [])].filter((name) =>
+      name.startsWith("mal-media-"),
+    );
+    expect(mediaTokens.length).toBeGreaterThan(0);
+    for (const name of mediaTokens) {
+      expect(section.includes(`\`--${name}\``), `DESIGN.md §2.5 missing --${name}`).toBe(true);
     }
   });
 

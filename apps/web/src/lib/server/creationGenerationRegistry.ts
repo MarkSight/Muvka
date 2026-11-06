@@ -14,6 +14,7 @@ import {
   sortCatalog,
 } from "@/lib/creationModelCatalog";
 import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
+import { resolveModelParameterSpecs } from "@/lib/server/modelParameterSpecs";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
 import { visibleProviderDefinitionEntries } from "@/lib/server/providerDefinitions";
@@ -33,6 +34,7 @@ import {
   projectGenerationCapabilityForUi,
   resolutionShortEdge,
   validateGenerationRecipeCapability,
+  visibleModelParameterSpecs,
 } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 
@@ -264,6 +266,17 @@ export function buildCreationModelCatalog(
           findVisibleProviderDefinition(db, userId, profile.providerId)?.name ?? profile.providerId;
         const family = creationModelFamilyFor(capability, providerName);
         const connected = availability.get(profile.providerId) ?? "unavailable";
+        // 规格只经唯一解析入口取，且按 profile 实际支持的模式逐个投影；模型不可见时一律视为没有规格。
+        const specModel = {
+          parameters:
+            resolveModelParameterSpecs(db, userId, profile.providerId, profile.modelName) ?? [],
+        };
+        const parameters = Object.fromEntries(
+          capability.modes.map(({ mode }) => [
+            mode,
+            visibleModelParameterSpecs(specModel, { mode }),
+          ]),
+        );
         return {
           capability,
           familyId: family.id,
@@ -277,6 +290,7 @@ export function buildCreationModelCatalog(
           rank: family.rank,
           recommended: family.recommended,
           tierNotes: family.tierNotes,
+          parameters,
         };
       },
     ),

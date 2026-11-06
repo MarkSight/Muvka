@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { crc32, createZipStream, planZipEntries, sanitizeZipEntryName } from "./zipArchive";
+import { openZipArchive } from "./zipArchiveReader";
 
 const dir = mkdtempSync(join(tmpdir(), "mal-zip-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -83,7 +84,12 @@ describe("zip stream", () => {
     const entries = Object.entries(payloads).map(([name, bytes]) => {
       const path = join(dir, name);
       writeFileSync(path, bytes);
-      return { name, path, size: bytes.length, mtimeMs: statSync(path).mtimeMs };
+      return {
+        name,
+        size: bytes.length,
+        mtimeMs: statSync(path).mtimeMs,
+        source: { kind: "file" as const, path },
+      };
     });
 
     const zipPath = join(dir, "out.zip");
@@ -104,10 +110,54 @@ describe("zip stream", () => {
     const path = join(dir, "unicode-source.mp4");
     writeFileSync(path, Buffer.from("unicode"));
     const bytes = await collect(
-      createZipStream([{ name: "EP01-镜头01.mp4", path, size: 7, mtimeMs: Date.now() }]),
+      createZipStream([
+        {
+          name: "EP01-镜头01.mp4",
+          size: 7,
+          mtimeMs: Date.now(),
+          source: { kind: "file", path },
+        },
+      ]),
     );
     expect(bytes.readUInt16LE(6) & 0x0800).toBe(0x0800); // 本地头标志位第 11 位 = 名字为 UTF-8
     expect(bytes.includes(Buffer.from("EP01-镜头01.mp4", "utf8"))).toBe(true);
+  });
+
+  it("writes in-memory byte entries alongside file entries", async () => {
+    const path = join(dir, "mixed-source.bin");
+    const fileBytes = Buffer.from("file entry payload ".repeat(500));
+    writeFileSync(path, fileBytes);
+    const memoryBytes = new TextEncoder().encode('{"hello":"manifest"}');
+    const bytes = await collect(
+      createZipStream([
+        {
+          name: "manifest.json",
+          size: memoryBytes.length,
+          source: { kind: "bytes", bytes: memoryBytes },
+        },
+        { name: "media/1-clip.bin", size: fileBytes.length, source: { kind: "file", path } },
+      ]),
+    );
+    const reader = await openZipArchive(
+      { kind: "bytes", bytes },
+      {
+        maxEntries: 10,
+        maxTotalUncompressedBytes: 1 << 20,
+        maxEntryUncompressedBytes: 1 << 20,
+        maxCompressionRatio: 50,
+      },
+    );
+    try {
+      // 条目顺序即写入顺序：内存条目排第一，清单必须是包里的第一条。
+      expect(reader.entries().map((entry) => entry.name)).toEqual([
+        "manifest.json",
+        "media/1-clip.bin",
+      ]);
+      expect((await reader.readEntry("manifest.json")).equals(Buffer.from(memoryBytes))).toBe(true);
+      expect((await reader.readEntry("media/1-clip.bin")).equals(fileBytes)).toBe(true);
+    } finally {
+      await reader.close();
+    }
   });
 
   it("writes an empty but valid archive when there is nothing to pack", async () => {

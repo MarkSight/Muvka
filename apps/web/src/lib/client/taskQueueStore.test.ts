@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { TASK_QUEUE_REFETCH_INTERVAL_MS, deriveTaskQueue, tasksQueryKey } from "./taskQueueStore";
+import {
+  TASK_QUEUE_REFETCH_INTERVAL_MS,
+  deriveTaskQueue,
+  taskQueueRefetchOptions,
+  tasksQueryKey,
+} from "./taskQueueStore";
 import type { TaskRow } from "./taskQueueStore";
 
 function task(id: string, state: TaskRow["state"], endTime: number | null = null): TaskRow {
@@ -60,5 +65,16 @@ describe("task queue store logic", () => {
 
     expect(initial.newlyTerminalSinceLastRender).toEqual([]);
     expect(next.newlyTerminalSinceLastRender.map((row) => row.id)).toEqual(["waiting"]);
+  });
+
+  it("polls in the background only when the caller asks for it", () => {
+    expect(taskQueueRefetchOptions(false)).toEqual({
+      refetchInterval: 30_000,
+      refetchIntervalInBackground: false,
+    });
+    expect(taskQueueRefetchOptions(true)).toEqual({
+      refetchInterval: 30_000,
+      refetchIntervalInBackground: true,
+    });
   });
 });

@@ -15,6 +15,10 @@ import { approveTrackKeyframesForGeneration } from "@/lib/server/mediaCandidates
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：必须保留
  * `assertTaskEntrypoint`、`resolveProjectTaskBinding` 与 `workflowBinding` 的调用形态。
  */
+import {
+  resolveModelParameterSpecsForProject,
+  trackModelParameterConflicts,
+} from "@/lib/server/modelParameterSpecs";
 import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaSync";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
@@ -23,7 +27,12 @@ import { syncTrackReferences } from "@/lib/server/trackReferenceSync";
 import { routeTrackVideoModel } from "@/lib/server/trackVideoModelRouting";
 import { resolveComfyWorkflow, resolveJobProvider } from "@/lib/server/workers";
 import { storyboards, videoTracks } from "@muvka/db";
-import { newId } from "@muvka/shared";
+import {
+  type GenerationCapabilityConflict,
+  ModelParameterValuesSchema,
+  appliedModelParameters,
+  newId,
+} from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -34,7 +43,46 @@ const Body = z.object({
   model: z.string().nullable().default(null),
   /** 用户在连续性提示上确认过；确认后附带审计原因并把操作人记成项目所有者。 */
   confirmed: z.boolean().optional().default(false),
+  /** 模型专属参数（用户显式设置的键）；非空时必须同时钉住 `model`，自动回退没有确定的规格可解释。 */
+  modelParameters: ModelParameterValuesSchema.optional(),
 });
+
+/**
+ * 校验并冻结轨道生成的模型专属参数。
+ *
+ * 规格按 `resolveJobProvider` 解出的定义与模型名取（与 worker 派发同一解析口径）；解析不出或规格
+ * 不可见时返回全部键 `model_parameter_unknown` 的冲突。`nativeAudio` 取模型是否支持原生音轨，
+ * 编译后是否真有原生音轨由 worker 再裁决。
+ */
+function checkTrackModelParameters(
+  db: ReturnType<typeof serverContext>["db"],
+  projectId: string,
+  modelRef: string,
+  values: Record<string, string | number | boolean>,
+):
+  | { ok: true; applied: ReturnType<typeof appliedModelParameters> }
+  | { ok: false; conflicts: GenerationCapabilityConflict[] } {
+  let specs: ReturnType<typeof resolveModelParameterSpecsForProject> = null;
+  let nativeAudio = false;
+  try {
+    const resolved = resolveJobProvider(db, projectId, "video", modelRef);
+    specs = resolveModelParameterSpecsForProject(
+      db,
+      projectId,
+      resolved.def.id,
+      resolved.modelName,
+    );
+    const model = resolved.def.models.find(
+      (candidate) => candidate.kind === "video" && candidate.modelName === resolved.modelName,
+    );
+    nativeAudio = model?.kind === "video" && model.supportsAudio === true;
+  } catch {
+    specs = null;
+  }
+  const conflicts = trackModelParameterConflicts(values, specs, nativeAudio);
+  if (conflicts.length > 0) return { ok: false, conflicts };
+  return { ok: true, applied: appliedModelParameters(values, specs ?? []) };
+}
 
 /**
  * 所选视频模型声明的时长范围（秒），与 worker 的视频能力画像同口径：下限取最短声明时长
@@ -74,8 +122,9 @@ function videoDurationLimits(
  * 数组，每项含 `trackId`、`code`、`message` 与可选 `admission`；以及 `durationAdjustments`
  * （入队前被夹进模型时长范围的轨：`trackId` / `fromSec` / `toSec`，没有调整时为空数组）。
  * 时长夹取发生在连续性整批准入通过之后、建任务之前，被拒的批次不改轨道。
- * 错误：404 `not_found`；400 `invalid_input`（body 不合法，附 `fields`）；409
- * `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
+ * 错误：404 `not_found`；400 `invalid_input`（body 不合法，附 `fields`）；400
+ * `model_parameters_require_model`（带模型参数但 `model` 为 null）；422 `model_parameter_conflict`
+ * （参数与所选模型规格冲突，附 `conflicts`，整批不建任务）；409 `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
  * 让界面按轨展示。
  * 副作用：准入前按分镜当前选中图与挂接资产重算轨道参考（`syncTrackReferences`，内容不变不写库）；
  * 点击生成通过既有候选 owner 批准当前首尾帧，已有有效批准复用；
@@ -94,7 +143,32 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       { status: 400 },
     );
 
+  const requestedParameters =
+    parsed.data.modelParameters && Object.keys(parsed.data.modelParameters).length > 0
+      ? parsed.data.modelParameters
+      : null;
+  if (requestedParameters && parsed.data.model === null) {
+    return NextResponse.json({ error: "model_parameters_require_model" }, { status: 400 });
+  }
+
   const { db, taskCenter } = serverContext();
+  // 参数先于准入校验：冲突整批不建任务，也不触发批准首尾帧之类的副作用。
+  let appliedParameters: ReturnType<typeof appliedModelParameters> = [];
+  if (requestedParameters && parsed.data.model !== null) {
+    const checked = checkTrackModelParameters(
+      db,
+      projectId,
+      parsed.data.model,
+      requestedParameters,
+    );
+    if (!checked.ok) {
+      return NextResponse.json(
+        { error: "model_parameter_conflict", conflicts: checked.conflicts },
+        { status: 422 },
+      );
+    }
+    appliedParameters = checked.applied;
+  }
   // 准入读的是媒体版本里的内容哈希：先把项目现有的资产图 / 分镜图补登记（幂等），
   // 历史项目或出图时没登记的图片也能当引用与首帧关键帧。
   try {
@@ -224,6 +298,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       payload: {
         desc: { key: "track_video", params: { order: row.order + 1 } },
         ...workflowBinding,
+        // 空列表不写键：没设参数的任务 payload 与改动前逐字节一致。
+        ...(appliedParameters.length > 0 ? { modelParameters: appliedParameters } : {}),
       },
     });
     // 复用的活动任务已经走在自己的状态流上，别把它拽回 queue。

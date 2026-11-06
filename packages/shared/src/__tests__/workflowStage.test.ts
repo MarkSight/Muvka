@@ -35,4 +35,8 @@ describe("workflow stages", () => {
       allowedTaskTypes: ["export"],
     });
   });
+
+  it("storyboard 阶段允许参考片拉片任务（页面路由入口，Agent 不可直接创建）", () => {
+    expect(workflowStage("storyboard")?.allowedTaskTypes).toContain("reference_breakdown");
+  });
 });

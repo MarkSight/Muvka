@@ -453,6 +453,35 @@ describe("generation snapshot canonical hash", () => {
     expect(computeSnapshotCanonicalHash(extended)).toBe(plain.canonicalHash);
   });
 
+  it("快照无 modelParameters 时 canonicalHash 与旧样本一致，有值时哈希变化", () => {
+    const base = snapshot();
+    // 2026-11-05 在改动前的实现上对 snapshot() 样本实测；无值时不得变化。
+    expect(base.canonicalHash).toBe("stable_807b57e08904405e");
+    expect(
+      computeSnapshotCanonicalHash(
+        snapshot({ parameters: { ...base.parameters, modelParameters: [] } }),
+      ),
+    ).toBe(base.canonicalHash);
+    const applied = [{ key: "quality", wireKey: "quality_level", value: "hd" }];
+    const withValue = snapshot({ parameters: { ...base.parameters, modelParameters: applied } });
+    expect(computeSnapshotCanonicalHash(withValue)).not.toBe(base.canonicalHash);
+    expect(GenerationSnapshotSchema.safeParse(withValue).success).toBe(true);
+    expect(
+      GenerationSnapshotSchema.safeParse(
+        snapshot({
+          parameters: {
+            ...base.parameters,
+            modelParameters: Array.from({ length: 17 }, (_, index) => ({
+              key: `k${index}`,
+              wireKey: `w${index}`,
+              value: index,
+            })),
+          },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
   it("changes when seed, media content or audio flag change", () => {
     const base = snapshot();
     expect(

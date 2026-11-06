@@ -11,6 +11,9 @@
  * 失败候选不占格子，失败详情（条数、原因）不在条上呈现，由任务中心按任务显示
  * （2026-10-09 生成失败详情收敛到任务中心 D-002）；有可采用候选但都未采用时顶部显示「选择一张采用」引导；
  * 候选带 `gateStatus` 时每张下方显示门禁状态（通过 / 人工批准 / 未检查）。
+ * 精修（D-716）：成功图片候选的操作行有「精修」入口，打开 `ImageRefineDialog`；衍生候选左下角显示血缘角标
+ * （`candidateLineage`，来源仍在则点击滚动高亮来源格）；条首的进行中占位只读 `['tasks', projectId]` 共享缓存
+ * （`skipToken`，不额外请求），任务终态后随候选列表失效刷新消失；失败详情仍归任务中心。
  * 响应式：缩略图固定宽度（`SIZES`）并横向滚动，不随宿主变宽；音频档改成整宽纵向列表。无动画。
  * 不变量：被 `mediaCandidateStripModel.test.ts` 与 `MediaCandidateStripPreview.test.ts` 按源码文本扫描——
  * 必须保留 `partitionCandidates`/`shouldRenderCandidateStrip` 的导入、失败摘要行与失败重试入口不得回来
@@ -19,23 +22,33 @@
  * `visible` 的两处映射各有且只有一次。
  */
 import { useConfirm } from "@/components/ConfirmDialog";
-import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
+import { type GridDestinationOption, ImageRefineDialog } from "@/components/ImageRefineDialog";
+import { type MediaKind, MediaPreview, resolveMediaSrc } from "@/components/MediaPreview";
+import { AudioEditDialog } from "@/components/audio/AudioEditDialog";
 import { api } from "@/lib/api";
+import type { TaskLike } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import type { LightingSpec } from "@muvka/shared";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brush, Check, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type CandidateDerivationInput,
   adoptCandidatesSequentially,
   approveCandidateGate,
   canManuallyApprove,
+  canRefineCandidate,
   candidateGateLabelKey,
+  candidateLineage,
   latestUnadoptedPerTarget,
   needsAdoption,
   partitionCandidates,
+  pendingPreviewState,
   shouldRenderCandidateStrip,
 } from "./mediaCandidateStripModel";
+import { selectPendingRefinements } from "./refinePendingModel";
 
 /**
  * 候选的展示视图。
@@ -61,6 +74,24 @@ export interface MediaCandidate {
   gateStatus?: string;
   /** 创建时间，epoch 毫秒；分区排序用它，缺省按 0 处理。 */
   createdAt?: number;
+  /** 衍生候选（精修 / 宫格 / 视角光影）的血缘读模型；原生生成 / 上传的候选不带。 */
+  derivation?: CandidateDerivationInput;
+  /** 分镜音频角色：预混为 mix，单句为 line。候选条只列 mix 行。 */
+  audioRole?: "line" | "mix";
+  /** 剪辑模式：逐句剪辑 lines、整段剪辑 whole、不可剪辑 null。 */
+  audioEditMode?: "lines" | "whole" | null;
+}
+
+/** 精修对话框需要的宿主上下文；全部可选，缺省时对话框只提供不依赖上下文的能力。 */
+export interface CandidateRefineContext {
+  /** 宫格指派的目标选项（衍生行、同集分镜）。 */
+  gridDestinations?: GridDestinationOption[];
+  /** 「新建衍生」所属基础资产。 */
+  newDerivedBaseAssetId?: string | null;
+  /** 来源分镜所在场景的光影基准。 */
+  lightingBaseline?: LightingSpec | null;
+  /** 无可用模型空态里的「去设置」动作。 */
+  onOpenSettings?: () => void;
 }
 
 /** 缩略图固定宽度（px），让候选条在宽面板里也不会被撑大。 */
@@ -84,6 +115,9 @@ export function MediaCandidateStrip({
   className = "",
   size = "md",
   onBackfillEntry,
+  refine,
+  storyboardId,
+  onEditAudio,
 }: {
   projectId: string;
   candidates: MediaCandidate[];
@@ -96,11 +130,48 @@ export function MediaCandidateStrip({
   size?: "sm" | "md";
   /** 回填入口；传入时即使没有可展示候选也会开条（回填本身值得占一行）。 */
   onBackfillEntry?: () => void;
+  /** 精修对话框的宿主上下文；不传也显示精修入口。 */
+  refine?: CandidateRefineContext;
+  /** 所属分镜编号；音频剪辑对话框用它确认分镜目标。 */
+  storyboardId?: string;
+  /** 音频剪辑入口回调；不传时直接在本组件内打开 AudioEditDialog。 */
+  onEditAudio?: (candidate: MediaCandidate) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+  const [refineTarget, setRefineTarget] = useState<MediaCandidate | null>(null);
+  const [audioEditTarget, setAudioEditTarget] = useState<MediaCandidate | null>(null);
+  const [isNarrowScreen, setIsNarrowScreen] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const cellRefs = useRef(new Map<string, HTMLDivElement>());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const update = () => setIsNarrowScreen(window.innerWidth < 768);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  // 任务列表只读共享缓存（页面与外壳已订阅同一个 key），候选条不为占位再发请求。
+  const tasks = useQuery<{ tasks: TaskLike[] }>({
+    queryKey: tasksQueryKey(projectId),
+    queryFn: skipToken,
+  });
+  const refineSubject = candidates.find((candidate) => candidate.targetKind && candidate.targetId);
+  const pendingRefinements = refineSubject
+    ? selectPendingRefinements(tasks.data?.tasks, {
+        kind: refineSubject.targetKind ?? "",
+        id: refineSubject.targetId ?? "",
+      })
+    : [];
+  /** 滚动并高亮血缘来源格；来源已删除时角标不可点，不会走到这里。 */
+  const focusParent = (parentId: string) => {
+    cellRefs.current.get(parentId)?.scrollIntoView?.({ inline: "center", block: "nearest" });
+    setHighlightId(parentId);
+    setTimeout(() => setHighlightId((current) => (current === parentId ? null : current)), 1600);
+  };
   // 自发请求成功后让宿主的候选查询重取：宿主的 query key 都带项目 id，但各页写法不同，
   // 所以按「key 里含项目 id」失效，而不是猜某一页的 key。
   const refresh = () =>
@@ -148,6 +219,55 @@ export function MediaCandidateStrip({
   };
   const canDeleteImage = (candidate: MediaCandidate) =>
     kind === "image" && candidate.state === "succeeded" && !!candidate.filePath;
+  const audioLineageBadge = (candidate: MediaCandidate) => {
+    if (!candidate.derivation) return null;
+    const derivationKind = candidate.derivation.kind;
+    if (
+      derivationKind !== "audio_trim" &&
+      derivationKind !== "audio_splice" &&
+      derivationKind !== "audio_speed"
+    )
+      return null;
+    const base = candidate.derivation.sources?.find((source) => source.role === "base");
+    const parentId = base?.sourceCandidateId ?? null;
+    const parentExists = !!parentId && base?.sourceExists;
+    const labelKey = `refineLineage_${derivationKind}` as keyof typeof t;
+    const label = t[labelKey];
+    const badgeClass = "chip shrink-0 bg-chip text-10 text-fg-muted";
+
+    if (parentExists && parentId) {
+      return (
+        <button type="button" className={badgeClass} onClick={() => focusParent(parentId)}>
+          {label}
+        </button>
+      );
+    }
+    return (
+      <span className={badgeClass} title={t.refineParentDeleted}>
+        {label}
+      </span>
+    );
+  };
+  const lineageBadge = (candidate: MediaCandidate) => {
+    const lineage = candidateLineage(candidate.derivation);
+    if (!lineage) return null;
+    const badgeClass =
+      "absolute bottom-1 left-1 max-w-full truncate rounded-lg bg-media-scrim px-1.5 py-0.5 text-10 text-overlay-fg";
+    const label = t[lineage.labelKey];
+    if (lineage.parentExists && lineage.parentCandidateId) {
+      const parentId = lineage.parentCandidateId;
+      return (
+        <button type="button" className={badgeClass} onClick={() => focusParent(parentId)}>
+          {label}
+        </button>
+      );
+    }
+    return (
+      <span className={badgeClass} title={t.refineParentDeleted}>
+        {label}
+      </span>
+    );
+  };
   // 分区只在候选变化时重算；失败候选在这里被剔除，不进格子也不参与显隐判据。
   const { visible } = useMemo(() => partitionCandidates(candidates), [candidates]);
   const unadopted = needsAdoption(visible);
@@ -234,10 +354,24 @@ export function MediaCandidateStrip({
       {kind === "audio" ? (
         <div className="space-y-1.5">
           {visible.map((candidate) => {
+            if (candidate.audioRole === "line") return null;
             // 只有成功且有文件路径的候选能被选中；其余只显示状态，不给「使用」按钮。
             const selectable = candidate.state === "succeeded" && !!candidate.filePath;
+            const lineage = audioLineageBadge(candidate);
+            const canEdit =
+              candidate.audioEditMode !== null &&
+              candidate.audioEditMode !== undefined &&
+              candidate.state === "succeeded";
+
             return (
-              <div key={candidate.id} className="flex items-center gap-2">
+              <div
+                key={candidate.id}
+                ref={(node) => {
+                  if (node) cellRefs.current.set(candidate.id, node);
+                  else cellRefs.current.delete(candidate.id);
+                }}
+                className={`flex items-center gap-2 ${highlightId === candidate.id ? "rounded-lg ring-2 ring-accent" : ""}`}
+              >
                 <StateDot state={candidate.state} />
                 <MediaPreview
                   projectId={projectId}
@@ -247,6 +381,21 @@ export function MediaCandidateStrip({
                   state={candidate.state}
                   className="min-w-0 flex-1"
                 />
+                {lineage}
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="btn-ghost shrink-0 px-2 py-0.5 text-13"
+                    disabled={isNarrowScreen}
+                    title={isNarrowScreen ? t["audioEdit.narrowScreen"] : undefined}
+                    onClick={() => {
+                      if (onEditAudio) onEditAudio(candidate);
+                      else setAudioEditTarget(candidate);
+                    }}
+                  >
+                    {t["audioEdit.open"]}
+                  </button>
+                )}
                 {candidate.selected ? (
                   <span className="chip shrink-0 bg-status-success-soft text-status-success-fg">
                     <Check size={11} aria-hidden="true" />
@@ -270,10 +419,40 @@ export function MediaCandidateStrip({
         </div>
       ) : (
         <div className="flex gap-2 overflow-x-auto pb-1">
+          {pendingRefinements.map((pending) => (
+            <div
+              key={pending.taskId}
+              data-testid="refine-pending-cell"
+              className="shrink-0"
+              style={{ width: SIZES[size] }}
+            >
+              <div className="relative overflow-hidden rounded-lg border-2 border-transparent">
+                <MediaPreview
+                  projectId={projectId}
+                  src={null}
+                  kind={kind}
+                  ratio={ratio}
+                  viewport="square"
+                  frame="compact"
+                  state={pendingPreviewState(pending.state)}
+                  className="w-full rounded-none border-0"
+                />
+              </div>
+              <p className="mt-1 text-center text-11 text-fg-muted">{t.refinePending}</p>
+            </div>
+          ))}
           {visible.map((candidate) => {
             const selectable = candidate.state === "succeeded" && !!candidate.filePath;
             return (
-              <div key={candidate.id} className="shrink-0" style={{ width: SIZES[size] }}>
+              <div
+                key={candidate.id}
+                ref={(node) => {
+                  if (node) cellRefs.current.set(candidate.id, node);
+                  else cellRefs.current.delete(candidate.id);
+                }}
+                className={`shrink-0 ${highlightId === candidate.id ? "rounded-lg ring-2 ring-accent" : ""}`}
+                style={{ width: SIZES[size] }}
+              >
                 {/* §7.3 F1：1:1 对比视口，内圈圆角，外面套选中环（§5.7）。 */}
                 <div
                   className={`relative overflow-hidden rounded-lg border-2 ${
@@ -297,6 +476,7 @@ export function MediaCandidateStrip({
                   <span className="absolute left-1 top-1">
                     <StateDot state={candidate.state} />
                   </span>
+                  {lineageBadge(candidate)}
                 </div>
                 {gateChip(candidate)}
                 {selectable && !candidate.selected && (
@@ -310,16 +490,31 @@ export function MediaCandidateStrip({
                   </button>
                 )}
                 {approveButton(candidate)}
-                {canDeleteImage(candidate) && (
-                  <button
-                    type="button"
-                    className="btn-ghost mt-1 w-full justify-center px-1 py-0.5 text-11"
-                    disabled={deleteImage.isPending}
-                    onClick={() => void removeImage(candidate)}
-                  >
-                    <Trash2 size={12} aria-hidden="true" />
-                    {t.candidateDeleteImage}
-                  </button>
+                {(canRefineCandidate(candidate, kind) || canDeleteImage(candidate)) && (
+                  <div className="mt-1 flex gap-1">
+                    {canRefineCandidate(candidate, kind) && (
+                      <button
+                        type="button"
+                        className="btn-ghost shrink-0 justify-center px-1.5 py-0.5"
+                        title={t.refineAction}
+                        aria-label={t.refineAction}
+                        onClick={() => setRefineTarget(candidate)}
+                      >
+                        <Brush size={12} aria-hidden="true" />
+                      </button>
+                    )}
+                    {canDeleteImage(candidate) && (
+                      <button
+                        type="button"
+                        className="btn-ghost min-w-0 flex-1 justify-center px-1 py-0.5 text-11"
+                        disabled={deleteImage.isPending}
+                        onClick={() => void removeImage(candidate)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        {t.candidateDeleteImage}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -327,6 +522,26 @@ export function MediaCandidateStrip({
         </div>
       )}
       {dialog}
+      {refineTarget?.filePath && (
+        <ImageRefineDialog
+          projectId={projectId}
+          candidateId={refineTarget.id}
+          imageSrc={resolveMediaSrc(projectId, refineTarget.filePath) ?? ""}
+          gridDestinations={refine?.gridDestinations}
+          newDerivedBaseAssetId={refine?.newDerivedBaseAssetId}
+          lightingBaseline={refine?.lightingBaseline}
+          onOpenSettings={refine?.onOpenSettings}
+          onClose={() => setRefineTarget(null)}
+        />
+      )}
+      {audioEditTarget && (
+        <AudioEditDialog
+          projectId={projectId}
+          storyboardId={storyboardId ?? audioEditTarget.targetId ?? ""}
+          candidateId={audioEditTarget.id}
+          onClose={() => setAudioEditTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -12,9 +12,10 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { resolveModelParameterSpecsForProject } from "@/lib/server/modelParameterSpecs";
 import { resolveOwnerIdForProject } from "@/lib/server/providerConfigResolution";
 import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
-import { PromptTargetKind } from "@muvka/shared";
+import { PromptTargetKind, visibleModelParameterSpecs } from "@muvka/shared";
 import type { ModelDef, ProviderDef } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
@@ -33,7 +34,7 @@ type ModelKind = "image" | "video";
 type CapabilityModel = Extract<ModelDef, { kind: "image" | "video" }>;
 
 /**
- * 在可见定义里按 ref 找模型。
+ * 在可见定义里按 ref 找模型，连同它所属的定义（模型参数规格要按 provider id 解析）。
  *
  * ref 支持两种写法：`provider::model` 限定 provider，裸模型名按定义顺序取首个命中；只接受 `kind`
  * 匹配的声明。找不到返回 null，调用方按「能力未声明」降级。
@@ -42,7 +43,7 @@ function findDeclaredModel(
   defs: readonly ProviderDef[],
   modelRef: string,
   kind: ModelKind,
-): CapabilityModel | null {
+): { provider: ProviderDef; model: CapabilityModel } | null {
   const [providerHint, modelName] = modelRef.includes("::")
     ? modelRef.split("::", 2)
     : [null, modelRef];
@@ -51,7 +52,7 @@ function findDeclaredModel(
     const model = provider.models.find(
       (candidate) => candidate.kind === kind && candidate.modelName === modelName,
     );
-    if (model) return model as CapabilityModel;
+    if (model) return { provider, model: model as CapabilityModel };
   }
   return null;
 }
@@ -77,8 +78,9 @@ function modelsForKind(
  * 鉴权：`requireProject`，项目不可见即 404。
  * 输入：查询参数 `kind` + `id` + 可选 `modelRef`。`kind` 缺失或不在 `PromptTargetKind` 里、
  * `id` 缺失都返回 400 `invalid_input`；`id` 只做存在性校验——能力是模型级声明，与具体对象无关。
- * 输出：`{ supportsNegativePrompt, promptLanguage, referenceStrengthSupported, videoModels }`；
- * `promptLanguage` 未声明时回 `auto`，`videoModels` 只在目标映射到视频模型时非空。
+ * 输出：`{ supportsNegativePrompt, promptLanguage, referenceStrengthSupported, videoModels,
+ * modelParameters, nativeAudio }`；`promptLanguage` 未声明时回 `auto`，`videoModels` 只在目标映射到视频
+ * 模型时非空，`modelParameters` 只含视频模型已核实的模式无关规格（其余恒为空数组）。
  * 副作用：无；只读。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -104,12 +106,32 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
 
   // 省略 modelRef 时用目标模型类别的当前默认，解析顺序：用户显式默认 → 全局默认绑定 → 首个启用的 provider。
   const effectiveRef = candidateModelRef ?? defaultModelRefForKind(db, projectId, modelKind);
-  const model = effectiveRef ? findDeclaredModel(definitions, effectiveRef, modelKind) : null;
+  const declared = effectiveRef ? findDeclaredModel(definitions, effectiveRef, modelKind) : null;
+  const model = declared?.model ?? null;
+  // D-1208：只给视频目标的模式无关规格——制作页的生成模式由 worker 按素材编译，提交时不可知。
+  // 规格经唯一解析入口取，已核实才可见，线上键名与证据不下发。
+  const modelParameters =
+    declared && modelKind === "video"
+      ? visibleModelParameterSpecs(
+          {
+            parameters:
+              resolveModelParameterSpecsForProject(
+                db,
+                projectId,
+                declared.provider.id,
+                declared.model.modelName,
+              ) ?? [],
+          },
+          { modeAgnosticOnly: true },
+        )
+      : [];
 
   return NextResponse.json({
     supportsNegativePrompt: model?.supportsNegativePrompt === true,
     promptLanguage: model?.promptLanguage ?? "auto",
     referenceStrengthSupported: model?.referenceStrengthSupported === true,
     videoModels: modelKind === "video" ? modelsForKind(definitions, "video") : [],
+    modelParameters,
+    nativeAudio: model?.kind === "video" && model.supportsAudio === true,
   });
 }

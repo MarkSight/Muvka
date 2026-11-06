@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "licenses": ["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD"],
+  "workspaces": {
+    ".": {},
+    "apps/web": {
+      "@ai-sdk/react": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "@muvka/agent": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/db": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/providers": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/skills": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/tasks": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@tanstack/react-query": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "ai": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "better-sqlite3": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "drizzle-orm": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "lucide-react": {
+        "license": "ISC",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "next": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "pdfjs-dist": {
+        "license": "Apache-2.0",
+        "reason": "页面描述格式（PDF）文本抽取：纯脚本、自带字符映射表与标准字体数据；可选原生画布依赖已用 ignoredOptionalDependencies 排除",
+        "design": "2026-11-05-书稿导入与术语替换 D-608"
+      },
+      "react": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "react-dom": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "react-markdown": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "remark-gfm": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "undici": {
+        "license": "MIT",
+        "reason": "出站传输层：显式 dispatcher 与代理隧道，精确锁定版本",
+        "design": "2026-11-05-出站网络代理 D-905"
+      },
+      "zod": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "zustand": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/agent": {
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "ai": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "zod": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "zod-to-json-schema": {
+        "license": "ISC",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/db": {
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "better-sqlite3": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "drizzle-orm": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/providers": {
+      "@ai-sdk/anthropic": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "@ai-sdk/minimax": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "@ai-sdk/openai-compatible": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "ai": {
+        "license": "Apache-2.0",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      },
+      "zod": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/shared": {
+      "zod": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/skills": {
+      "@muvka/agent": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "zod": {
+        "license": "MIT",
+        "reason": "既有运行时依赖（基线登记）",
+        "design": "基线 2026-11-05"
+      }
+    },
+    "packages/tasks": {
+      "@muvka/db": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      },
+      "@muvka/shared": {
+        "license": "internal",
+        "reason": "仓库内工作区包",
+        "design": "基线"
+      }
+    }
+  },
+  "nativeLockPackages": [
+    "@biomejs/cli-darwin-arm64",
+    "@biomejs/cli-darwin-x64",
+    "@biomejs/cli-linux-arm64",
+    "@biomejs/cli-linux-arm64-musl",
+    "@biomejs/cli-linux-x64",
+    "@biomejs/cli-linux-x64-musl",
+    "@biomejs/cli-win32-arm64",
+    "@biomejs/cli-win32-x64",
+    "@esbuild/aix-ppc64",
+    "@esbuild/android-arm",
+    "@esbuild/android-arm64",
+    "@esbuild/android-x64",
+    "@esbuild/darwin-arm64",
+    "@esbuild/darwin-x64",
+    "@esbuild/freebsd-arm64",
+    "@esbuild/freebsd-x64",
+    "@esbuild/linux-arm",
+    "@esbuild/linux-arm64",
+    "@esbuild/linux-ia32",
+    "@esbuild/linux-loong64",
+    "@esbuild/linux-mips64el",
+    "@esbuild/linux-ppc64",
+    "@esbuild/linux-riscv64",
+    "@esbuild/linux-s390x",
+    "@esbuild/linux-x64",
+    "@esbuild/netbsd-arm64",
+    "@esbuild/netbsd-x64",
+    "@esbuild/openbsd-arm64",
+    "@esbuild/openbsd-x64",
+    "@esbuild/openharmony-arm64",
+    "@esbuild/sunos-x64",
+    "@esbuild/win32-arm64",
+    "@esbuild/win32-ia32",
+    "@esbuild/win32-x64",
+    "@img/sharp-darwin-arm64",
+    "@img/sharp-darwin-x64",
+    "@img/sharp-freebsd-wasm32",
+    "@img/sharp-libvips-darwin-arm64",
+    "@img/sharp-libvips-darwin-x64",
+    "@img/sharp-libvips-linux-arm",
+    "@img/sharp-libvips-linux-arm64",
+    "@img/sharp-libvips-linux-ppc64",
+    "@img/sharp-libvips-linux-riscv64",
+    "@img/sharp-libvips-linux-s390x",
+    "@img/sharp-libvips-linux-x64",
+    "@img/sharp-libvips-linuxmusl-arm64",
+    "@img/sharp-libvips-linuxmusl-x64",
+    "@img/sharp-linux-arm",
+    "@img/sharp-linux-arm64",
+    "@img/sharp-linux-ppc64",
+    "@img/sharp-linux-riscv64",
+    "@img/sharp-linux-s390x",
+    "@img/sharp-linux-x64",
+    "@img/sharp-linuxmusl-arm64",
+    "@img/sharp-linuxmusl-x64",
+    "@img/sharp-webcontainers-wasm32",
+    "@img/sharp-win32-arm64",
+    "@img/sharp-win32-ia32",
+    "@img/sharp-win32-x64",
+    "@next/swc-darwin-arm64",
+    "@next/swc-darwin-x64",
+    "@next/swc-linux-arm64-gnu",
+    "@next/swc-linux-arm64-musl",
+    "@next/swc-linux-x64-gnu",
+    "@next/swc-linux-x64-musl",
+    "@next/swc-win32-arm64-msvc",
+    "@next/swc-win32-x64-msvc",
+    "@rollup/rollup-android-arm-eabi",
+    "@rollup/rollup-android-arm64",
+    "@rollup/rollup-darwin-arm64",
+    "@rollup/rollup-darwin-x64",
+    "@rollup/rollup-freebsd-arm64",
+    "@rollup/rollup-freebsd-x64",
+    "@rollup/rollup-linux-arm-gnueabihf",
+    "@rollup/rollup-linux-arm-musleabihf",
+    "@rollup/rollup-linux-arm64-gnu",
+    "@rollup/rollup-linux-arm64-musl",
+    "@rollup/rollup-linux-loong64-gnu",
+    "@rollup/rollup-linux-loong64-musl",
+    "@rollup/rollup-linux-ppc64-gnu",
+    "@rollup/rollup-linux-ppc64-musl",
+    "@rollup/rollup-linux-riscv64-gnu",
+    "@rollup/rollup-linux-riscv64-musl",
+    "@rollup/rollup-linux-s390x-gnu",
+    "@rollup/rollup-linux-x64-gnu",
+    "@rollup/rollup-linux-x64-musl",
+    "@rollup/rollup-openbsd-x64",
+    "@rollup/rollup-openharmony-arm64",
+    "@rollup/rollup-win32-arm64-msvc",
+    "@rollup/rollup-win32-ia32-msvc",
+    "@rollup/rollup-win32-x64-gnu",
+    "@rollup/rollup-win32-x64-msvc",
+    "@turbo/darwin-64",
+    "@turbo/darwin-arm64",
+    "@turbo/linux-64",
+    "@turbo/linux-arm64",
+    "@turbo/windows-64",
+    "@turbo/windows-arm64",
+    "fsevents"
+  ],
+  "allowBuilds": ["@biomejs/biome", "better-sqlite3", "esbuild", "sharp"],
+  "zeroDependencyModules": [
+    "apps/web/src/lib/server/zipArchiveReader.ts",
+    "apps/web/src/lib/server/documentEncoding.ts",
+    "apps/web/src/lib/server/documentText.ts",
+    "apps/web/src/lib/server/documentText/xmlTokens.ts",
+    "apps/web/src/lib/server/documentText/docx.ts",
+    "apps/web/src/lib/server/documentText/epub.ts",
+    "apps/web/src/lib/server/documentText/plain.ts"
+  ],
+  "boundedDependencyModules": {
+    "apps/web/src/lib/server/documentText/pdf.ts": ["pdfjs-dist"]
+  },
+  "forbiddenLockPackages": ["@napi-rs/canvas"]
+}

@@ -95,7 +95,7 @@ const NATIVE_AV_MODES = [...H3_MODES, ...SEEDANCE_MODES].reduce(
 );
 
 /** 选择器支持的模型类别；比 `ConnectionKind` 多一个 `native_av`（原生音视频模式）。 */
-export type ModelPickerKind = "text" | "image" | "video" | "tts" | "native_av";
+export type ModelPickerKind = "text" | "image" | "video" | "tts" | "transcription" | "native_av";
 
 /**
  * 选择器的数据范围：`owner` 按当前用户生效层（个人连接优先、系统连接兜底），`system` 只看系统层。
@@ -330,7 +330,10 @@ export function ModelPicker({
       comfyFiles: (comfy.data?.files ?? []).filter((f) => !f.status || f.status === "ready"),
       value: effectiveValue,
       comfyImageFamily,
-    }).map((option) => ({ ...option, label: modelDisplayName(option.value, option.label, t) }));
+    }).map((option) => ({
+      ...option,
+      label: modelDisplayName(option.value, option.label, t, kind),
+    }));
   }, [
     comfy.data?.files,
     comfyImageFamily,

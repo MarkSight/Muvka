@@ -15,6 +15,7 @@ import {
   productionOk,
 } from "./creativePlan.js";
 import { PlanIdSchema } from "./creativePlan.js";
+import { AppliedModelParameterSchema } from "./modelParameters.js";
 
 // ── 素材引用与清单 ─────────────────────────────────────────────────────────
 
@@ -568,6 +569,8 @@ const GenerationSnapshotObjectSchema = z
         generateAudio: z.boolean().default(false),
         /** 请求生成的总帧数；null 表示未通过帧数指定时长。 */
         frameCount: z.number().int().nonnegative().nullable().default(null),
+        /** 冻结的模型专属参数（已校验、带线上键名）；空列表不写键，所以旧快照的 canonicalHash 不变。 */
+        modelParameters: z.array(AppliedModelParameterSchema).max(16).optional(),
       })
       .strict(),
     /** 按实际发送顺序排列的素材身份；不保存 URL。 */
@@ -704,6 +707,15 @@ export function defaultStableHash(input: string): string {
   return `stable_${(h2 >>> 0).toString(16).padStart(8, "0")}${(h1 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/** 空的 `modelParameters` 与未写该键等价，哈希前去掉，保证旧样本的身份哈希不变。 */
+function withoutEmptyModelParameters<T extends { modelParameters?: readonly unknown[] }>(
+  parameters: T,
+): T {
+  if (!parameters.modelParameters || parameters.modelParameters.length > 0) return parameters;
+  const { modelParameters: _empty, ...rest } = parameters;
+  return rest as T;
+}
+
 /**
  * 根据快照自身内容重算规范哈希；只有与存储的 `canonicalHash` 一致时快照才可信。
  *
@@ -728,7 +740,7 @@ export function computeSnapshotCanonicalHash(
     skillRef: snapshot.skillRef ?? null,
     workflowHash: snapshot.workflowHash ?? null,
     prompt: snapshot.prompt,
-    parameters: snapshot.parameters,
+    parameters: withoutEmptyModelParameters(snapshot.parameters),
     references,
     approvalRef: snapshot.approvalRef ?? null,
   };

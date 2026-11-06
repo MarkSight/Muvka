@@ -39,6 +39,18 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
       setOpen(false);
     }
   }, []);
+
+  useEffect(() => {
+    /* 收起态时在文档根挂载标记，使页面工具行留出避让悬浮按钮的右内边距 */
+    if (!open) {
+      document.documentElement.dataset.agentPanelCollapsed = "true";
+    } else {
+      delete document.documentElement.dataset.agentPanelCollapsed;
+    }
+    return () => {
+      delete document.documentElement.dataset.agentPanelCollapsed;
+    };
+  }, [open]);
   const toggle = (next: boolean) => {
     setOpen(next);
     try {

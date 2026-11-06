@@ -244,7 +244,7 @@ export async function resolveModelMetadata(
   def: ProviderDef,
   config: ProviderConfig | null | undefined,
   modelName: string,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: typeof fetch,
   timeoutMs = 10_000,
 ): Promise<ResolvedModelMetadata> {
   const target = modelName.trim();

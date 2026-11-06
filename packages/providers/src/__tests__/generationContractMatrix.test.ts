@@ -414,7 +414,7 @@ describe("矩阵 Vidu Q3（D-019）", () => {
     expect(buildViduRequest(viduParams({ mode: "text" })).path).toBe("/text2video");
   });
 
-  it("audio/audio_type/off_peak 显式直通，缺省绝不出现；直通字段落在 golden body 之上", () => {
+  it("audio/off_peak 显式直通，缺省绝不出现；直通字段落在 golden body 之上", () => {
     const plain = buildViduRequest(viduParams({ mode: "text" })).body;
     expect("audio" in plain).toBe(false);
     expect("audio_type" in plain).toBe(false);
@@ -424,7 +424,6 @@ describe("矩阵 Vidu Q3（D-019）", () => {
       viduParams({
         mode: "text",
         generateAudio: true,
-        audioType: "dialogue",
         offPeak: true,
         seed: 42,
       }),
@@ -433,12 +432,9 @@ describe("矩阵 Vidu Q3（D-019）", () => {
       ...goldenViduTextBody(),
       seed: 42,
       audio: true,
-      audio_type: "dialogue",
       off_peak: true,
     });
-    // generateAudio=false 时即使给了 audioType 也不得泄漏 audio_type。
-    const muted = buildViduRequest(viduParams({ mode: "text", audioType: "dialogue" })).body;
-    expect("audio_type" in muted).toBe(false);
+    // audio_type 属模型专属参数，只经 applyModelParameters 写入，断言在 modelParameterContract.test.ts。
   });
 
   it("reference 空集拒绝、非空集合走 golden body；帧+参考互斥仍成立", () => {

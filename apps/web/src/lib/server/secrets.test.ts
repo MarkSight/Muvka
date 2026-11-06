@@ -9,11 +9,16 @@ import { createDb, providerConfigs, runMigrations } from "@muvka/db";
 import type { ProviderDef } from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
+  MASKED_VALUE,
   hydrateProviderConfig,
   maskedProviderInputValues,
   migrateProviderSecrets,
+  networkSecretRef,
   providerInputValuesFingerprint,
+  pruneNetworkSecrets,
+  readNetworkSecret,
   sealProviderInputValues,
+  writeNetworkSecret,
 } from "./secrets";
 
 /** 最小 provider 定义 fixture：`apiKey` 是 password 输入，`baseUrl` 是非敏感值，用来区分两种处理。 */
@@ -140,6 +145,56 @@ describe("provider secret owner", () => {
     );
     expect(providerInputValuesFingerprint({ a: "1" })).not.toBe(
       providerInputValuesFingerprint({ a: "2" }),
+    );
+  });
+});
+
+describe("network secrets namespace", () => {
+  it("builds revisioned refs with encoded keys and round-trips values", () => {
+    const ref = networkSecretRef("outbound-proxy/password", 3);
+    expect(ref).toBe("secret://network/outbound-proxy%2Fpassword/3");
+    writeNetworkSecret(ref, "proxy-pass-1");
+    expect(readNetworkSecret(ref)).toBe("proxy-pass-1");
+    expect(readNetworkSecret(networkSecretRef("outbound-proxy/password", 4))).toBeNull();
+  });
+
+  it("rejects refs outside the network namespace without touching provider refs", () => {
+    expect(() => writeNetworkSecret("secret://provider/pcf_x/apiKey", "leak")).toThrow(
+      "invalid_network_secret_ref",
+    );
+    expect(readNetworkSecret("secret://provider/pcf_x/apiKey")).toBeNull();
+  });
+
+  it("prunes only unreferenced network refs and keeps provider refs", () => {
+    const keep = networkSecretRef("outbound-proxy/password", 10);
+    const stale = networkSecretRef("outbound-proxy/password", 9);
+    writeNetworkSecret(keep, "keep-me");
+    writeNetworkSecret(stale, "drop-me");
+    const sealed = sealProviderInputValues({
+      configId: "pcf_prune",
+      def,
+      submitted: { apiKey: "provider-key", baseUrl: "https://x.test" },
+    });
+    pruneNetworkSecrets([keep]);
+    expect(readNetworkSecret(keep)).toBe("keep-me");
+    expect(readNetworkSecret(stale)).toBeNull();
+    expect(hydrateProviderConfig({ inputValues: sealed }).inputValues.apiKey).toBe("provider-key");
+  });
+
+  it("does not let provider hydration read a network ref as a provider secret", () => {
+    const ref = networkSecretRef("outbound-proxy/password", 11);
+    writeNetworkSecret(ref, "net-secret");
+    const hydrated = hydrateProviderConfig({ inputValues: { apiKey: ref } });
+    expect(hydrated.inputValues.apiKey).toBe(ref);
+  });
+
+  it("exports the mask constant as the single owner", () => {
+    expect(MASKED_VALUE).toBe("•••");
+  });
+
+  it("never echoes the plaintext in error messages", () => {
+    expect(() => writeNetworkSecret("not-a-ref", "super-secret-value")).toThrow(
+      /^invalid_network_secret_ref$/,
     );
   });
 });

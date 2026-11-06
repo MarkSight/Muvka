@@ -13,9 +13,11 @@
 import { describe, expect, it } from "vitest";
 import { TaskType } from "../enums.js";
 import {
+  HOST_RESUMABLE_TASK_TYPES,
   SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   allTaskCapabilities,
   assertTaskCreatable,
+  isHostResumableTaskType,
   modelKindForTask,
   readHostRecoveryMarker,
   taskAvailability,
@@ -69,6 +71,14 @@ describe("task capabilities", () => {
       branch_design_generation: null,
       branch_assembly: null,
       production_operation: null,
+      image_refinement: "image",
+      image_grid_split: null,
+      reference_breakdown: "text",
+      speech_transcription: "transcription",
+      project_archive_import: null,
+      media_compat_preview: null,
+      provider_trial: null,
+      audio_candidate_edit: null,
     } as const;
 
     expect(
@@ -205,5 +215,99 @@ describe("host recovery marker", () => {
     ).toBeNull();
     expect(readHostRecoveryMarker({})).toBeNull();
     expect(readHostRecoveryMarker(null)).toBeNull();
+  });
+
+  it("能力升级三期的八个新任务类型：阶段、入口、可用性逐项声明", () => {
+    expect(taskCapability("image_refinement")).toMatchObject({
+      modelKind: "image",
+      stage: "asset",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+      legacyDrain: false,
+    });
+    expect(taskCapability("image_grid_split")).toMatchObject({
+      modelKind: null,
+      stage: "asset",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("reference_breakdown")).toMatchObject({
+      modelKind: "text",
+      stage: "storyboard",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("speech_transcription")).toMatchObject({
+      modelKind: "transcription",
+      stage: "project",
+      availability: "public",
+      creatableEntrypoints: ["page_route", "worker_internal"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("project_archive_import")).toMatchObject({
+      modelKind: null,
+      stage: "project",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("media_compat_preview")).toMatchObject({
+      modelKind: null,
+      stage: "production",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("provider_trial")).toMatchObject({
+      modelKind: null,
+      stage: "project",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+    expect(taskCapability("audio_candidate_edit")).toMatchObject({
+      modelKind: null,
+      stage: "audio",
+      availability: "public",
+      creatableEntrypoints: ["page_route"],
+      agentCreatable: false,
+    });
+  });
+
+  it("新任务类型 Agent 不可创建：agent_tool 入口被拒", () => {
+    for (const type of [
+      "image_refinement",
+      "image_grid_split",
+      "reference_breakdown",
+      "speech_transcription",
+      "project_archive_import",
+      "media_compat_preview",
+      "provider_trial",
+      "audio_candidate_edit",
+    ] as const) {
+      expect(assertTaskCreatable({ type, entrypoint: "agent_tool" })).toMatchObject({
+        ok: false,
+        error: { code: "wrong_entrypoint", type },
+      });
+      expect(assertTaskCreatable({ type, entrypoint: "page_route" }).ok).toBe(true);
+    }
+  });
+
+  it("重启可续跑集合：精修、宫格、拉片、配音剪辑加入；识别、归档导入、试生成明确不加", () => {
+    expect([...HOST_RESUMABLE_TASK_TYPES].sort()).toEqual(
+      [
+        "video_generation",
+        "image_refinement",
+        "image_grid_split",
+        "reference_breakdown",
+        "audio_candidate_edit",
+      ].sort(),
+    );
+    for (const type of ["speech_transcription", "project_archive_import", "provider_trial"]) {
+      expect(isHostResumableTaskType(type), type).toBe(false);
+    }
   });
 });

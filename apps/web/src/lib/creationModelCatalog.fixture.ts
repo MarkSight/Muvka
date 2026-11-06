@@ -59,6 +59,7 @@ function catalogFixtureFor(
         rank: family.rank,
         recommended: family.recommended,
         tierNotes: family.tierNotes,
+        parameters: Object.fromEntries(capability.modes.map(({ mode }) => [mode, []])),
       };
     }),
   );

@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PROJECT_DATA_MAP } from "../projectArchive/registry";
 import { DATA_OBJECT_OWNERSHIP, ownershipByTable } from "./ownership";
 
 interface DirectWriter {
@@ -119,6 +120,41 @@ describe("data object ownership policy", () => {
         expect(debt.path).toMatch(/\.(?:ts|mjs)$/);
         expect(debt.retireTask).toMatch(/^T-E\d{2}-F\d{2}-\d{3}$/);
       }
+    }
+  });
+
+  it("PROJECT_DATA_MAP 中除 projects 外所有 include 聚合必须声明 archiveException（含 importWriter.ts 与 slice.ts）", () => {
+    const includeAggregates = new Set<string>();
+    for (const [table, policy] of Object.entries(PROJECT_DATA_MAP)) {
+      if (policy.mode === "include" && table !== "projects") {
+        const ownership = ownershipByTable.get(table);
+        if (ownership) {
+          includeAggregates.add(ownership.aggregate);
+        }
+      }
+    }
+
+    expect(includeAggregates.size).toBe(19);
+
+    for (const aggregateName of includeAggregates) {
+      const ownership = DATA_OBJECT_OWNERSHIP.find((entry) => entry.aggregate === aggregateName);
+      expect(ownership, `aggregate ${aggregateName} exists`).toBeDefined();
+      const archiveExceptions = ownership?.writeExceptions.filter(
+        (exception) => exception.kind === "archive",
+      );
+      expect(
+        archiveExceptions?.some(
+          (exception) =>
+            exception.path === "apps/web/src/lib/server/projectArchive/importWriter.ts",
+        ),
+        `aggregate ${aggregateName} declares importWriter archive exception`,
+      ).toBe(true);
+      expect(
+        archiveExceptions?.some(
+          (exception) => exception.path === "apps/web/src/lib/server/projectArchive/slice.ts",
+        ),
+        `aggregate ${aggregateName} declares slice archive exception`,
+      ).toBe(true);
     }
   });
 });

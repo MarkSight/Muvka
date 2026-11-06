@@ -26,6 +26,8 @@
  *      按钮的 `aria-label` 与 `stopPropagation` 写法、场景列表的三个派生数组必须保留。
  */
 
+import { StateChip } from "@/components/StateChip";
+import { ProjectArchiveExportDialog } from "@/components/projects/ProjectArchiveExportDialog";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
@@ -36,6 +38,7 @@ import { useModalDialog } from "@/components/useModalDialog";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
+import { uploadProjectArchive } from "@/lib/client/projectArchiveUpload";
 import {
   type ProjectListIntent,
   type ProjectSummaryDto,
@@ -65,7 +68,7 @@ import {
   normalizeResolution,
 } from "@muvka/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Home, LogOut, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Copy, Download, Home, LogOut, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -77,12 +80,6 @@ import {
   useRef,
   useState,
 } from "react";
-
-/**
- * 本页渲染共享的项目摘要 DTO：`["projects"]` 只有这一个 owner，页面不再自己定义一份更窄的
- * 项目形状（见 D-007/D-016）。
- */
-type Project = ProjectSummaryDto;
 
 /** 删除预览按媒体类型分组的三类文件。 */
 type MediaKind = "image" | "video" | "audio";
@@ -189,7 +186,7 @@ function ProjectsPage() {
   const [promoPurpose, setPromoPurpose] = useState(DEFAULT_PROMO_PURPOSE);
   const [aspectSet, setAspectSet] = useState<PromoAspect[]>(initialCreateDefaults.aspectSet);
   const [localeSet, setLocaleSet] = useState<PromoLocale[]>(initialCreateDefaults.localeSet);
-  const [deleteProject, setDeleteProject] = useState<Project | null>(null);
+  const [deleteProject, setDeleteProject] = useState<ProjectSummaryDto | null>(null);
   const [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null);
   const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
   const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
@@ -200,6 +197,14 @@ function ProjectsPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  // D-1113：项目包导出、克隆与分块上传状态
+  const [exportProject, setExportProject] = useState<ProjectSummaryDto | null>(null);
+  const [duplicateProject, setDuplicateProject] = useState<ProjectSummaryDto | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // D-008/F-010：本页是列表意图的消费方。首页书架只发 `projectListHref({mode})`，
   // 意图本身由共享的 projects owner 解析，两边对 `?q=` / `?search=1` / `?create=1` 的约定一致。
@@ -311,7 +316,7 @@ function ProjectsPage() {
    */
   const createProject = useMutation({
     mutationFn: () =>
-      api<{ project: Project }>("/api/projects", {
+      api<{ project: ProjectSummaryDto }>("/api/projects", {
         method: "POST",
         json: {
           name,
@@ -403,6 +408,58 @@ function ProjectsPage() {
     },
   });
 
+  /** D-1113：复制项目（克隆） */
+  const cloneProject = useMutation({
+    mutationFn: (target: ProjectSummaryDto) =>
+      api<{ projectId: string; taskId: string }>(`/api/projects/${target.id}/clone`, {
+        method: "POST",
+        json: {
+          name: interpolateMessage(t.projectCloneDefaultName ?? "{name} copy", {
+            name: target.name,
+          }),
+        },
+      }),
+    onSuccess: () => {
+      void invalidateProjectSummaries(queryClient);
+      setDuplicateProject(null);
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : t.uiTaskFailure;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-clone" });
+    },
+  });
+
+  /** D-1113：分块上传项目包 */
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = "";
+    setUploading(true);
+    setUploadPercent(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    try {
+      await uploadProjectArchive({
+        file,
+        onProgress: setUploadPercent,
+        signal: controller.signal,
+      });
+      void invalidateProjectSummaries(queryClient);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const message = error instanceof Error ? error.message : t.projectImportFailed;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-import" });
+    } finally {
+      setUploading(false);
+      uploadAbortRef.current = null;
+    }
+  };
+
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+    setUploading(false);
+  };
+
   /** 退出登录：请求成功才跳登录页，任何时候都复位按钮的忙碌状态。 */
   async function logout() {
     if (loggingOut) return;
@@ -421,7 +478,7 @@ function ProjectsPage() {
    * 每次打开都先重置对话框状态，再领一个请求序号；`mode` 只决定对话框里预选的档位，不改变预览内容。
    * 预览里有文件的媒体类型默认全部勾选，让用户从「全删」开始取消。
    */
-  async function openDeleteDialog(project: Project, mode: "trash" | "purge" = "trash") {
+  async function openDeleteDialog(project: ProjectSummaryDto, mode: "trash" | "purge" = "trash") {
     setDeleteProject(project);
     setDeletePreview(null);
     setDeleteMode(mode);
@@ -600,6 +657,17 @@ function ProjectsPage() {
               <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}
               </button>
+              <button
+                type="button"
+                className="btn-ghost max-sm:px-2"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+                aria-label={t.projectImport}
+                title={t.projectImport}
+              >
+                <Upload size={15} aria-hidden="true" className="sm:hidden" />
+                <span className="hidden sm:inline">{t.projectImport}</span>
+              </button>
               {/* D-008：空态时入口在侧栏与空态卡片 CTA，页头这一个隐藏，避免三处并列。 */}
               {showHeaderNewProject(projects.data?.projects.length) && (
                 <button
@@ -619,6 +687,24 @@ function ProjectsPage() {
         />
         <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-8">
           <div className="mx-auto max-w-4xl space-y-6">
+            {uploading && (
+              <div className="flex items-center justify-between rounded-lg border border-accent/40 bg-accent-soft p-3 text-13 text-fg">
+                <div className="flex items-center gap-2">
+                  <StateChip state="running" showSpinner />
+                  <span>
+                    {interpolateMessage(t.projectImportUploading, { percent: uploadPercent })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs text-fg-muted hover:text-fg"
+                  onClick={cancelUpload}
+                >
+                  {t.projectImportCancel}
+                </button>
+              </div>
+            )}
+
             {me.isError && (
               <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-13 text-status-danger-fg">
                 <div>{t.errNetwork}</div>
@@ -936,33 +1022,105 @@ function ProjectsPage() {
             )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {visibleProjects.map((project) => (
-                <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
-                  <Link
-                    href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
-                    className="block p-4 pr-12"
+              {visibleProjects.map((project) => {
+                const importState = project.importState ?? "ready";
+                const isImporting = importState === "importing";
+                const isFailed = importState === "failed";
+
+                return (
+                  <div
+                    key={project.id}
+                    className={`panel relative p-0 text-left hover:border-accent ${
+                      isFailed ? "border-status-danger-border bg-status-danger-soft/20" : ""
+                    }`}
                   >
-                    <h2 className="font-medium text-fg-heading">{project.name}</h2>
-                    <p className="mt-1 text-12 text-fg-subtle">
-                      {projectGenreLabel(project.genre, t)} ·{" "}
-                      {projectEpisodeCountLabel(project.episodeCount, t)} ·{" "}
-                      {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
-                    </p>
-                  </Link>
-                  <button
-                    type="button"
-                    className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
-                    aria-label={t.deleteProject}
-                    title={t.deleteProject}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      openDeleteDialog(project);
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              ))}
+                    {isImporting ? (
+                      <Link href={`/p/${project.id}/tasks`} className="block p-4 pr-12">
+                        <div className="flex items-center gap-2">
+                          <h2 className="font-medium text-fg-heading">{project.name}</h2>
+                          <StateChip state="running" showSpinner />
+                          <span className="text-11 text-status-running-fg">
+                            {t.projectImporting}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-12 text-fg-subtle">{t.projectImportViewTask}</p>
+                      </Link>
+                    ) : isFailed ? (
+                      <div className="block p-4 pr-12">
+                        <div className="flex items-center gap-2">
+                          <h2 className="font-medium text-fg-heading">{project.name}</h2>
+                          <span className="rounded-full border border-status-danger-border bg-status-danger-soft px-2 py-0.5 text-11 text-status-danger-fg">
+                            {t.projectImportFailed}
+                          </span>
+                        </div>
+                        <div className="mt-3 flex items-center gap-2">
+                          <Link
+                            href={`/p/${project.id}/tasks`}
+                            className="btn-ghost btn-xs text-12 text-fg-muted hover:text-fg"
+                          >
+                            {t.projectImportViewTask}
+                          </Link>
+                        </div>
+                      </div>
+                    ) : (
+                      <Link
+                        href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
+                        className="block p-4 pr-24"
+                      >
+                        <h2 className="font-medium text-fg-heading">{project.name}</h2>
+                        <p className="mt-1 text-12 text-fg-subtle">
+                          {projectGenreLabel(project.genre, t)} ·{" "}
+                          {projectEpisodeCountLabel(project.episodeCount, t)} ·{" "}
+                          {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
+                        </p>
+                      </Link>
+                    )}
+
+                    <div className="absolute right-2 top-2 flex items-center gap-1">
+                      {!isImporting && !isFailed && (
+                        <>
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
+                            aria-label={t.projectDuplicate}
+                            title={t.projectDuplicate}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setDuplicateProject(project);
+                            }}
+                          >
+                            <Copy size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
+                            aria-label={t.projectExportArchive}
+                            title={t.projectExportArchive}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setExportProject(project);
+                            }}
+                          >
+                            <Download size={14} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
+                        aria-label={t.deleteProject}
+                        title={t.deleteProject}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openDeleteDialog(project);
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
               {projects.data?.projects.length === 0 && (
                 <div className="sm:col-span-2">
                   <EmptyState
@@ -1137,6 +1295,54 @@ function ProjectsPage() {
           </div>
         </dialog>
       )}
+
+      <ProjectArchiveExportDialog
+        project={exportProject}
+        open={Boolean(exportProject)}
+        onClose={() => setExportProject(null)}
+      />
+
+      {duplicateProject && (
+        <dialog
+          aria-modal="true"
+          className="fixed inset-0 z-50 !m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-[var(--mal-overlay-modal)] p-4 backdrop:bg-transparent"
+        >
+          <div className="w-full max-w-sm space-y-3 rounded-xl border border-line bg-panel p-4 shadow-modal">
+            <h2 className="text-16 font-medium text-fg-heading">{t.projectDuplicate}</h2>
+            <p className="text-13 text-fg-muted">
+              {interpolateMessage(t.projectDuplicateConfirm ?? "Duplicate project {name}?", {
+                name: duplicateProject.name,
+              })}
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="btn-ghost text-13"
+                disabled={cloneProject.isPending}
+                onClick={() => setDuplicateProject(null)}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="btn text-13"
+                disabled={cloneProject.isPending}
+                onClick={() => cloneProject.mutate(duplicateProject)}
+              >
+                {t.projectDuplicate}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".zip,.muvka.zip"
+        className="hidden"
+        onChange={handleFileSelect}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { vitestTempEnv } from "../../scripts/vitest-temp-root.mjs";
 import { restoreRepositoryFileUrls } from "./vitestFileUrlTransform";
 
 // Next.js resolves the "@/…" alias from tsconfig paths; vitest needs the same
@@ -52,6 +53,8 @@ export default defineConfig({
     },
   },
   test: {
+    // 测试里的 os.tmpdir() 统一落在内存盘或 CALLIOPE_TEMP_ROOT，不读写 C 盘（见 scripts/vitest-temp-root.mjs）。
+    env: vitestTempEnv(),
     testTimeout: 30_000,
     // Keep Windows worker IPC below the saturation point. The full suite can
     // otherwise finish every assertion and still report an onTaskUpdate RPC

@@ -18,13 +18,14 @@
 /** 表的写策略：`owner_only` 只允许 owner 写；`append_only` 只许追加行，不改已有行。 */
 export type DataObjectWritePolicy = "owner_only" | "append_only";
 
-/** 例外的类别：`purge` 项目清除、`legacy` 旧数据转换、`migration` 迁移与启动兼容、`maintenance` 维护修复、`bootstrap` 初始化种子。 */
+/** 例外的类别：`purge` 项目清除、`legacy` 旧数据转换、`migration` 迁移与启动兼容、`maintenance` 维护修复、`bootstrap` 初始化种子、`archive` 项目包导入还原。 */
 export type DataObjectExceptionKind =
   | "purge"
   | "legacy"
   | "migration"
   | "maintenance"
-  | "bootstrap";
+  | "bootstrap"
+  | "archive";
 
 /** 一条具名例外：哪个路径、因为什么可以绕过 owner 直写。 */
 export interface DataObjectWriteException {
@@ -78,6 +79,20 @@ const legacyException: DataObjectWriteException = {
   reason: "Startup conversion repairs legacy rows before normal command owners run.",
 };
 
+/** 项目包导入在一个事务里跨聚合还原整个项目，只有这一个写入口；会话类表只经会话复制命令，不挂这条。 */
+const archiveException: DataObjectWriteException = {
+  kind: "archive",
+  path: "apps/web/src/lib/server/projectArchive/importWriter.ts",
+  reason: "Project archive import restores a whole project across aggregates in one transaction.",
+};
+
+/** 项目切片在内存切片库跨聚合写入本项目的行，只有这一个导出写入口。 */
+const archiveSliceException: DataObjectWriteException = {
+  kind: "archive",
+  path: "apps/web/src/lib/server/projectArchive/slice.ts",
+  reason: "Project archive slice populates the in-memory export database from project rows.",
+};
+
 /**
  * 全部数据对象的归属登记；覆盖 `packages/db/src/schema.ts` 导出的每一张表。
  *
@@ -114,7 +129,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/continuityGenerationAckCommands.ts; apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/agentConversations.ts; apps/web/src/lib/server/modelDiscoveryCache.ts; apps/web/src/lib/server/workflowGuide.ts; apps/web/src/lib/server/auth.ts; apps/web/src/lib/server/commerce.ts; apps/web/src/lib/server/personalModels.ts",
     queryOwner:
-      "apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/dataObjects/continuityGenerationAckCommands.ts",
+      "apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/dataObjects/continuityGenerationAckCommands.ts; apps/web/src/lib/server/outboundNetworkSettings.ts",
     adapters: ["apps/web/src/app/api/settings"],
     writePolicy: "owner_only",
     writeExceptions: [
@@ -149,13 +164,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     ],
     commandOwner:
       "apps/web/src/lib/server/dataObjects/narrativeCommands.ts; apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts; apps/web/src/lib/server/agent.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/narrativeCommands.ts",
+    queryOwner:
+      "apps/web/src/lib/server/dataObjects/narrativeCommands.ts; apps/web/src/lib/server/projectTextSearch.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/novel",
       "apps/web/src/lib/server/agent.ts",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -169,14 +185,25 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/dataObjects/creativePlanCommands.ts; apps/web/src/lib/server/agent.ts",
     queryOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/projectTextSearch.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/workspaces",
       "apps/web/src/app/api/projects/[projectId]/episodes",
       "apps/web/src/lib/server/agent.ts",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException, legacyException],
+    writeExceptions: [
+      purgeException,
+      legacyException,
+      archiveException,
+      archiveSliceException,
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/assetMentionMigration.ts",
+        reason:
+          "One-time format migration rewrites stored asset mention name tokens to ids while keeping updatedAt.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {
@@ -194,6 +221,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
+      archiveException,
+      archiveSliceException,
       {
         kind: "migration",
         path: "packages/db/src/migrate.ts",
@@ -208,7 +237,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     tables: ["assets", "derivedAssets", "scriptEpisodeAssets"],
     commandOwner:
       "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/featureCards.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/agent.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts",
+    queryOwner:
+      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/assetMentionCatalog.ts; apps/web/src/lib/server/projectTextSearch.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/assets",
       "apps/web/src/lib/server/agent.ts",
@@ -217,6 +247,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writeExceptions: [
       purgeException,
       legacyException,
+      archiveException,
+      archiveSliceException,
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/assetMentionMigration.ts",
+        reason:
+          "One-time format migration rewrites stored asset mention name tokens to ids while keeping updatedAt.",
+      },
       {
         kind: "maintenance",
         path: "apps/web/src/lib/server/legacyAssetMediaRecovery.ts",
@@ -239,7 +277,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/dataObjects/voiceProfileCommands.ts",
     adapters: [],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -249,7 +287,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/dataObjects/soundLibraryCommands.ts",
     adapters: [],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -259,15 +297,22 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/dataObjects/projectSoundChoiceCommands.ts",
     adapters: [],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
     aggregate: "storyboards",
-    tables: ["imageFlows", "storyboards", "storyboardAssets", "mediaCandidates"],
+    tables: [
+      "imageFlows",
+      "storyboards",
+      "storyboardAssets",
+      "mediaCandidates",
+      "mediaCandidateSources",
+    ],
     commandOwner:
       "apps/web/src/lib/server/dataObjects/storyboardCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/deliveryTrackMaster.ts; apps/web/src/lib/server/deliveryAssembly.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/taskCancellationEffects.ts; apps/web/src/lib/server/deliveryCompilation.ts; apps/web/src/lib/server/agent.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/storyboardCommands.ts",
+    queryOwner:
+      "apps/web/src/lib/server/dataObjects/storyboardCommands.ts; apps/web/src/lib/server/assetMentionCatalog.ts; apps/web/src/lib/server/projectTextSearch.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/storyboards",
       "apps/web/src/lib/server/agent.ts",
@@ -276,6 +321,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writeExceptions: [
       purgeException,
       legacyException,
+      archiveException,
+      archiveSliceException,
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/assetMentionMigration.ts",
+        reason:
+          "One-time format migration rewrites stored asset mention name tokens to ids while keeping updatedAt.",
+      },
       {
         kind: "maintenance",
         path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
@@ -301,7 +354,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     tables: ["videoTracks", "videoTrackStoryboards", "videoTrackReferences", "videoCandidates"],
     commandOwner:
       "apps/web/src/lib/server/dataObjects/trackCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts; apps/web/src/lib/server/videoRemoteRecovery.ts; apps/web/src/lib/server/agent.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/trackCommands.ts",
+    queryOwner:
+      "apps/web/src/lib/server/dataObjects/trackCommands.ts; apps/web/src/lib/server/assetMentionCatalog.ts; apps/web/src/lib/server/projectTextSearch.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/tracks",
       "apps/web/src/lib/server/agent.ts",
@@ -310,6 +364,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writeExceptions: [
       purgeException,
       legacyException,
+      archiveException,
+      archiveSliceException,
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/assetMentionMigration.ts",
+        reason:
+          "One-time format migration rewrites stored asset mention name tokens to ids while keeping updatedAt.",
+      },
       {
         kind: "maintenance",
         path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
@@ -335,7 +397,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/lib/server/deliveryGateAssertion.ts",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -348,7 +410,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/app/p/[projectId]/delivery/page.tsx",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -358,7 +420,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/deliveryCompilation.ts",
     adapters: ["apps/web/src/app/p/[projectId]/delivery/page.tsx"],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -371,7 +433,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/app/p/[projectId]/delivery/page.tsx",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -496,6 +558,42 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
+    /**
+     * 拉片报告、镜头与「作为参考」的分镜建议值（拉片设计 D-801、D-806）。
+     * 建议表只存建议，采纳一律经分镜写入 owner，不在这里写分镜。
+     */
+    aggregate: "reference_breakdowns",
+    tables: ["referenceBreakdowns", "referenceBreakdownShots", "storyboardReferenceSuggestions"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/referenceBreakdownCommands.ts",
+    queryOwner: "apps/web/src/lib/server/referenceBreakdownView.ts",
+    adapters: ["apps/web/src/app/api/projects/[projectId]/reference-breakdowns"],
+    writePolicy: "owner_only",
+    writeExceptions: [
+      {
+        kind: "purge",
+        path: "apps/web/src/lib/server/projectDeletion.ts",
+        reason: "Project purge deletes the reference breakdown, shot and suggestion rows.",
+      },
+      archiveException,
+      archiveSliceException,
+    ],
+    temporaryDirectWriters: [],
+  },
+  {
+    /** 个人连接的试生成记录，按用户而不是按项目隔离（模型参数设计 D-1211）。 */
+    aggregate: "provider_trials",
+    tables: ["providerTrials"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/providerTrialCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/providerTrialCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/me/providers/[providerId]/trials/route.ts",
+      "apps/web/src/app/api/me/provider-trials",
+    ],
+    writePolicy: "owner_only",
+    writeExceptions: [],
+    temporaryDirectWriters: [],
+  },
+  {
     aggregate: "creative_catalogs",
     tables: ["directorStyles", "genreStrategies"],
     commandOwner: "apps/web/src/lib/server/backgroundWarmup.ts",
@@ -504,6 +602,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
+      archiveException,
+      archiveSliceException,
       {
         kind: "bootstrap",
         path: "apps/web/src/lib/server/backgroundWarmup.ts",
@@ -524,7 +624,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts",
     ],
     writePolicy: "append_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -535,7 +635,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/episodeRevisionSerializer.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts"],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -545,7 +645,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/dataObjects/reviewAnnotationCommands.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/review-annotations/route.ts"],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
   {
@@ -564,6 +664,23 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
           "Storage migration rewrites persisted conversation chunk references after a root move.",
       },
     ],
+    temporaryDirectWriters: [],
+  },
+  {
+    /**
+     * 排队输入是尚未交给 Agent 的用户原话，回合运行期间会被并发写入，所以独立成表（见 Agent 排队设计 D-1002）。
+     * 命令与查询同一个模块；取出即删除，调用方拿到的行已不在队列。
+     */
+    aggregate: "agent_queued_inputs",
+    tables: ["agentQueuedInputs"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/agentQueueCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/agentQueueCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/agent/queue",
+      "apps/web/src/lib/server/agentTurnRunner.ts",
+    ],
+    writePolicy: "owner_only",
+    writeExceptions: [purgeException],
     temporaryDirectWriters: [],
   },
   {
@@ -694,7 +811,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/operationReadModel.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/workflow"],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [purgeException, archiveException, archiveSliceException],
     temporaryDirectWriters: [],
   },
 ] as const;

@@ -12,7 +12,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { type MuvkaDb, assets, derivedAssets, storyboardAssets, storyboards } from "@muvka/db";
+import {
+  type DbTransaction,
+  type MuvkaDb,
+  assets,
+  derivedAssets,
+  storyboardAssets,
+  storyboards,
+} from "@muvka/db";
 import {
   type AssetMentionCatalogItem,
   type CameraMovement,
@@ -32,6 +39,12 @@ import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { orderForStoryboardWrite } from "../storyboardVisualReferences";
 import {
+  type MentionIssues,
+  assetMentionCatalog,
+  canonicalizeMentionFields,
+  mentionIssueDetails,
+} from "./assetMentionCatalog";
+import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
 } from "./episodeRevisionSnapshot";
@@ -47,37 +60,6 @@ type StoryboardRelationDb = Pick<MuvkaDb, "select" | "insert" | "update" | "dele
 type TransactionalStoryboardRelationDb = StoryboardRelationDb & {
   transaction<T>(callback: (tx: StoryboardRelationDb) => T): T;
 };
-
-/**
- * 资产目录：项目的底资产 + 派生资产；派生资产的 `type` 继承其基资产。引用解析与校验都以这份
- * 目录为唯一依据，不按 id 前缀猜类型。
- */
-export function assetMentionCatalog(
-  db: StoryboardRelationDb,
-  projectId: string,
-): AssetMentionCatalogItem[] {
-  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
-  const baseById = new Map(base.map((row) => [row.id, row]));
-  const derived = db
-    .select()
-    .from(derivedAssets)
-    .where(eq(derivedAssets.projectId, projectId))
-    .all();
-  return [
-    ...base.map((row) => ({
-      assetId: row.id,
-      assetKind: "asset" as const,
-      name: row.name,
-      type: row.type,
-    })),
-    ...derived.map((row) => ({
-      assetId: row.id,
-      assetKind: "derived_asset" as const,
-      name: row.name,
-      type: baseById.get(row.baseAssetId)?.type ?? "character",
-    })),
-  ];
-}
 
 /**
  * 按「场景优先，其次角色，其余保持原序」排列挂接，前 2 位即界面与解析层认定的必需视觉参考。
@@ -205,6 +187,59 @@ export interface WriteEpisodeStoryboardRowsResult {
   ok: true;
   scriptEpisodeId: string;
   storyboardIds: string[];
+  /** 规范化资产引用后仍无法确定 id 的名称 token；不阻断写入。 */
+  mentionIssues?: MentionIssues;
+}
+
+/** 合并多处规范化的残留问题（跨来源去重）。 */
+export function mergeMentionIssues(target: MentionIssues, extra: MentionIssues): void {
+  for (const token of extra.unresolved)
+    if (!target.unresolved.includes(token)) target.unresolved.push(token);
+  for (const token of extra.ambiguous)
+    if (!target.ambiguous.includes(token)) target.ambiguous.push(token);
+}
+
+/**
+ * 分镜文本字段的写入边界规范化：`visualPrompt`、`prompt` 与 `videoDesc` 里的字符串值。
+ * `preferredIds` 是该行已关联的资产，同名时优先落到它们身上；`videoDesc` 的非字符串值原样保留。
+ */
+export function canonicalizeStoryboardTexts(
+  db: Pick<MuvkaDb, "select">,
+  projectId: string,
+  texts: { visualPrompt?: unknown; prompt?: unknown; videoDesc?: unknown },
+  preferredIds: ReadonlySet<string>,
+): {
+  visualPrompt: unknown;
+  prompt: unknown;
+  videoDesc: unknown;
+  issues: MentionIssues;
+} {
+  const desc =
+    texts.videoDesc && typeof texts.videoDesc === "object" && !Array.isArray(texts.videoDesc)
+      ? (texts.videoDesc as Record<string, unknown>)
+      : undefined;
+  const fields: Record<string, string | undefined> = {
+    visualPrompt: typeof texts.visualPrompt === "string" ? texts.visualPrompt : undefined,
+    prompt: typeof texts.prompt === "string" ? texts.prompt : undefined,
+  };
+  for (const [key, value] of Object.entries(desc ?? {})) {
+    if (typeof value === "string") fields[`desc:${key}`] = value;
+  }
+  const result = canonicalizeMentionFields(db, projectId, fields, { preferredIds });
+  const videoDesc = desc
+    ? Object.fromEntries(
+        Object.entries(desc).map(([key, value]) => [
+          key,
+          typeof value === "string" ? (result.fields[`desc:${key}`] ?? value) : value,
+        ]),
+      )
+    : texts.videoDesc;
+  return {
+    visualPrompt: result.fields.visualPrompt ?? texts.visualPrompt,
+    prompt: result.fields.prompt ?? texts.prompt,
+    videoDesc,
+    issues: result.issues,
+  };
 }
 
 /** 用 JSON 文本比较两值；两侧都出自本模块的规范化输出，键序稳定，够用且省一次深比较。 */
@@ -323,7 +358,27 @@ export function writeEpisodeStoryboardRows(
 
   // 在动既有行之前先把整批校验与规范化做完：资产引用写错是可恢复的输入错误，
   // 不能因此级联删掉该集可用的分镜与轨道。
-  for (const [i, row] of rows.entries()) {
+  const mentionIssues: MentionIssues = { unresolved: [], ambiguous: [] };
+  for (const [i, original] of rows.entries()) {
+    // 先把文本里的名称 token 落成 id，再解析引用：解析只认 id。
+    // 同名时优先落到该行结构化字段（assetRefs 等）已声明的资产上。
+    const declared = resolveStoryboardAssetRefs(
+      { ...original, visualPrompt: undefined, prompt: undefined, videoDesc: undefined },
+      catalog,
+    );
+    const texts = canonicalizeStoryboardTexts(
+      db,
+      projectId,
+      original,
+      new Set(declared.refs.map((ref) => ref.assetId)),
+    );
+    mergeMentionIssues(mentionIssues, texts.issues);
+    const row: Record<string, unknown> = {
+      ...original,
+      ...(original.visualPrompt === undefined ? {} : { visualPrompt: texts.visualPrompt }),
+      ...(original.prompt === undefined ? {} : { prompt: texts.prompt }),
+      ...(original.videoDesc === undefined ? {} : { videoDesc: texts.videoDesc }),
+    };
     const normalized = normalizeStoryboardInput(row, i);
     const shouldReplaceRefs = rowCarriesAssetRefs(row);
     const resolved = shouldReplaceRefs
@@ -367,7 +422,12 @@ export function writeEpisodeStoryboardRows(
           opts.expectedVersion,
         );
         if (!checked.ok) return { error: checked.message };
-        return { ok: true, scriptEpisodeId: episode.id, storyboardIds: unchangedIds };
+        return {
+          ok: true,
+          scriptEpisodeId: episode.id,
+          storyboardIds: unchangedIds,
+          ...(mentionIssueDetails(mentionIssues) ? { mentionIssues } : {}),
+        };
       }
     }
     if (opts.replace || opts.snapshot) {
@@ -416,7 +476,12 @@ export function writeEpisodeStoryboardRows(
     // 分镜是视频轨的事实来源（一镜一轨）。这里主动投影，镜头一落地轨道就就绪，
     // 不需要人工点「建轨道」。幂等：整集替换时旧轨已在上面的删除里清掉，重跑只补新增镜头。
     buildEpisodeTracks(tx, projectId, episode.id);
-    return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
+    return {
+      ok: true,
+      scriptEpisodeId: episode.id,
+      storyboardIds,
+      ...(mentionIssueDetails(mentionIssues) ? { mentionIssues } : {}),
+    };
   });
 }
 
@@ -460,17 +525,47 @@ export interface StoryboardEditPatch {
  * 传了 `visualPrompt` 时把 `promptStatus` 重置为 `unauthored`。
  */
 export function applyStoryboardEdit(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   projectId: string,
   storyboardId: string,
-  patch: StoryboardEditPatch,
-): { ok: true; storyboard: typeof storyboards.$inferSelect } | { error: string } {
+  rawPatch: StoryboardEditPatch,
+):
+  | { ok: true; storyboard: typeof storyboards.$inferSelect; mentionIssues?: MentionIssues }
+  | { error: string } {
   const current = db
     .select()
     .from(storyboards)
     .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
     .get();
   if (!current) return { error: "Storyboard not found" };
+
+  // 写入边界：补丁里的文本字段先把名称 token 落成 id；同名时优先落到该行关联的资产上
+  const mention = canonicalizeMentionFields(
+    db,
+    projectId,
+    {
+      visualPrompt: rawPatch.visualPrompt,
+      videoDescription: rawPatch.videoDescription,
+      scene: rawPatch.scene,
+      characterAction: rawPatch.characterAction,
+      emotion: rawPatch.emotion,
+    },
+    { preferredIds: new Set(rawPatch.associatedAssetsIds ?? current.relatedAssetIds) },
+  );
+  const patch: StoryboardEditPatch = {
+    ...rawPatch,
+    ...(rawPatch.visualPrompt === undefined
+      ? {}
+      : { visualPrompt: mention.fields.visualPrompt ?? "" }),
+    ...(rawPatch.videoDescription === undefined
+      ? {}
+      : { videoDescription: mention.fields.videoDescription ?? "" }),
+    ...(rawPatch.scene === undefined ? {} : { scene: mention.fields.scene ?? "" }),
+    ...(rawPatch.characterAction === undefined
+      ? {}
+      : { characterAction: mention.fields.characterAction ?? "" }),
+    ...(rawPatch.emotion === undefined ? {} : { emotion: mention.fields.emotion ?? "" }),
+  };
 
   // 在既有 videoDesc 上合并：没提到的子字段与未来的未知键都保留。
   const videoDesc: Record<string, unknown> = { ...(current.videoDesc as Record<string, unknown>) };
@@ -566,5 +661,9 @@ export function applyStoryboardEdit(
     .get();
   // 读回更新后的行给调用方；行被并发删掉时按未找到返回。
   if (!updated) return { error: "Storyboard not found" };
-  return { ok: true, storyboard: updated };
+  return {
+    ok: true,
+    storyboard: updated,
+    ...(mentionIssueDetails(mention.issues) ? { mentionIssues: mention.issues } : {}),
+  };
 }

@@ -98,7 +98,6 @@ describe("task creation policy", () => {
       "src/app/api/projects/[projectId]/assets/generate/route.ts",
       "src/app/api/projects/[projectId]/tracks/generate/route.ts",
       "src/app/api/projects/[projectId]/episodes/[episodeId]/extract/route.ts",
-      "src/app/api/projects/[projectId]/canvas/edit/route.ts",
       "src/app/api/projects/[projectId]/storyboards/tts/route.ts",
       "src/app/api/projects/[projectId]/chapters/extract/route.ts",
       "src/app/api/projects/[projectId]/storyboards/generate/route.ts",

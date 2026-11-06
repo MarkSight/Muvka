@@ -30,7 +30,11 @@ import {
   AssetVisualSourceRefSchema,
   type AssetVisualSpec,
   AssetVisualSpecSchema,
+  type LightingSpec,
+  LightingSpecSchema,
   type ProjectChange,
+  type ViewAngleSpec,
+  ViewAngleSpecSchema,
   canonicalJsonStringify,
   characterSheetLocation,
   isCharacterSheetUnconfirmed,
@@ -49,6 +53,7 @@ import {
   type VisualAssetType,
   resolveAssetIdentity,
 } from "../assetIdentityResolver";
+import { canonicalizeMentionFields, mentionIssueDetails } from "../assetMentionCatalog";
 import { THREE_VIEW_POSE_NAMES } from "../assetPrompt";
 import { deleteAssetRows, deleteDerivedAssetRows, hasPatchChanges } from "../mediaMutations";
 import {
@@ -100,6 +105,33 @@ function cleanTags(input: unknown): string[] {
 }
 
 /**
+ * 在项目内给同类资产取一个未被占用的名字：`base` 空闲就用 `base`，否则依次追加 ` 2`、` 3`……
+ *
+ * `createAsset` 对同名同类即复用，批量落地新资产（粘贴、导入）必须先取到唯一名字，否则第二次会静默
+ * 复用第一行。必须与随后的 `createAsset` 在同一事务内调用，并发写入才不会拿到同一个名字。
+ */
+export function uniqueAssetName(
+  db: AssetWriteDb,
+  projectId: string,
+  type: string,
+  base: string,
+): string {
+  const taken = (name: string) =>
+    Boolean(
+      db
+        .select({ id: assets.id })
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.type, type), eq(assets.name, name)))
+        .get(),
+    );
+  if (!taken(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${base} ${suffix}`;
+    if (!taken(candidate)) return candidate;
+  }
+}
+
+/**
  * 新建一行资产，或复用已有的同名同类资产。
  *
  * 幂等键分两级：显式 `input.id` 先命中——若该 id 已被别的项目占用返回 `not_found`
@@ -144,6 +176,11 @@ export function createAsset(
       )
       .get();
   if (current) return domainSuccess(current, [], { reused: true });
+  // 写入边界：名称 token 在这里落成 id；无法唯一确定的原样保留，经 details 带出
+  const mention = canonicalizeMentionFields(db, projectId, {
+    description: input.description,
+    prompt: input.prompt,
+  });
   const timestamp = now();
   const structured = parsedVisualSpec?.success
     ? writeAssetVisualSpec(input.structured, parsedVisualSpec.data)
@@ -153,8 +190,8 @@ export function createAsset(
     projectId,
     type: input.type,
     name: input.name,
-    description: input.description ?? "",
-    prompt: input.prompt ?? "",
+    description: mention.fields.description ?? "",
+    prompt: mention.fields.prompt ?? "",
     promptStatus: input.promptStatus ?? "unauthored",
     referenceImagePath: input.referenceImagePath ?? null,
     generatedImagePath: input.generatedImagePath ?? null,
@@ -170,6 +207,7 @@ export function createAsset(
     sheetConfirmedImagePath: input.sheetConfirmedImagePath ?? null,
     tags: cleanTags(input.tags),
     projectDefaultVisible: input.projectDefaultVisible ?? true,
+    lightingBaseline: null,
     structured: withAssetProvenance(
       structured,
       input.generatedImagePath ? "synthesized" : "imported",
@@ -178,7 +216,9 @@ export function createAsset(
     updatedAt: input.updatedAt ?? timestamp,
   };
   db.insert(assets).values(row).run();
-  return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })]);
+  return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /**
@@ -192,7 +232,7 @@ export function updateAsset(
   db: MuvkaDb | DbTransaction,
   context: OperationContext,
   id: string,
-  patch: Partial<typeof assets.$inferInsert>,
+  patch: Omit<Partial<typeof assets.$inferInsert>, "lightingBaseline">,
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
@@ -204,6 +244,12 @@ export function updateAsset(
   if (!current) return domainFailure("not_found", "Asset not found");
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
+  const mention = canonicalizeMentionFields(db, projectId, {
+    description: values.description,
+    prompt: values.prompt,
+  });
+  if (values.description !== undefined) values.description = mention.fields.description ?? "";
+  if (values.prompt !== undefined) values.prompt = mention.fields.prompt ?? "";
   // 凡是写 `prompt` 又没显式带 `promptStatus` 的调用，都绕过了标准的提示词生成服务
   // （agent 草稿、手工 PATCH、抽取 worker），所以把状态重置为 `unauthored`，
   // 避免 UI 和调度层把它当成已校验的标准提示词。只有
@@ -223,7 +269,9 @@ export function updateAsset(
     .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
     .get();
   if (!value) return domainFailure("operation_failed", "Asset disappeared after update");
-  return domainSuccess(value, [projectChange("assets", { projectId, objectId: id })]);
+  return domainSuccess(value, [projectChange("assets", { projectId, objectId: id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /** 角色设定板确认状态：`confirmed` 只在确认记录等于当前设定板图时为真。 */
@@ -326,9 +374,16 @@ export function importAsset(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  // 来源项目里的名称 token 按目标项目的目录重新落成 id；来源 id 在目标项目不存在，会作为未解析保留
+  const mention = canonicalizeMentionFields(db, projectId, {
+    description: source.description,
+    prompt: source.prompt,
+  });
   const timestamp = now();
   const row = {
     ...source,
+    description: mention.fields.description ?? source.description,
+    prompt: mention.fields.prompt ?? source.prompt,
     id: newId("ast"),
     projectId,
     relatedScriptIds: [],
@@ -338,7 +393,9 @@ export function importAsset(
     updatedAt: timestamp,
   };
   db.insert(assets).values(row).run();
-  return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })]);
+  return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /**
@@ -376,13 +433,14 @@ export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: 
         )
         .get();
   if (current) return domainSuccess(current, [], { reused: true });
+  const mention = canonicalizeMentionFields(db, projectId, { prompt: input.prompt || base.prompt });
   const row = {
     id: input.id ?? newId("das"),
     projectId,
     baseAssetId: input.baseAssetId,
     kind: input.kind,
     name: input.name,
-    prompt: input.prompt || base.prompt,
+    prompt: mention.fields.prompt ?? "",
     referenceImagePath:
       input.referenceImagePath ?? base.generatedImagePath ?? base.referenceImagePath,
     generatedImagePath: input.generatedImagePath ?? null,
@@ -393,7 +451,9 @@ export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: 
     createdAt: input.createdAt ?? now(),
   };
   db.insert(derivedAssets).values(row).run();
-  return domainSuccess(row, [projectChange("derived_assets", { projectId, objectId: row.id })]);
+  return domainSuccess(row, [projectChange("derived_assets", { projectId, objectId: row.id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /**
@@ -491,6 +551,130 @@ export function deriveThreeViewPoses(
   return domainSuccess(rows, [projectChange("derived_assets", { projectId, objectId: base.id })], {
     reused,
   });
+}
+
+/** 允许派生任意视角的基础资产类型。 */
+const VIEW_POSE_BASE_TYPES = new Set(["character", "scene", "prop"]);
+
+/**
+ * 为基础资产创建（或复用）一行任意视角的 `pose` 衍生行，视角以规范 JSON 存入 `viewSpec`。
+ *
+ * 前置条件：视角过 `ViewAngleSpecSchema`（否则 `invalid_input`）；基础资产属于本项目且类型
+ * 为角色 / 场景 / 道具（否则 `invalid_relation`）；基础资产有生成图或参考图（否则
+ * `invalid_transition`）。
+ * 幂等：同基础资产下 `kind = pose` 且规范 JSON 相同的行直接复用，不重置已有生成图
+ * （新生成只追加候选），也不改名；与三视图的固定姿势行靠 `viewSpec` 是否为空区分。
+ */
+export function deriveViewPose(
+  db: AssetWriteDb,
+  context: OperationContext,
+  input: { baseAssetId: string; view: ViewAngleSpec; name: string },
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const parsedView = ViewAngleSpecSchema.safeParse(input.view);
+  if (!parsedView.success) return domainFailure("invalid_input", "view is not a valid view spec");
+  const name = input.name.trim();
+  if (!name) return domainFailure("invalid_input", "name is required");
+  const base = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, input.baseAssetId)))
+    .get();
+  if (!base || !VIEW_POSE_BASE_TYPES.has(base.type)) {
+    return domainFailure(
+      "invalid_relation",
+      "Base asset must be a character, scene or prop of this project",
+    );
+  }
+  const source = base.generatedImagePath ?? base.referenceImagePath;
+  if (!source) {
+    return domainFailure(
+      "invalid_transition",
+      "The base asset needs a reference or generated image",
+    );
+  }
+
+  const viewSpec = canonicalJsonStringify(parsedView.data);
+  const current = db
+    .select()
+    .from(derivedAssets)
+    .where(
+      and(
+        eq(derivedAssets.projectId, projectId),
+        eq(derivedAssets.baseAssetId, base.id),
+        eq(derivedAssets.kind, "pose"),
+        eq(derivedAssets.viewSpec, viewSpec),
+      ),
+    )
+    .get();
+  if (current) return domainSuccess(current, [], { reused: true });
+
+  const row = {
+    id: newId("das"),
+    projectId,
+    baseAssetId: base.id,
+    kind: "pose",
+    name,
+    // 与 deriveAsset 的回退一致：以基础资产既有 prompt 作种子，真实提示词由统一生成服务产出
+    prompt: base.prompt,
+    referenceImagePath: source,
+    generatedImagePath: null,
+    generationState: "idle",
+    errorReason: null,
+    usageScenario: "",
+    viewSpec,
+    createdAt: now(),
+  };
+  db.insert(derivedAssets).values(row).run();
+  return domainSuccess(
+    row as typeof derivedAssets.$inferSelect,
+    [projectChange("derived_assets", { projectId, objectId: row.id })],
+    {},
+  );
+}
+
+/**
+ * 设置或清除场景资产的光影基准（`assets.lightingBaseline`，规范 JSON），它是该列的唯一写者
+ * （`updateAsset` 的 patch 类型已排除它）。
+ *
+ * 非场景资产返回 `invalid_transition`（路由对外说 `asset_not_scene`）；值与现值相同返回
+ * `reused: true` 且不写库；清除传 `null`。
+ */
+export function setSceneLightingBaseline(
+  db: AssetWriteDb,
+  context: OperationContext,
+  assetId: string,
+  lighting: LightingSpec | null,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const parsed = lighting === null ? null : LightingSpecSchema.safeParse(lighting);
+  if (parsed && !parsed.success) {
+    return domainFailure("invalid_input", "lighting is not a valid lighting spec");
+  }
+  const current = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+    .get();
+  if (!current) return domainFailure("not_found", "Asset not found");
+  if (current.type !== "scene") {
+    return domainFailure("invalid_transition", "Only a scene asset can hold a lighting baseline");
+  }
+  const next = parsed?.success ? canonicalJsonStringify(parsed.data) : null;
+  if (current.lightingBaseline === next) return domainSuccess(current, [], { reused: true });
+  db.update(assets)
+    .set({ lightingBaseline: next, updatedAt: now() })
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+    .run();
+  const value = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+    .get();
+  if (!value) return domainFailure("operation_failed", "Asset disappeared after update");
+  return domainSuccess(value, [projectChange("assets", { projectId, objectId: assetId })]);
 }
 
 /**
@@ -640,6 +824,8 @@ export function updateDerivedAsset(
     ...values
   } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
+  const mention = canonicalizeMentionFields(db, projectId, { prompt: values.prompt });
+  if (values.prompt !== undefined) values.prompt = mention.fields.prompt ?? "";
   // 与 updateAsset 同一条规则：写 `prompt` 又没显式带 `promptStatus` 的调用
   // 绕过了标准提示词生成，不能让它继续挂着旧的「已生成」状态。
   if (values.prompt !== undefined && values.promptStatus === undefined) {
@@ -656,7 +842,9 @@ export function updateDerivedAsset(
     .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, id)))
     .get();
   if (!value) return domainFailure("operation_failed", "Derived asset disappeared after update");
-  return domainSuccess(value, [projectChange("derived_assets", { projectId, objectId: id })]);
+  return domainSuccess(value, [projectChange("derived_assets", { projectId, objectId: id })], {
+    details: mentionIssueDetails(mention.issues),
+  });
 }
 
 /**

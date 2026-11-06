@@ -120,4 +120,27 @@ describe("文本连接的「API 格式」下拉", () => {
       "Authorization",
     );
   });
+
+  it("识别连接直接给出提交路径与认证字段，没有轮询路径", () => {
+    render(
+      <I18nProvider>
+        <ConnectionEndpointFields
+          transport="generic_transcription"
+          endpoints={{
+            submitPath: "/audio/transcriptions",
+            pollPath: "",
+            authHeader: "Authorization",
+            authPrefix: "Bearer ",
+          }}
+          onChange={() => {}}
+          baseUrl="https://asr.example.test/v1"
+          kind="transcription"
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByLabelText(DICTIONARIES.en.connectionsSubmitPath)).toHaveValue(
+      "/audio/transcriptions",
+    );
+    expect(screen.queryByLabelText(DICTIONARIES.en.connectionsPollPath)).toBeNull();
+  });
 });

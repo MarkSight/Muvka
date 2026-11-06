@@ -12,6 +12,7 @@ import {
   mediaAssetVersions,
   projects,
   providerFileReferences,
+  referenceBreakdowns,
   runMigrations,
   users,
 } from "@muvka/db";
@@ -527,5 +528,39 @@ describe("mediaVersionGc", () => {
     expect(second.discarded).toEqual([{ id: "v-old-2", dataRef: "obj://images/v-old-2" }]);
     expect(versionRow("v-old-1")).toBeUndefined();
     expect(versionRow("v-old-2")).toBeUndefined();
+  });
+
+  it("被拉片引用的参考片不回收；删拉片后过保留期可回收", async () => {
+    insertUser();
+    insertProjectScope("scope-a", "p-a");
+    insertVersion({ id: "v-ref", createdAt: T0 - 30 * DAY });
+    insertMembership({
+      id: "m-ref",
+      scopeId: "scope-a",
+      mediaVersionId: "v-ref",
+      state: "removed",
+      removedAt: T0 - 30 * DAY,
+    });
+    db.insert(referenceBreakdowns)
+      .values({
+        id: "rbd_1",
+        projectId: "p-a",
+        sourceMediaVersionId: "v-ref",
+        params: {},
+        createdAt: T0,
+        updatedAt: T0,
+      })
+      .run();
+
+    const discard = vi.fn(async () => {});
+    const held = await collectGarbageMediaVersions(db, { now: T0, discard });
+    expect(held.eligible).toEqual([]);
+    expect(discard).not.toHaveBeenCalled();
+    expect(versionRow("v-ref")).toBeDefined();
+
+    db.delete(referenceBreakdowns).where(eq(referenceBreakdowns.id, "rbd_1")).run();
+    const released = await collectGarbageMediaVersions(db, { now: T0, discard });
+    expect(released.discarded).toEqual([{ id: "v-ref", dataRef: "obj://images/v-ref" }]);
+    expect(versionRow("v-ref")).toBeUndefined();
   });
 });

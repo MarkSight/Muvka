@@ -5,11 +5,14 @@
  * 隔离：`requireProject` + `currentUserId`；`decideApproval` 再按 `projectId` 校验凭证归属，
  * 别的项目的 requestId 拿不到凭证。
  * 不变量：
- *   1. 批准路径自己持有一轮（`beginIfIdle`），直到续写结束才 `release()`；会话已有活动轮次时
- *      返回 409 `agent_turn_busy`，不抢正在跑的那一轮；
+ *   1. 批准路径经 `acquireAgentTurnLease` 自己持有一轮，直到续写结束才释放（`afterAgentTurn`）；
+ *      会话已有活动轮次时返回 409 `agent_turn_busy`，不抢正在跑的那一轮；
  *   2. 凭证一次性：执行完批准的工具就消费，工具抛错也消费；
  *   3. 审批行已是终态、会话却拿不到时，先消费凭证并落一条 failed 转写再抛，不留「已批准但永远
  *      执行不了」的凭证。
+ *   4. 续写的事件同时进轮次缓冲（重连能回放）与转写；引导在工具轮边界注入；
+ *      用户取消记 `cancelled` 并把排队原话写成「未发送」，其余失败记 `failed`；
+ *      续写 completed 后自动续跑排队，响应带 `next`。
  * 时序：执行侧的断线不影响本请求，续写在同一轮次里跑完。
  */
 
@@ -21,12 +24,18 @@ import {
   saveAgentSession,
   saveAgentTranscript,
 } from "@/lib/server/agent";
-import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { acquireAgentTurnLease, agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { truncateAgentResult } from "@/lib/server/agentStreamWriter";
 import { createAgentTranscriptPersistence } from "@/lib/server/agentTranscriptStore";
+import {
+  type AgentTurnOutcome,
+  STREAM_EVENT_ROUTE_DECISIONS,
+  afterAgentTurn,
+} from "@/lib/server/agentTurnRunner";
 import { ApprovalDecisionError, consumeApproval, decideApproval } from "@/lib/server/approvalHost";
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { consumeSteeringInputs } from "@/lib/server/dataObjects/agentQueueCommands";
 import { requireProject } from "@/lib/server/guard";
 import { LOGIN_BODY_MAX_BYTES, RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
 import { type SessionEvent, isToolResultError } from "@muvka/agent";
@@ -42,8 +51,9 @@ const Body = z.object({ decision: z.enum(["approved", "denied"]) });
  * 鉴权与隔离：`requireProject` + `currentUserId`（401 `unauthorized`）；凭证归属由 `decideApproval`
  * 按 `projectId` 判定（不属于本项目 403）。
  * 输入：body 由 `Body` 校验；上限用 `LOGIN_BODY_MAX_BYTES`（16 KiB，审批体只有两个字段）。
- * 成功：拒绝返回 `{ status: denied }`；批准返回带 `status`（`approved` 或 `waiting_input`）、
- * `result` 与可选 `continuation` 的对象，`continuation` 只在模型续写产出文本时出现。
+ * 成功：拒绝返回 `{ status: denied }`；批准返回带 `status`（`approved`、`waiting_input` 或被用户取消的
+ * `cancelled`）、`result` 与可选 `continuation` 的对象，`continuation` 只在模型续写产出文本时出现；
+ * 续写完成后若开了排队续跑，附 `next: { turnId }`。
  * 错误：body 不合法 400 `invalid_input`；凭证侧按 `ApprovalDecisionError` 的 code/status 返回
  * （不存在 404、过期或已是终态 409、会话忙 409 `agent_turn_busy`）；其余异常照抛。
  * 副作用与幂等：写审批行与转写行，批准还会继续跑模型一轮；凭证消费是一次性的，重复批准同一
@@ -106,18 +116,8 @@ export async function POST(
 
     // 续写期间要一直占着原来那一轮：把批准的工具结果插进会话，再让模型续一轮。
     // 否则这次批准就成了模型看不到结果的游离副作用。
-    const controller = new AbortController();
-    let release!: () => void;
-    const settled = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const activeTurn = agentTurnRegistry.beginIfIdle({
-      projectId,
-      sessionId: session.sessionId,
-      controller,
-      settled,
-    });
-    if (!activeTurn) {
+    const lease = acquireAgentTurnLease(projectId, session.sessionId);
+    if (!lease) {
       consumeApproval(db, credential);
       recordAgentApprovalDecision(projectId, credential, {
         finishState: "failed",
@@ -125,10 +125,15 @@ export async function POST(
       });
       throw new ApprovalDecisionError("agent_turn_busy", 409);
     }
+    const { controller } = lease;
     let unsubscribe: (() => void) | undefined;
     let transcriptPersistence: ReturnType<typeof createAgentTranscriptPersistence> | null = null;
     let result: unknown;
     let continuation = "";
+    let outcome: AgentTurnOutcome = "failed";
+    let cancelled = false;
+    let rejected = false;
+    let failure: unknown = null;
     try {
       recordAgentApprovalDecision(projectId, credential, { finish: false });
       const persistence = createAgentTranscriptPersistence({
@@ -144,6 +149,14 @@ export async function POST(
             ? { displayToolResult: truncateAgentResult(event.result) }
             : {},
         );
+        // 先落转写再进轮次缓冲：中途重连的客户端能回放到续写的全部事件
+        if (STREAM_EVENT_ROUTE_DECISIONS[event.type] !== "ignore") {
+          agentTurnRegistry.record(projectId, session.sessionId, event);
+        }
+        // 引导注入：取出、入历史、发事件、两域落库是同一条同步调用链
+        if (event.type === "steer_injected") {
+          saveAgentSession(projectId, session.sessionId, { makeActive: true });
+        }
       });
 
       try {
@@ -159,43 +172,74 @@ export async function POST(
       }
       saveAgentSession(projectId, session.sessionId, { makeActive: true });
       if (isToolResultError(result)) {
+        // 被拒绝的批准执行不再调用模型；收尾仍走下面统一的 afterAgentTurn 释放租约
         session.clearPendingApproval(credential.toolCallId, credential.turnId);
         transcriptPersistence.finish({
           state: "failed",
           error: "approved_tool_rejected",
           finishedAt: Date.now(),
         });
-        return NextResponse.json({ status: "failed", result }, { status: 409 });
+        rejected = true;
+      } else {
+        continuation = await session.send("", {
+          authenticatedActorId: actorId,
+          signal: controller.signal,
+          turnId: credential.turnId,
+          resumeAfterApproval: true,
+          takeSteering: () =>
+            consumeSteeringInputs(db, { projectId, sessionId: session.sessionId }),
+        });
+        saveAgentSession(projectId, session.sessionId, { makeActive: true });
+        const waitingForInput = transcriptPersistence.snapshot().turn?.state === "waiting_input";
+        if (waitingForInput) {
+          transcriptPersistence.flush();
+          outcome = "waiting_input";
+        } else {
+          transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
+          outcome = "completed";
+        }
       }
-      continuation = await session.send("", {
-        authenticatedActorId: actorId,
-        signal: controller.signal,
-        turnId: credential.turnId,
-        resumeAfterApproval: true,
-      });
-      saveAgentSession(projectId, session.sessionId, { makeActive: true });
-      const waitingForInput = transcriptPersistence.snapshot().turn?.state === "waiting_input";
-      if (waitingForInput) transcriptPersistence.flush();
-      else transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
     } catch (error) {
-      transcriptPersistence?.finish({
-        state: "failed",
-        finishedAt: Date.now(),
-        error: error instanceof Error ? error.message : "approval_continuation_failed",
-      });
-      throw error;
+      if (controller.signal.aborted) {
+        const reason = controller.signal.reason;
+        cancelled =
+          reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
+        outcome = cancelled ? "cancelled" : "interrupted";
+        transcriptPersistence?.finish({
+          state: cancelled ? "cancelled" : "interrupted",
+          finishedAt: Date.now(),
+        });
+        // 被取消不是失败：返回结果让客户端据此收尾；其余中断照常抛出
+        if (!cancelled) failure = error;
+      } else {
+        transcriptPersistence?.finish({
+          state: "failed",
+          finishedAt: Date.now(),
+          error: error instanceof Error ? error.message : "approval_continuation_failed",
+        });
+        failure = error;
+      }
     } finally {
       unsubscribe?.();
-      agentTurnRegistry.finish(projectId, session.sessionId, controller);
-      release();
     }
+    // 收尾：先退订再释放租约并续跑排队；队列处理失败不能把已完成的审批变成失败。
+    let next: { turnId: string } | null = null;
+    try {
+      const started = afterAgentTurn({ lease, outcome, persistence: transcriptPersistence });
+      next = started ? { turnId: started.turnId } : null;
+    } catch (error) {
+      console.error("[agent-turn] after-turn queue handling failed:", error);
+    } finally {
+      lease.release();
+    }
+    if (failure) throw failure;
+    if (rejected) return NextResponse.json({ status: "failed", result }, { status: 409 });
+    if (cancelled) return NextResponse.json({ status: "cancelled" });
     return NextResponse.json({
-      status:
-        transcriptPersistence?.snapshot().turn?.state === "waiting_input"
-          ? "waiting_input"
-          : "approved",
+      status: outcome === "waiting_input" ? "waiting_input" : "approved",
       result,
       ...(continuation ? { continuation } : {}),
+      ...(next ? { next } : {}),
     });
   } catch (error) {
     if (error instanceof ApprovalDecisionError) {

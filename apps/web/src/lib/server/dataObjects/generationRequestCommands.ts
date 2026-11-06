@@ -40,6 +40,11 @@ import type { GenerationCapabilityProfile, GenerationRecipe } from "@muvka/share
 import { canonicalGenerationRecipe, newId, normalizeGenerationRecipe } from "@muvka/shared";
 import type { CreateTaskInput, TaskCenter, TaskRow } from "@muvka/tasks";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import {
+  type ModelParameterSpecResolver,
+  freezeRecipeModelParameters,
+  recipeModelParameterConflicts,
+} from "../modelParameterSpecs";
 import { type CreationThreadDto, touchThreadOnSubmission } from "./creationThreadCommands.js";
 
 /** 提交与读取的失败联合类型；每个 `kind` 对应一条 HTTP 映射，见文件头。 */
@@ -107,6 +112,11 @@ export interface CreateGenerationRequestInput {
     sourceCandidateId: string;
     operation: "variant" | "extend" | "regenerate";
   };
+  /**
+   * 模型专属参数的规格解析函数，与预检路由同一口径；配方带 `modelParameters` 时必须提供，
+   * 缺省按「模型不可见」处理，全部参数键被拒（fail-closed）。
+   */
+  modelParameterSpecs?: ModelParameterSpecResolver;
 }
 
 /** 外层 db 与事务客户端共用的最小写入面：能读、能追加事件。 */
@@ -231,6 +241,30 @@ export function createGenerationRequest(
   if (!resolution.ok) {
     return { ok: false, kind: "capability_conflict", conflicts: resolution };
   }
+
+  // ── 模型专属参数：提交时再校验一次并冻结（D-1204 / D-1205） ────────────────────
+  // 预检只是提示，规格可能在预检之后变化；冲突复用能力冲突的失败形状，路由映射成 422。
+  const resolveParameterSpecs: ModelParameterSpecResolver =
+    input.modelParameterSpecs ?? (() => null);
+  const parameterConflicts = recipeModelParameterConflicts(normalized, resolveParameterSpecs);
+  if (parameterConflicts.length > 0) {
+    return {
+      ok: false,
+      kind: "capability_conflict",
+      conflicts: {
+        ok: false,
+        normalizedRecipe: normalized,
+        conflicts: [
+          {
+            profileRef: `${resolution.chosen.profile.providerId}:${resolution.chosen.profile.modelName}:${resolution.chosen.profile.profileVersion}`,
+            conflicts: parameterConflicts,
+          },
+        ],
+        trace: resolution.trace,
+      },
+    };
+  }
+  const appliedParameters = freezeRecipeModelParameters(normalized, resolveParameterSpecs);
 
   // ── 冻结 workflow 绑定与内容指纹 ──────────────────────────────────────────
   // comfy 画像把 workflow 绑定写在模型名里（`comfyui-<model>:<workflowId>`）。被引用的行必须现在就在：
@@ -390,6 +424,8 @@ export function createGenerationRequest(
             modelName: resolution.chosen.profile.modelName,
             channel: resolution.chosen.profile.channel,
             responseContract: resolution.chosen.profile.responseContract,
+            // 冻结的模型专属参数：按 key 排序，空列表不写键，旧 attempt 的形状不变。
+            ...(appliedParameters.length > 0 ? { modelParameters: appliedParameters } : {}),
             // 冻结的 workflow 绑定：派发前先核对这个 hash，绝不回退到别的 workflow 行。
             ...(workflowBinding.workflowId
               ? {

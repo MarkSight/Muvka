@@ -3,6 +3,8 @@ import {
   DURATION_ORDER,
   MEDIA_ASPECT_CATALOG,
   RESOLUTION_ORDER,
+  UPLOAD_LIMITS,
+  UPLOAD_MIME_KIND,
   aspectPixels,
   formatDuration,
   sortAspects,
@@ -181,5 +183,22 @@ describe("formatDuration (B8)", () => {
     expect(formatDuration(Number.NaN)).toBe("—");
     expect(formatDuration(Number.POSITIVE_INFINITY)).toBe("—");
     expect(formatDuration(-1)).toBe("—");
+  });
+});
+
+describe("上传上限与 MIME 表", () => {
+  it("各种类上限单位为 bytes，视频大于图片与音频", () => {
+    expect(UPLOAD_LIMITS).toEqual({
+      image: 50 * 1024 * 1024,
+      audio: 50 * 1024 * 1024,
+      video: 500 * 1024 * 1024,
+    });
+  });
+
+  it("MIME 表只含图片 / 视频 / 音频三类，且每类至少一项", () => {
+    const kinds = new Set(Object.values(UPLOAD_MIME_KIND));
+    expect([...kinds].sort()).toEqual(["audio", "image", "video"]);
+    expect(UPLOAD_MIME_KIND["image/png"]).toBe("image");
+    expect(UPLOAD_MIME_KIND["application/pdf"]).toBeUndefined();
   });
 });

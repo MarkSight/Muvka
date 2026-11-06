@@ -186,6 +186,10 @@ export const GenerationCapabilityConflictCodeSchema = z.enum([
   "audio_output_unsupported",
   "frame_rate_unsupported",
   "economy_mode_unsupported",
+  "model_parameter_unknown",
+  "model_parameter_mode_unsupported",
+  "model_parameter_invalid_value",
+  "model_parameter_condition_unmet",
 ]);
 /** 创作首页每次请求最多生成的输出数量；旧冻结配方仍由 recipe schema 读取。 */
 export const CREATION_GENERATION_OUTPUT_COUNT_MAX = 4;
@@ -202,7 +206,7 @@ export type GenerationCapabilityConflict = {
 };
 
 /** 统一构造可定位、可翻译的能力冲突结果。 */
-function conflict(
+export function generationCapabilityConflict(
   code: GenerationCapabilityConflictCode,
   path: readonly (string | number)[],
   details: Pick<GenerationCapabilityConflict, "actual" | "allowed"> = {},
@@ -228,7 +232,7 @@ export function validateGenerationRecipeCapability(input: {
   const profile = GenerationCapabilityProfileSchema.parse(input.profile);
   if (recipe.modality !== profile.modality) {
     return [
-      conflict("modality_unsupported", ["modality"], {
+      generationCapabilityConflict("modality_unsupported", ["modality"], {
         actual: recipe.modality,
         allowed: [profile.modality],
       }),
@@ -237,7 +241,7 @@ export function validateGenerationRecipeCapability(input: {
   const mode = findGenerationModeCapability(profile, recipe.mode);
   if (!mode) {
     return [
-      conflict("mode_unsupported", ["mode"], {
+      generationCapabilityConflict("mode_unsupported", ["mode"], {
         actual: recipe.mode,
         allowed: profile.modes.map((entry) => entry.mode),
       }),
@@ -249,7 +253,7 @@ export function validateGenerationRecipeCapability(input: {
     recipe.modality === "image" ? recipe.output.image.count : (recipe.output.video.count ?? 1);
   if (outputCount > CREATION_GENERATION_OUTPUT_COUNT_MAX) {
     conflicts.push(
-      conflict("output_count_exceeded", ["output", recipe.modality, "count"], {
+      generationCapabilityConflict("output_count_exceeded", ["output", recipe.modality, "count"], {
         actual: outputCount,
         allowed: [CREATION_GENERATION_OUTPUT_COUNT_MAX],
       }),
@@ -260,10 +264,14 @@ export function validateGenerationRecipeCapability(input: {
     counts.set(recipeInput.role, (counts.get(recipeInput.role) ?? 0) + 1);
     if (!mode.inputs.some((entry) => entry.role === recipeInput.role)) {
       conflicts.push(
-        conflict("input_role_unsupported", ["inputs", recipeInput.ordinal, "role"], {
-          actual: recipeInput.role,
-          allowed: mode.inputs.map((entry) => entry.role),
-        }),
+        generationCapabilityConflict(
+          "input_role_unsupported",
+          ["inputs", recipeInput.ordinal, "role"],
+          {
+            actual: recipeInput.role,
+            allowed: mode.inputs.map((entry) => entry.role),
+          },
+        ),
       );
     }
   }
@@ -271,18 +279,24 @@ export function validateGenerationRecipeCapability(input: {
     const count = counts.get(role.role) ?? 0;
     if (count < role.min) {
       conflicts.push(
-        conflict("input_role_below_min", ["inputs"], { actual: count, allowed: [role.min] }),
+        generationCapabilityConflict("input_role_below_min", ["inputs"], {
+          actual: count,
+          allowed: [role.min],
+        }),
       );
     }
     if (count > role.max) {
       conflicts.push(
-        conflict("input_role_above_max", ["inputs"], { actual: count, allowed: [role.max] }),
+        generationCapabilityConflict("input_role_above_max", ["inputs"], {
+          actual: count,
+          allowed: [role.max],
+        }),
       );
     }
   }
   if (recipe.inputs.length > mode.maxMixedInputs) {
     conflicts.push(
-      conflict("mixed_input_limit_exceeded", ["inputs"], {
+      generationCapabilityConflict("mixed_input_limit_exceeded", ["inputs"], {
         actual: recipe.inputs.length,
         allowed: [mode.maxMixedInputs],
       }),
@@ -305,7 +319,7 @@ export function validateGenerationRecipeCapability(input: {
     videoInputDuration > mode.maxVideoInputDurationSec
   ) {
     conflicts.push(
-      conflict("video_input_duration_exceeded", ["inputs"], {
+      generationCapabilityConflict("video_input_duration_exceeded", ["inputs"], {
         actual: videoInputDuration,
         allowed: [mode.maxVideoInputDurationSec],
       }),
@@ -317,7 +331,7 @@ export function validateGenerationRecipeCapability(input: {
     audioInputDuration > mode.maxAudioInputDurationSec
   ) {
     conflicts.push(
-      conflict("audio_input_duration_exceeded", ["inputs"], {
+      generationCapabilityConflict("audio_input_duration_exceeded", ["inputs"], {
         actual: audioInputDuration,
         allowed: [mode.maxAudioInputDurationSec],
       }),
@@ -335,7 +349,7 @@ export function validateGenerationRecipeCapability(input: {
         !mode.aspect.values.includes(output.aspect))
     ) {
       conflicts.push(
-        conflict("aspect_unsupported", ["output", "video", "aspect"], {
+        generationCapabilityConflict("aspect_unsupported", ["output", "video", "aspect"], {
           actual: output.aspect,
           allowed:
             mode.aspect.kind === "fixed"
@@ -351,14 +365,14 @@ export function validateGenerationRecipeCapability(input: {
     );
     if (!resolution) {
       conflicts.push(
-        conflict("resolution_unsupported", ["output", "video", "resolution"], {
+        generationCapabilityConflict("resolution_unsupported", ["output", "video", "resolution"], {
           actual: output.resolution,
           allowed: mode.resolutionDurations.map((entry) => entry.resolution),
         }),
       );
     } else if (!resolution.durationsSec.includes(output.durationSec)) {
       conflicts.push(
-        conflict("duration_unsupported", ["output", "video", "durationSec"], {
+        generationCapabilityConflict("duration_unsupported", ["output", "video", "durationSec"], {
           actual: output.durationSec,
           allowed: resolution.durationsSec,
         }),
@@ -369,23 +383,31 @@ export function validateGenerationRecipeCapability(input: {
       (mode.audioOutput === "always" && output.audioIntent !== "native")
     ) {
       conflicts.push(
-        conflict("audio_output_unsupported", ["output", "video", "audioIntent"], {
-          actual: output.audioIntent,
-          allowed:
-            mode.audioOutput === "none"
-              ? ["silent"]
-              : mode.audioOutput === "always"
-                ? ["native"]
-                : [],
-        }),
+        generationCapabilityConflict(
+          "audio_output_unsupported",
+          ["output", "video", "audioIntent"],
+          {
+            actual: output.audioIntent,
+            allowed:
+              mode.audioOutput === "none"
+                ? ["silent"]
+                : mode.audioOutput === "always"
+                  ? ["native"]
+                  : [],
+          },
+        ),
       );
     }
     if (!mode.frameRatePolicies.includes(output.frameRatePolicy)) {
       conflicts.push(
-        conflict("frame_rate_unsupported", ["output", "video", "frameRatePolicy"], {
-          actual: output.frameRatePolicy,
-          allowed: mode.frameRatePolicies,
-        }),
+        generationCapabilityConflict(
+          "frame_rate_unsupported",
+          ["output", "video", "frameRatePolicy"],
+          {
+            actual: output.frameRatePolicy,
+            allowed: mode.frameRatePolicies,
+          },
+        ),
       );
     }
   }
@@ -399,7 +421,7 @@ export function validateGenerationRecipeCapability(input: {
         !mode.aspect.values.includes(output.aspect))
     ) {
       conflicts.push(
-        conflict("aspect_unsupported", ["output", "image", "aspect"], {
+        generationCapabilityConflict("aspect_unsupported", ["output", "image", "aspect"], {
           actual: output.aspect,
           allowed:
             mode.aspect.kind === "fixed" ? mode.aspect.values : ["adaptive", ...mode.aspect.values],
@@ -409,7 +431,7 @@ export function validateGenerationRecipeCapability(input: {
     const resolutions = mode.resolutionDurations.map((entry) => entry.resolution);
     if (!resolutions.includes("auto") && !resolutions.includes(output.resolution)) {
       conflicts.push(
-        conflict("resolution_unsupported", ["output", "image", "resolution"], {
+        generationCapabilityConflict("resolution_unsupported", ["output", "image", "resolution"], {
           actual: output.resolution,
           allowed: resolutions,
         }),
@@ -417,7 +439,9 @@ export function validateGenerationRecipeCapability(input: {
     }
   }
   if (recipe.controls.economyMode && !mode.economyMode) {
-    conflicts.push(conflict("economy_mode_unsupported", ["controls", "economyMode"]));
+    conflicts.push(
+      generationCapabilityConflict("economy_mode_unsupported", ["controls", "economyMode"]),
+    );
   }
   return conflicts;
 }

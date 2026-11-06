@@ -3,6 +3,7 @@
  */
 import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
+import { ModelParameterSpecListSchema } from "./modelParameters.js";
 import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
 /** 宿主侧对文本上下文与生成输出共用的 token 上限。 */
@@ -12,6 +13,10 @@ export const TEXT_GENERATION_TOKEN_LIMIT = 256 * 1024;
 export const MAX_AGENT_ATTACHMENTS = 8;
 /** 单个 Agent 附件上限，单位 bytes。 */
 export const MAX_AGENT_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+/** 单个文档类 Agent 附件抽出的文本上限，单位字符；超出在段落边界截断（长篇全文走小说导入）。 */
+export const MAX_AGENT_ATTACHMENT_TEXT_CHARS = 60_000;
+/** 一轮 Agent 请求里全部文档类附件抽出的文本合计上限，单位字符。 */
+export const MAX_AGENT_TURN_ATTACHMENT_TEXT_CHARS = 150_000;
 /** 单个参考媒体文件上限，单位 bytes。 */
 export const MAX_REFERENCE_MEDIA_BYTES = 100 * 1024 * 1024;
 /** 单个生成媒体文件上限，单位 bytes。 */
@@ -25,6 +30,7 @@ export const TransportKind = z.enum([
   "openai_image",
   "generic_async_job",
   "generic_tts",
+  "generic_transcription",
   "comfyui",
   "seedance_ark",
   "minimax_video",
@@ -71,6 +77,8 @@ export const TextModelDefSchema = z.object({
   supportsFileUpload: z.boolean().optional(),
   /** 未声明时按不支持处理；只影响 skill 文件能否作为参考上传。 */
   supportsSkillUpload: z.boolean().optional(),
+  /** 专属参数只属于图片 / 视频模型；文本模型声明即拒绝。 */
+  parameters: z.never().optional(),
   ...perModelTransport,
 });
 
@@ -88,6 +96,10 @@ export const ImageModelDefSchema = z.object({
   promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
   /** 是否支持按参考强度调参；未声明时按不支持处理。 */
   referenceStrengthSupported: z.boolean().default(false),
+  /** 是否接受「原图 + 蒙版」的局部编辑；未声明按不支持，只有契约测试或部署证据才可声明 true。 */
+  maskEdit: z.boolean().default(false),
+  /** 模型专属请求参数；旧定义缺省为空，证据为 null 的规格不呈现。 */
+  parameters: ModelParameterSpecListSchema.default([]),
   ...perModelTransport,
 });
 
@@ -113,6 +125,8 @@ export const VideoModelDefSchema = z.object({
   promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
   /** 是否支持按参考强度调参；未声明时按不支持处理。 */
   referenceStrengthSupported: z.boolean().default(false),
+  /** 模型专属请求参数；旧定义缺省为空，证据为 null 的规格不呈现。 */
+  parameters: ModelParameterSpecListSchema.default([]),
   ...perModelTransport,
 });
 
@@ -143,15 +157,40 @@ export const TtsModelDefSchema = z.object({
   supportsInstructions: z.boolean().default(false),
   /** 可传给 `language` 的取值；空数组表示不发送 `language`。 */
   languages: z.array(z.string()).default([]),
+  /** 专属参数只属于图片 / 视频模型；TTS 模型声明即拒绝。 */
+  parameters: z.never().optional(),
   ...perModelTransport,
 });
 
-/** 按 kind 区分文本、图片、视频和 TTS 模型结构的解析器。 */
+/** 单次识别请求上传上限，单位 bytes（25 MiB，自评：常见自部署识别服务的默认上限）。 */
+export const TRANSCRIPTION_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+/** 识别响应体上限，单位 bytes（4 MiB）。 */
+export const TRANSCRIPTION_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** 语音识别模型：音频进、文字出，只走 `generic_transcription` 传输。 */
+export const TranscriptionModelDefSchema = z.object({
+  kind: z.literal("transcription"),
+  name: z.string(),
+  modelName: z.string(),
+  /**
+   * 响应形状：`segments` = 带逐段起止时间的 JSON；`text` = 只有全文。
+   * 只有契约测试或部署证据时才声明 `segments`；未核实一律 `text`。
+   */
+  responseShape: z.enum(["segments", "text"]).default("text"),
+  /** 可传给 `language` 的取值；空数组 = 不发送 `language`（由服务端自动判断）。 */
+  languages: z.array(z.string()).default([]),
+  /** 专属参数只属于图片 / 视频模型；识别模型声明即拒绝。 */
+  parameters: z.never().optional(),
+  ...perModelTransport,
+});
+
+/** 按 kind 区分文本、图片、视频、TTS 和语音识别模型结构的解析器。 */
 export const ModelDefSchema = z.discriminatedUnion("kind", [
   TextModelDefSchema,
   ImageModelDefSchema,
   VideoModelDefSchema,
   TtsModelDefSchema,
+  TranscriptionModelDefSchema,
 ]);
 // 运行时 schema 会补 supportsVision=false；公共声明类型仍允许省略，以兼容已有 provider 定义。
 /** provider 定义中可声明的文本模型输入类型，保留历史省略 supportsVision 的兼容性。 */
@@ -161,12 +200,20 @@ type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVision"> &
 /** provider 定义允许的模型联合类型。 */
 export type ModelDef =
   | TextModelDef
-  | z.infer<typeof ImageModelDefSchema>
-  | (Omit<z.infer<typeof VideoModelDefSchema>, "supportsLipsync" | "supportsMultiKeyframe"> & {
+  | (Omit<z.infer<typeof ImageModelDefSchema>, "maskEdit" | "parameters"> & {
+      maskEdit?: boolean;
+      parameters?: z.infer<typeof ImageModelDefSchema>["parameters"];
+    })
+  | (Omit<
+      z.infer<typeof VideoModelDefSchema>,
+      "supportsLipsync" | "supportsMultiKeyframe" | "parameters"
+    > & {
       supportsLipsync?: boolean;
       supportsMultiKeyframe?: boolean;
+      parameters?: z.infer<typeof VideoModelDefSchema>["parameters"];
     })
-  | z.infer<typeof TtsModelDefSchema>;
+  | z.infer<typeof TtsModelDefSchema>
+  | z.infer<typeof TranscriptionModelDefSchema>;
 
 /** 单个 provider 的完整声明契约与运行时默认值。 */
 export const ProviderDefSchema = z.object({

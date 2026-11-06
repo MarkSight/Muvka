@@ -637,4 +637,59 @@ describe("AgentConversation default model, collapsed metrics and recall failure"
       expect(dict.agentRecallFailedError).toContain("{code}");
     }
   });
+
+  it("carries transcript origin and action availability into message metadata", () => {
+    const [steer, plain] = toUIMessages([
+      {
+        id: "turn-1-user-2",
+        role: "user",
+        content: "补充",
+        origin: "steer",
+        actions: { edit: true, branch: "compacted" },
+      },
+      { id: "turn-1-user", role: "user", content: "问" },
+    ]);
+    expect(steer?.metadata).toEqual({
+      origin: "steer",
+      actions: { edit: true, branch: "compacted" },
+    });
+    expect(plain?.metadata).toBeUndefined();
+  });
+
+  it("has the queue / edit / branch i18n keys in all three locales", () => {
+    const keys = [
+      "agentQueueTitle",
+      "agentQueueSubmit",
+      "agentQueueSteer",
+      "agentQueueSteerHint",
+      "agentQueueEdit",
+      "agentQueueRemove",
+      "agentQueueTextOnly",
+      "agentQueueCompacting",
+      "agentQueueFull",
+      "agentQueueItemGone",
+      "agentQueueWaitingIdle",
+      "agentQueueSendNow",
+      "agentTurnBusyQueueHint",
+      "agentSteerTag",
+      "agentNotSentTag",
+      "agentNotSentResend",
+      "agentEditMessage",
+      "agentEditConfirmTitle",
+      "agentEditConfirmBody",
+      "agentEditConfirmAction",
+      "agentActionCompacted",
+      "agentActionUnanchored",
+      "agentActionActiveTurn",
+      "agentBranchFromHere",
+      "agentBranchTitle",
+      "agentBranchCreated",
+    ];
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      for (const key of keys) {
+        expect((dict as Record<string, string>)[key], key).toBeTruthy();
+      }
+    }
+    expect(DICTIONARIES.en.agentBranchTitle).toContain("{title}");
+  });
 });

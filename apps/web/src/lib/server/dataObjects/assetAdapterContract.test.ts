@@ -14,7 +14,6 @@ describe("asset adapter ownership", () => {
       "app/api/projects/[projectId]/assets/derived/[derivedId]/route.ts",
       "app/api/projects/[projectId]/assets/derived/[derivedId]/promote/route.ts",
       "app/api/projects/[projectId]/assets/import/route.ts",
-      "app/api/projects/[projectId]/canvas/edit/route.ts",
       "lib/server/canvasNodes.ts",
     ].map(read);
     for (const source of files) {

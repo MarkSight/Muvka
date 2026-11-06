@@ -1,15 +1,12 @@
 "use client";
 
+import { api } from "@/lib/api";
 import { diagnosticReasonDetailsText, diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
-/**
- * 任务与记录时间字段的展示件：时间格式化、任务的三段时间、失败详情、模型名脱敏。
- *
- * UI owner：任务页与 Agent 页的时间/失败信息呈现；时间字段由各读模型给出，本文件只负责格式化。
- * 数据通道：props 传入，不取数、不缓存。
- * 响应式：`flex-wrap` 一行排不下就换行，无断点分支；无动画。
- */
 import { DICTIONARIES, type Dict, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
+import { useRef, useState } from "react";
+import { StateChip } from "./StateChip";
+import { useModalDialog } from "./useModalDialog";
 
 /**
  * 把 epoch 毫秒格式化成 yyyy/MM/dd HH:mm:ss（24 小时制，按传入 locale 排列）。
@@ -158,4 +155,149 @@ export function taskStepLabel(
   const target = task.payload?.target;
   if (typeof target !== "string" || !DOCUMENT_STEP_TARGETS.has(target)) return null;
   return (t as Record<string, string>)[`tasksStep_${target}`] ?? null;
+}
+
+/** 任务关联的最新视频候选远端恢复进度视图（D-1116）。 */
+export interface TaskRemoteRecoveryInfo {
+  candidateId: string;
+  trackId: string;
+  recoveryState: string;
+  state: string;
+  errorCode: string | null;
+}
+
+/**
+ * 任务中心「远端结果」小节（D-1116）：
+ * - 检查中：running chip；
+ * - 已取回：成功状态；
+ * - 查询中断：neutral chip + 重查与放弃按钮，放弃走确认弹窗；
+ * - 已放弃或供应商失败：danger 文案按诊断码白话说明，不提供重查。
+ */
+export function TaskRemoteRecoverySection({
+  projectId,
+  remoteRecovery,
+  onAction,
+}: {
+  projectId: string;
+  remoteRecovery: TaskRemoteRecoveryInfo | null | undefined;
+  onAction?: (action: "recheck" | "abandon") => void | Promise<void>;
+}) {
+  const { t, locale } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmModalRef = useModalDialog(confirmAbandon, () => setConfirmAbandon(false), cancelRef);
+
+  if (!remoteRecovery) return null;
+
+  const { recoveryState, state, errorCode } = remoteRecovery;
+  const isRecovered = recoveryState === "recovered" || state === "succeeded";
+  const isInterrupted = recoveryState === "interrupted";
+  const isTerminatedFailure =
+    recoveryState === "abandoned" ||
+    recoveryState === "ignored" ||
+    state === "failed" ||
+    state === "expired";
+
+  const handleAction = async (action: "recheck" | "abandon") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (onAction) {
+        await onAction(action);
+      } else {
+        await api(
+          `/api/projects/${projectId}/tracks/${remoteRecovery.trackId}/candidates/${remoteRecovery.candidateId}/recovery`,
+          {
+            method: "POST",
+            json: { action },
+          },
+        );
+      }
+    } finally {
+      setBusy(false);
+      setConfirmAbandon(false);
+    }
+  };
+
+  return (
+    <section className="mt-2 space-y-1 text-12">
+      <div className="font-medium text-fg-muted">{t.taskRemoteResultTitle}</div>
+      {isRecovered ? (
+        <div className="flex items-center gap-2 text-fg">
+          <StateChip state="succeeded" />
+          <span>{t.taskRemoteResultRecovered}</span>
+        </div>
+      ) : isInterrupted ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <StateChip state="interrupted" />
+          <span className="text-fg-subtle">{t.taskRemoteResultInterrupted}</span>
+          <button
+            type="button"
+            className="btn btn-xs"
+            disabled={busy}
+            onClick={() => void handleAction("recheck")}
+          >
+            {t.taskRemoteResultRecheck}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost btn-xs text-status-danger-fg"
+            disabled={busy}
+            onClick={() => setConfirmAbandon(true)}
+          >
+            {t.taskRemoteResultAbandon}
+          </button>
+        </div>
+      ) : isTerminatedFailure ? (
+        <div className="text-status-danger-fg">
+          {diagnosticReasonText(
+            errorCode ??
+              (recoveryState === "abandoned"
+                ? "remote_recovery_abandoned"
+                : "remote_result_unavailable"),
+            t,
+            { locale },
+          ) || t.uiTaskFailure}
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-fg">
+          <StateChip state="generating" showSpinner />
+          <span>{t.taskRemoteResultChecking}</span>
+        </div>
+      )}
+
+      {confirmAbandon && (
+        <dialog
+          ref={confirmModalRef}
+          open
+          aria-modal="true"
+          className="fixed inset-0 z-50 !m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-[var(--mal-overlay-modal)] p-4 backdrop:bg-transparent"
+        >
+          <div className="w-full max-w-sm space-y-3 rounded-xl border border-line bg-panel p-4 shadow-modal">
+            <p className="text-13 text-fg-heading">{t.taskRemoteResultAbandonConfirm}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                ref={cancelRef}
+                type="button"
+                className="btn-ghost btn-xs"
+                disabled={busy}
+                onClick={() => setConfirmAbandon(false)}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-xs"
+                disabled={busy}
+                onClick={() => void handleAction("abandon")}
+              >
+                {t.taskRemoteResultAbandon}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
+    </section>
+  );
 }

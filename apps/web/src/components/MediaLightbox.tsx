@@ -19,7 +19,9 @@ import { useI18n } from "@/lib/i18n/provider";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type MediaKind, MediaPreview, resolveMediaSrc } from "./MediaPreview";
+import { StateChip } from "./StateChip";
 import { previewAspect, stageFrameSize } from "./mediaPreviewLayout";
+import { useCompatPreview } from "./useCompatPreview";
 import { useModalDialog } from "./useModalDialog";
 
 /**
@@ -97,6 +99,7 @@ export function MediaLightbox({
   const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
   const isMobile = useIsMobileViewport();
   const url = authorizedSrc ? (src ?? null) : projectId ? resolveMediaSrc(projectId, src) : null;
+  const compat = useCompatPreview({ url, state: "succeeded" });
   const displayAspect = naturalAspect ?? previewAspect(ratio);
 
   // §7.5「连续浏览时保持对话框宽度不小于上一次」：记住本次灯箱实例见过的最宽比例，
@@ -140,21 +143,43 @@ export function MediaLightbox({
         className="flex h-[60dvh] min-h-32 w-full items-center justify-center overflow-hidden rounded-xl border border-line bg-letterbox"
         style={isMobile ? { height: "min(60dvh, 100dvh - 160px)" } : undefined}
       >
-        {!url || failedSrc === url ? (
+        {!url || (failedSrc === url && !compat.isCompat && compat.status !== "queued") ? (
           <output className="p-4 text-14 text-fg-muted">{t.uiPreviewFailed}</output>
+        ) : compat.status === "queued" ? (
+          <div className="flex flex-col items-center justify-center gap-2 text-fg">
+            <StateChip state="running" showSpinner />
+            <span className="text-12 text-fg-muted">{t.compatPreviewPreparing}</span>
+          </div>
         ) : kind === "image" ? (
-          <img
-            src={url}
-            alt={title || t.previewLabel}
-            className="h-full w-full object-contain"
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) {
-                setNaturalAspect(naturalWidth / naturalHeight);
-              }
-            }}
-            onError={() => setFailedSrc(url)}
-          />
+          <div className="relative flex h-full w-full items-center justify-center">
+            <img
+              src={compat.isCompat && compat.compatUrl ? compat.compatUrl : url}
+              alt={title || t.previewLabel}
+              className="h-full w-full object-contain"
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                if (naturalWidth > 0 && naturalHeight > 0) {
+                  setNaturalAspect(naturalWidth / naturalHeight);
+                }
+              }}
+              onError={() => {
+                if (url?.startsWith("/api/") && compat.status === "idle") {
+                  compat.requestCompat();
+                } else {
+                  setFailedSrc(url);
+                }
+              }}
+            />
+            {compat.isCompat && (
+              <span
+                data-testid="compat-preview-badge"
+                className="pointer-events-none absolute bottom-2 left-2 z-10 flex h-5 select-none items-center gap-1 rounded-full px-2 text-10 font-semibold backdrop-blur-sm text-fg-primary"
+                style={{ background: "var(--mal-media-scrim)" }}
+              >
+                {t.compatPreviewBadge}
+              </span>
+            )}
+          </div>
         ) : (
           <MediaPreview
             projectId={projectId}

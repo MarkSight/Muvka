@@ -14,7 +14,11 @@
  * 能力断言一律以 `packages/providers/src/productionProfiles.ts` 的 profile 条目与上面那个契约测试为准。
  */
 
-import type { projectGenerationCapabilityForUi } from "@muvka/shared";
+import type {
+  CreationGenerationMode,
+  VisibleModelParameterSpec,
+  projectGenerationCapabilityForUi,
+} from "@muvka/shared";
 
 /** 目录里一条 profile 的 UI 能力投影，来自共享层的 `projectGenerationCapabilityForUi`。 */
 export type CatalogCapability = ReturnType<typeof projectGenerationCapabilityForUi>;
@@ -61,6 +65,11 @@ export interface CreationModelCatalogEntry {
   recommended: CreationModelRecommendation;
   /** 档位名 → 档位含义；没有条目的档位不显示说明。 */
   tierNotes: Record<string, ResolutionTierNote>;
+  /**
+   * 按模式给出的模型专属参数规格（已剥掉线上键名与证据，只含已核实且适用于该模式的规格）；
+   * 只有该 profile 实际支持的模式才有键。多数模型没有可见规格，对应模式的数组为空。服务端恒填。
+   */
+  parameters: Partial<Record<CreationGenerationMode, VisibleModelParameterSpec[]>>;
 }
 
 /** `GET /api/generations/catalog` 的响应体。 */

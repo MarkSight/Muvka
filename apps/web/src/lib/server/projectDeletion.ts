@@ -11,6 +11,7 @@
 
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, sep } from "node:path";
+import * as dbSchema from "@muvka/db";
 import {
   type MuvkaDb,
   agentContextPins,
@@ -21,6 +22,7 @@ import {
   chapters,
   characterBios,
   creativeMemory,
+  dataPath,
   deliveryCompilationMembers,
   deliveryCompilations,
   deliveryTimelineItems,
@@ -34,6 +36,7 @@ import {
   imageFlows,
   materializeForProvider,
   mediaAssetVersions,
+  mediaCandidateSources,
   mediaCandidates,
   modelBindings,
   novelMemory,
@@ -42,6 +45,8 @@ import {
   projectSoundChoices,
   projects,
   promoBatchRuns,
+  referenceBreakdownShots,
+  referenceBreakdowns,
   reviewAnnotations,
   scriptEpisodeAssets,
   scriptEpisodes,
@@ -50,6 +55,7 @@ import {
   soundLibraryEntries,
   storyBible,
   storyboardAssets,
+  storyboardReferenceSuggestions,
   storyboards,
   tasks,
   usageRecords,
@@ -64,11 +70,13 @@ import {
 import { now } from "@muvka/shared";
 import type { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { purgeProjectContinuityGenerationAcks } from "./dataObjects/continuityGenerationAckCommands";
 import {
   cancelProjectProductionRuns,
   purgeProjectProductionRuns,
 } from "./dataObjects/productionRunCommands";
+import { type MediaRefKindSpec, projectMediaRefColumns } from "./projectArchive/registry";
 import { allowedMediaRoots } from "./storage";
 
 /** 媒体种类；也是 purge 时可选的处理范围。 */
@@ -205,6 +213,7 @@ export function purgeProject(
   taskCenter.cancelAll(projectId);
 
   const fileResult = deleteLocalFiles(db, [...refs.map((ref) => ref.path), ...auxiliaryRefs]);
+  removeImportStaging(projectId, fileResult.failedFiles);
   console.info("[project-deletion] purged", {
     projectId,
     mediaKinds,
@@ -216,61 +225,74 @@ export function purgeProject(
 }
 
 /**
- * 汇总项目内全部媒体引用（assets、derivedAssets、imageFlows、storyboards、videoTracks、
- * videoCandidates、mediaCandidates），按 `kind:path` 去重；不判断文件是否存在。
+ * 删除项目包导入的暂存目录 `imports/<projectId>/`（上传暂存的压缩包在这里）；尽力而为，
+ * 失败计入文件删除失败清单、不回滚已删的行。目录不存在是空操作。
+ */
+function removeImportStaging(
+  projectId: string,
+  failedFiles: { path: string; reason: string }[],
+): void {
+  const dir = dataPath("imports", projectId);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    failedFiles.push({
+      path: dir,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * 汇总项目内全部媒体引用，按 `kind:path` 去重；不判断文件是否存在。
+ *
+ * 要收集哪些表的哪些列不在这里维护：全部从项目数据地图派生（`projectArchive/registry.ts`），
+ * 新增含媒体路径的列只改那里，彻底删除与归档两侧同时生效。
  */
 export function collectProjectMediaRefs(db: MuvkaDb, projectId: string): MediaRef[] {
   const refs: MediaRef[] = [];
-  for (const row of db.select().from(assets).where(eq(assets.projectId, projectId)).all()) {
-    addRef(refs, "image", row.referenceImagePath);
-    addRef(refs, "image", row.generatedImagePath);
-    if (row.type === "clip") addRef(refs, "video", row.filePath);
-    else if (row.type === "audio") addRef(refs, "audio", row.filePath);
-    else addRef(refs, inferKindFromPath(row.filePath) ?? "image", row.filePath);
-  }
-  for (const row of db
-    .select()
-    .from(derivedAssets)
-    .where(eq(derivedAssets.projectId, projectId))
-    .all()) {
-    addRef(refs, "image", row.referenceImagePath);
-    addRef(refs, "image", row.generatedImagePath);
-  }
-  for (const row of db.select().from(imageFlows).where(eq(imageFlows.projectId, projectId)).all()) {
-    for (const path of row.referenceImagePaths) addRef(refs, "image", path);
-    addRef(refs, "image", row.resultImagePath);
-  }
-  for (const row of db
-    .select()
-    .from(storyboards)
-    .where(eq(storyboards.projectId, projectId))
-    .all()) {
-    addRef(refs, "image", row.imagePath);
-    addRef(refs, "audio", row.audioPath);
-  }
-  for (const row of db
-    .select()
-    .from(videoTracks)
-    .where(eq(videoTracks.projectId, projectId))
-    .all()) {
-    addRef(refs, "image", row.storyboardImagePath);
-    addRef(refs, "image", row.lastFrameImagePath);
-  }
-  for (const row of db
-    .select()
-    .from(videoCandidates)
-    .where(eq(videoCandidates.projectId, projectId))
-    .all()) {
-    addRef(refs, "video", row.filePath);
-  }
-  for (const row of db
-    .select()
-    .from(mediaCandidates)
-    .where(eq(mediaCandidates.projectId, projectId))
-    .all()) {
-    if (isMediaKind(row.mediaKind)) addRef(refs, row.mediaKind, row.filePath);
+  const rowsByTable = new Map<string, Record<string, unknown>[]>();
+  for (const { table, column, spec } of projectMediaRefColumns()) {
+    let rows = rowsByTable.get(table);
+    if (!rows) {
+      const target = dbSchema[table as keyof typeof dbSchema] as unknown as SQLiteTable & {
+        projectId: Parameters<typeof eq>[0];
+      };
+      rows = db.select().from(target).where(eq(target.projectId, projectId)).all() as Record<
+        string,
+        unknown
+      >[];
+      rowsByTable.set(table, rows);
+    }
+    for (const row of rows) {
+      if (spec.onlyWhen && !spec.onlyWhen.in.includes(String(row[spec.onlyWhen.column]))) continue;
+      const kind = resolveRefKind(spec.kind, row, column);
+      if (!kind) continue;
+      const value = row[column];
+      if (spec.list) {
+        if (Array.isArray(value)) for (const item of value) addRef(refs, kind, item as string);
+      } else {
+        addRef(refs, kind, value as string | null | undefined);
+      }
+    }
   }
   return dedupeRefs(refs);
+}
+
+/** 按列声明解析一行的媒体种类；`skip` 与无法判定返回 null。 */
+function resolveRefKind(
+  spec: MediaRefKindSpec,
+  row: Record<string, unknown>,
+  column: string,
+): ProjectMediaKind | null {
+  if (typeof spec === "string") return spec;
+  const mapped = spec.map[String(row[spec.byColumn])];
+  if (mapped) return mapped;
+  if (spec.fallback === "skip") return null;
+  if (spec.fallback === "infer_path") {
+    return inferKindFromPath(row[column] as string | null) ?? "image";
+  }
+  return spec.fallback;
 }
 
 /** Agent 会话的 chunk 文件：不在业务表的路径列里，但存在磁盘上，purge 时要一起删。 */
@@ -305,11 +327,18 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(episodeCharacterBindings)
     .where(eq(episodeCharacterBindings.projectId, projectId))
     .run();
+  // 建议先于镜头与拉片、镜头先于拉片：它们按外键引用上游行，且建议还引用分镜（分镜在后面删）。
+  db.delete(storyboardReferenceSuggestions)
+    .where(eq(storyboardReferenceSuggestions.projectId, projectId))
+    .run();
+  db.delete(referenceBreakdownShots).where(eq(referenceBreakdownShots.projectId, projectId)).run();
+  db.delete(referenceBreakdowns).where(eq(referenceBreakdowns.projectId, projectId)).run();
   db.delete(videoTrackReferences).where(eq(videoTrackReferences.projectId, projectId)).run();
   db.delete(videoTrackStoryboards).where(eq(videoTrackStoryboards.projectId, projectId)).run();
   db.delete(storyboardAssets).where(eq(storyboardAssets.projectId, projectId)).run();
   db.delete(scriptEpisodeAssets).where(eq(scriptEpisodeAssets.projectId, projectId)).run();
   db.delete(videoCandidates).where(eq(videoCandidates.projectId, projectId)).run();
+  db.delete(mediaCandidateSources).where(eq(mediaCandidateSources.projectId, projectId)).run();
   db.delete(mediaCandidates).where(eq(mediaCandidates.projectId, projectId)).run();
   db.delete(videoTracks).where(eq(videoTracks.projectId, projectId)).run();
   db.delete(storyboards).where(eq(storyboards.projectId, projectId)).run();

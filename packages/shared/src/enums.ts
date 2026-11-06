@@ -78,6 +78,23 @@ export const TaskType = z.enum([
   // 统一生产流程中，一个已入队的 ProductionRun 操作单元。
   // 只有生产运行 worker 注册后才开放入口，避免任务无人消费。
   "production_operation",
+  // 能力升级三期（2026-11-05）：全部只有页面路由入口（识别另有 worker 内部链），Agent 不可创建。
+  // 图像精修：局部 / 标记 / 光影重绘出新候选，不写目标状态。
+  "image_refinement",
+  // 宫格切分：纯本地裁切回填，不调模型。
+  "image_grid_split",
+  // 参考视频拉片：切镜、抽帧、逐镜视觉说明与节奏小结。
+  "reference_breakdown",
+  // 语音识别：参考片台词逐块识别。
+  "speech_transcription",
+  // 项目包导入 / 克隆：把切片库写成一个新项目。
+  "project_archive_import",
+  // 媒体兼容预览：为浏览器不能解码的媒体生成预览副本。
+  "media_compat_preview",
+  // 个人连接试生成：只验连接与模型，结果是诊断文件。
+  "provider_trial",
+  // 配音剪辑：对音频候选做裁剪 / 拼接 / 变速，产出新候选。
+  "audio_candidate_edit",
 ]);
 export type TaskType = z.infer<typeof TaskType>;
 
@@ -138,7 +155,7 @@ export const VideoTrackReferenceKind = z.enum([
 export type VideoTrackReferenceKind = z.infer<typeof VideoTrackReferenceKind>;
 
 /** 统一生成请求支持的模型模态。 */
-export const ModelKind = z.enum(["text", "image", "video", "tts"]);
+export const ModelKind = z.enum(["text", "image", "video", "tts", "transcription"]);
 export type ModelKind = z.infer<typeof ModelKind>;
 
 /** 提示词构造器支持的视频输入格式。 */

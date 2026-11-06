@@ -18,34 +18,20 @@ import {
 } from "@/lib/server/dataObjects/mediaVersionCommands";
 import { requireProject } from "@/lib/server/guard";
 import { matchesDeclaredMediaType } from "@/lib/server/mediaSignature";
+import {
+  UPLOAD_MIME_KIND,
+  type UploadMediaKind,
+  isValidUploadFilename,
+  uploadLimitBytes,
+  uploadStorageCategory,
+} from "@/lib/server/mediaUploadPolicy";
 import { RequestBodyError, readFormDataBody } from "@/lib/server/requestSecurity";
-import { type StorageCategory, discardStoredFile, storeBytes } from "@/lib/server/storage";
+import { discardStoredFile, storeBytes } from "@/lib/server/storage";
 import { type CreationScopeSelection, MAX_GENERATED_MEDIA_BYTES } from "@muvka/shared";
 import { NextResponse } from "next/server";
 
 /** 单次请求的文件数上限；超出即拒绝整批，不做部分处理。 */
 const MAX_FILES = 10;
-/** 单个视频文件上限，单位 bytes（500 MiB）；超过的条目单独标 `file_too_large`。 */
-const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
-/** 单张图片或单个音频上限，单位 bytes（50 MiB）。 */
-const MAX_IMAGE_AUDIO_BYTES = 50 * 1024 * 1024;
-
-/** 允许的 MIME 到媒体种类映射；不在表里的类型按 `unsupported_mime` 拒绝。 */
-const MIME_KIND = {
-  "image/png": "image",
-  "image/jpeg": "image",
-  "image/webp": "image",
-  "image/gif": "image",
-  "video/mp4": "video",
-  "video/webm": "video",
-  "video/quicktime": "video",
-  "audio/mpeg": "audio",
-  "audio/wav": "audio",
-  "audio/mp4": "audio",
-  "audio/ogg": "audio",
-} as const;
-
-type MediaKind = (typeof MIME_KIND)[keyof typeof MIME_KIND];
 
 /** 单文件成功：返回媒体版本 id 与展示用的原始文件名。 */
 export interface UploadResultOk {
@@ -55,7 +41,7 @@ export interface UploadResultOk {
   size: number;
   /** 上传时声明的 MIME。 */
   type: string;
-  mediaKind: MediaKind;
+  mediaKind: UploadMediaKind;
   /** true = 内容与已有版本相同，复用了旧版本行与文件，没有新增磁盘占用。 */
   reused: boolean;
 }
@@ -73,27 +59,6 @@ export interface UploadResultError {
 
 /** 一个上传文件的结果：成功或失败，二者靠有没有 `error` 字段区分。 */
 export type UploadResult = UploadResultOk | UploadResultError;
-
-/**
- * 校验文件名：非空、≤255 字符、不含路径分隔符与控制字符。
- *
- * 只判形态，不改写名字；真正的落盘路径由 `storage` owner 生成，不采用用户给的名字。
- */
-function validFilename(name: string): boolean {
-  return (
-    name.length > 0 &&
-    name.length <= 255 &&
-    !name.includes("/") &&
-    !name.includes("\\") &&
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control-char check for filename safety
-    !/[\u0000-\u001f\u007f]/.test(name)
-  );
-}
-
-/** 媒体种类到 storage 分类目录的映射；落盘路径由 `storage` owner 决定。 */
-function storageCategory(kind: MediaKind): StorageCategory {
-  return kind === "image" ? "images" : kind === "video" ? "videos" : "audio";
-}
 
 /**
  * 从表单里读上传目标作用域：`scopeKind` 缺省按 `private`。
@@ -168,17 +133,16 @@ export async function POST(request: Request) {
 
   const versions: UploadResult[] = [];
   for (const file of files) {
-    if (!validFilename(file.name)) {
+    if (!isValidUploadFilename(file.name)) {
       versions.push({ error: "invalid_filename", name: file.name });
       continue;
     }
-    const mediaKind = MIME_KIND[file.type as keyof typeof MIME_KIND];
+    const mediaKind = UPLOAD_MIME_KIND[file.type];
     if (!mediaKind) {
       versions.push({ error: "unsupported_mime", name: file.name });
       continue;
     }
-    const maxBytes = mediaKind === "video" ? MAX_VIDEO_BYTES : MAX_IMAGE_AUDIO_BYTES;
-    if (file.size > maxBytes) {
+    if (file.size > uploadLimitBytes(mediaKind)) {
       versions.push({ error: "file_too_large", name: file.name });
       continue;
     }
@@ -193,7 +157,7 @@ export async function POST(request: Request) {
     let stagedRef: string | null = null;
     let materialized = false;
     try {
-      stagedRef = storeBytes(db, bytes, storageCategory(mediaKind), file.type);
+      stagedRef = storeBytes(db, bytes, uploadStorageCategory(mediaKind), file.type);
       const version = materializeMediaVersion(db, {
         ownerUserId: userId,
         dataRef: stagedRef,

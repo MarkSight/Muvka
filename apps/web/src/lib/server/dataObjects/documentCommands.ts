@@ -24,6 +24,7 @@ import {
 } from "@muvka/db";
 import { newId, now, projectChange } from "@muvka/shared";
 import { and, eq } from "drizzle-orm";
+import { canonicalizeMentionFields, mentionIssueDetails } from "../assetMentionCatalog";
 import { skeletonSourceLockError } from "../skeletonSourceLock";
 import {
   type DomainFailure,
@@ -103,6 +104,54 @@ function sameStructured(
   return next === undefined || JSON.stringify(current) === JSON.stringify(next);
 }
 
+/**
+ * 写入边界：正文里的 `@[asset:名称]` 规范为 `@[asset:id]`，只改 token。
+ * 残留的未解析 / 歧义名称不阻断保存，随结果的 `details.mentionIssues` 带出。
+ */
+function withCanonicalContent<T extends { content: string }>(
+  db: MuvkaDb | DbTransaction,
+  projectId: string,
+  raw: T,
+): { input: T; details: ReturnType<typeof mentionIssueDetails> } {
+  const mention = canonicalizeMentionFields(db, projectId, { content: raw.content });
+  return {
+    input: { ...raw, content: mention.fields.content ?? raw.content },
+    details: mentionIssueDetails(mention.issues),
+  };
+}
+
+/**
+ * 追加一条版本记录（`version_snapshots` 只追加）：文档覆盖前的旧内容、集级修订之外的批次记录都经这里写入。
+ * `snapshot` 序列化为 JSON；调用方在自己的事务里调用，记录随事务一起提交或回滚。返回记录 id。
+ */
+export function appendVersionRecord(
+  db: MuvkaDb | DbTransaction,
+  projectId: string,
+  input: {
+    objectKind: string;
+    objectId: string;
+    version: number;
+    snapshot: unknown;
+    note?: string;
+    createdAt?: number;
+  },
+): string {
+  const id = newId("ver");
+  db.insert(versionSnapshots)
+    .values({
+      id,
+      projectId,
+      objectKind: input.objectKind,
+      objectId: input.objectId,
+      version: input.version,
+      snapshot: JSON.stringify(input.snapshot),
+      note: input.note ?? "",
+      createdAt: input.createdAt ?? now(),
+    })
+    .run();
+  return id;
+}
+
 /** 项目是否存在；不存在时命令层返回 `not_found`，避免往已删除项目里写文档。 */
 function projectExists(db: MuvkaDb | DbTransaction, projectId: string): boolean {
   return Boolean(
@@ -119,12 +168,13 @@ function projectExists(db: MuvkaDb | DbTransaction, projectId: string): boolean 
  * 并发改同一行时只有一个成功，另一个拿到 `version_conflict`。
  */
 export function saveScriptWorkspace(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
-  input: SaveWorkspaceInput,
+  rawInput: SaveWorkspaceInput,
 ): DomainResult<typeof scriptWorkspaces.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (typeof projectId !== "string") return projectId;
+  const { input, details } = withCanonicalContent(db, projectId, rawInput);
   if (!input.kind.trim()) return domainFailure("invalid_input", "workspace kind is required");
   if (!projectExists(db, projectId)) return domainFailure("not_found", "Project not found");
   // 骨架工作区内容是生成中任务的 contentHash 检查点；生成期间只允许 worker（骨架任务本身）写。
@@ -159,6 +209,7 @@ export function saveScriptWorkspace(
       [projectChange("script_workspace", { projectId, workspaceKind: input.kind })],
       {
         version: 0,
+        details,
       },
     );
   }
@@ -185,18 +236,14 @@ export function saveScriptWorkspace(
       .run();
     if (update.changes === 0) return versionConflict(current.version);
     if (current.content.length > 0) {
-      tx.insert(versionSnapshots)
-        .values({
-          id: newId("ver"),
-          projectId,
-          objectKind: `workspace:${input.kind}`,
-          objectId: current.id,
-          version: current.version,
-          snapshot: JSON.stringify({ content: current.content, structured: current.structured }),
-          note: input.note ?? "",
-          createdAt: updatedAt,
-        })
-        .run();
+      appendVersionRecord(tx, projectId, {
+        objectKind: `workspace:${input.kind}`,
+        objectId: current.id,
+        version: current.version,
+        snapshot: { content: current.content, structured: current.structured },
+        note: input.note,
+        createdAt: updatedAt,
+      });
     }
     const value = tx
       .select()
@@ -207,7 +254,7 @@ export function saveScriptWorkspace(
     return domainSuccess(
       value,
       [projectChange("script_workspace", { projectId, workspaceKind: input.kind })],
-      { version: value.version },
+      { version: value.version, details },
     );
   });
 }
@@ -223,10 +270,11 @@ export function saveScriptWorkspace(
 export function saveScriptEpisode(
   db: MuvkaDb | DbTransaction,
   context: OperationContext,
-  input: SaveScriptEpisodeInput,
+  rawInput: SaveScriptEpisodeInput,
 ): DomainResult<typeof scriptEpisodes.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (typeof projectId !== "string") return projectId;
+  const { input, details } = withCanonicalContent(db, projectId, rawInput);
   if (!Number.isInteger(input.episode) || input.episode < 1) {
     return domainFailure("invalid_input", "episode must be a positive integer");
   }
@@ -267,6 +315,7 @@ export function saveScriptEpisode(
       [projectChange("script_episodes", { projectId, objectId: row.id })],
       {
         version: 0,
+        details,
       },
     );
   }
@@ -298,18 +347,14 @@ export function saveScriptEpisode(
       .run();
     if (update.changes === 0) return versionConflict(current.version);
     if (current.content.length > 0) {
-      tx.insert(versionSnapshots)
-        .values({
-          id: newId("ver"),
-          projectId,
-          objectKind: "script_episode",
-          objectId: current.id,
-          version: current.version,
-          snapshot: JSON.stringify({ name: current.name, content: current.content }),
-          note: input.note ?? "",
-          createdAt: updatedAt,
-        })
-        .run();
+      appendVersionRecord(tx, projectId, {
+        objectKind: "script_episode",
+        objectId: current.id,
+        version: current.version,
+        snapshot: { name: current.name, content: current.content },
+        note: input.note,
+        createdAt: updatedAt,
+      });
     }
     const value = tx.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, current.id)).get();
     if (!value) throw new Error("Script episode disappeared after update");
@@ -318,6 +363,7 @@ export function saveScriptEpisode(
       [projectChange("script_episodes", { projectId, objectId: value.id })],
       {
         version: value.version,
+        details,
       },
     );
   });
@@ -330,12 +376,13 @@ export function saveScriptEpisode(
  * 剧集不在当前项目时返回 `not_found`，避免跨项目写工作区。
  */
 export function saveEpisodeWorkspace(
-  db: MuvkaDb,
+  db: MuvkaDb | DbTransaction,
   context: OperationContext,
-  input: SaveEpisodeWorkspaceInput,
+  rawInput: SaveEpisodeWorkspaceInput,
 ): DomainResult<typeof episodeProductionWorkspaces.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (typeof projectId !== "string") return projectId;
+  const { input, details } = withCanonicalContent(db, projectId, rawInput);
   if (!input.kind.trim()) return domainFailure("invalid_input", "workspace kind is required");
   const episode = db
     .select({ id: scriptEpisodes.id })
@@ -378,7 +425,7 @@ export function saveEpisodeWorkspace(
           workspaceKind: input.kind,
         }),
       ],
-      { version: 0 },
+      { version: 0, details },
     );
   }
 
@@ -407,18 +454,14 @@ export function saveEpisodeWorkspace(
       .run();
     if (update.changes === 0) return versionConflict(current.version);
     if (current.content.length > 0) {
-      tx.insert(versionSnapshots)
-        .values({
-          id: newId("ver"),
-          projectId,
-          objectKind: `episode_workspace:${input.kind}`,
-          objectId: current.id,
-          version: current.version,
-          snapshot: JSON.stringify({ content: current.content, structured: current.structured }),
-          note: input.note ?? "",
-          createdAt: updatedAt,
-        })
-        .run();
+      appendVersionRecord(tx, projectId, {
+        objectKind: `episode_workspace:${input.kind}`,
+        objectId: current.id,
+        version: current.version,
+        snapshot: { content: current.content, structured: current.structured },
+        note: input.note,
+        createdAt: updatedAt,
+      });
     }
     const value = tx
       .select()
@@ -435,7 +478,7 @@ export function saveEpisodeWorkspace(
           workspaceKind: input.kind,
         }),
       ],
-      { version: value.version },
+      { version: value.version, details },
     );
   });
 }

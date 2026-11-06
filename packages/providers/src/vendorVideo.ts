@@ -12,6 +12,7 @@
  */
 
 import type {
+  AppliedModelParameter,
   CapabilityProfile,
   GenerationMode,
   ProviderConfig,
@@ -20,6 +21,8 @@ import type {
 } from "@muvka/shared";
 import { isAsyncJobQueuedState } from "./asyncJob.js";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
+import { BUILTIN_PROVIDERS } from "./builtin.js";
+import { ModelParameterWireError, applyModelParameters } from "./modelParameterWire.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 
 /** 五家第一方视频 transport 的标识，取值即 `RUNNERS`/`POLLERS` 的键。 */
@@ -29,6 +32,86 @@ export type VendorVideoTransport =
   | "vidu_video"
   | "dashscope_video"
   | "kling_video";
+
+/**
+ * 各传输 body builder 可能写出的全部顶层键，模型专属参数的线上键不得落在其中（D-1206）。
+ * 与各 builder 的写入点逐项对应，守卫测试会拿 builder 的真实输出核对它没有漏项；
+ * 刻意不含 `audio_type`：它由 `builtin.ts` 的 `audioKind` 参数声明经 `applyModelParameters` 写入。
+ */
+export const VENDOR_VIDEO_RESERVED_BODY_KEYS: Readonly<
+  Record<VendorVideoTransport, ReadonlySet<string>>
+> = {
+  seedance_ark: new Set([
+    "model",
+    "content",
+    "omni_reference_task_type",
+    "source_video",
+    "ratio",
+    "duration",
+    "resolution",
+    "generate_audio",
+    "return_last_frame",
+    "output_format",
+    "negative_prompt",
+  ]),
+  minimax_video: new Set([
+    "model",
+    "content",
+    "prompt",
+    "duration",
+    "resolution",
+    "ratio",
+    "aspect_ratio",
+    "reference_images",
+    "first_frame_image",
+    "last_frame_image",
+    "prompt_optimizer",
+    "aigc_watermark",
+  ]),
+  vidu_video: new Set([
+    "model",
+    "prompt",
+    "duration",
+    "resolution",
+    "aspect_ratio",
+    "negative_prompt",
+    "images",
+    "references",
+    "seed",
+    "audio",
+    "off_peak",
+  ]),
+  dashscope_video: new Set(["model", "input", "parameters"]),
+  kling_video: new Set(["prompt", "contents", "settings"]),
+};
+
+/** 该模型声明为「只有请求原生音轨才可发送」的线上键；按 builtin 声明现查，不另存一份。 */
+function nativeAudioWireKeys(transport: VendorVideoTransport, modelName: string): Set<string> {
+  const keys = new Set<string>();
+  for (const def of BUILTIN_PROVIDERS) {
+    if (def.transport !== transport) continue;
+    for (const model of def.models) {
+      if (model.kind !== "video" || model.modelName !== modelName) continue;
+      for (const spec of model.parameters ?? []) {
+        if (spec.appliesWhen === "native_audio") keys.add(spec.wireKey);
+      }
+    }
+  }
+  return keys;
+}
+
+/** 在 body builder 末尾写入冻结的模型专属参数；没有参数时原样返回。 */
+function withModelParameters(
+  transport: VendorVideoTransport,
+  body: Record<string, unknown>,
+  p: VideoJobParams,
+): Record<string, unknown> {
+  applyModelParameters(body, p.modelParameters, VENDOR_VIDEO_RESERVED_BODY_KEYS[transport], {
+    nativeAudio: p.generateAudio,
+    nativeAudioWireKeys: nativeAudioWireKeys(transport, p.modelName),
+  });
+  return body;
+}
 
 /**
  * 一次 vendor 视频请求的参数。这是 transport 层的形状，与 provider profile 的声明分开：
@@ -62,8 +145,8 @@ export interface VideoJobParams {
   requestKey?: string;
   /** Vidu Q3 采样种子（D-019）：只在显式设置时透传。 */
   seed?: number;
-  /** Vidu Q3 音频子类型（D-019），如 dialogue/sfx；不得与 BGM 混用。 */
-  audioType?: string;
+  /** 已冻结的模型专属参数（D-1205）；由各 body builder 末尾统一写入请求体顶层，缺省不出现。 */
+  modelParameters?: readonly AppliedModelParameter[];
   /**
    * Vidu 闲时队列（D-019 economyMode）：可能排到 48 小时——调用方必须在开启前把这个延迟明确告知用户。
    */
@@ -109,9 +192,10 @@ export interface CompiledVideoJobInput {
   >;
 }
 
-/** 提交与轮询共用的依赖注入点；不传就都走真实实现，测试可换成假 fetch/sleep。 */
+/** 提交与轮询共用的依赖注入点；`fetchImpl` 必填，`sleep` 等可选，测试可换成假 fetch/sleep。 */
 export interface VendorJobDeps {
-  fetchImpl?: typeof fetch;
+  /** 必填：调用方传受出站策略约束的 `providerPolicyFetch`，测试传桩。 */
+  fetchImpl: typeof fetch;
   signal?: AbortSignal;
   /** 拿到远端 job id 时立刻回调一次；它抛错不影响本次提交的成败（见 `notifySubmitted`）。 */
   onSubmitted?: (jobId: string) => void;
@@ -217,7 +301,7 @@ function resolve(def: ProviderDef, config: ProviderConfig, deps: VendorJobDeps):
     baseUrl,
     // 部分 provider 的 key 输入里带上过 `Bearer ` 前缀，先剥掉，避免拼出两个 Bearer。
     apiKey: (config.inputValues.apiKey ?? "").replace(/^Bearer\s+/i, "").trim(),
-    fetchImpl: deps.fetchImpl ?? fetch,
+    fetchImpl: deps.fetchImpl,
     signal: deps.signal,
     onSubmitted: deps.onSubmitted,
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
@@ -318,6 +402,8 @@ function notifySubmitted(r: Resolved, jobId: string): void {
  * 让调用方先按 requestKey 或向 provider 查询确认，再决定是否重发。
  */
 function uncertainSubmitError(error: unknown, submittedAtMs: number, requestKey?: string): never {
+  // 参数写入失败发生在发送之前，请求从未离开本机，不属于「提交结果未知」。
+  if (error instanceof ModelParameterWireError) throw error;
   const message = error instanceof Error ? error.message : String(error);
   const status = Number(message.match(/^submit failed \((\d+)\)/i)?.[1]);
   if (status >= 400 && status < 500) throw error;
@@ -774,24 +860,28 @@ export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
     (p.referenceVideos?.length ?? 0) > 0 ||
     (p.referenceAudios?.length ?? 0) > 0;
   const mode = p.mode ?? (hasReferences ? "reference" : undefined);
-  return {
-    model: p.modelName,
-    content,
-    ...(mode === "reference" || mode === "edit" || mode === "extend"
-      ? { omni_reference_task_type: mode }
-      : {}),
-    // edit/extend 的源视频：被编辑/延长的那个视频，与作为风格/运动参考的 reference videos 不同。
-    // 只在编译器显式置位（能力快照已确认）时发出。
-    ...(mode === "edit" || mode === "extend" ? { source_video: { url: p.sourceVideo } } : {}),
-    ratio: p.aspect,
-    duration: p.durationSec,
-    resolution: p.resolution,
-    generate_audio: p.generateAudio,
-    // D-020：return_last_frame 是端点上真实存在的能力——只在编译器按能力决策置位时带上，不作为默认。
-    ...(p.returnLastFrame ? { return_last_frame: true } : {}),
-    output_format: "mp4",
-    ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
-  };
+  return withModelParameters(
+    "seedance_ark",
+    {
+      model: p.modelName,
+      content,
+      ...(mode === "reference" || mode === "edit" || mode === "extend"
+        ? { omni_reference_task_type: mode }
+        : {}),
+      // edit/extend 的源视频：被编辑/延长的那个视频，与作为风格/运动参考的 reference videos 不同。
+      // 只在编译器显式置位（能力快照已确认）时发出。
+      ...(mode === "edit" || mode === "extend" ? { source_video: { url: p.sourceVideo } } : {}),
+      ratio: p.aspect,
+      duration: p.durationSec,
+      resolution: p.resolution,
+      generate_audio: p.generateAudio,
+      // D-020：return_last_frame 是端点上真实存在的能力——只在编译器按能力决策置位时带上，不作为默认。
+      ...(p.returnLastFrame ? { return_last_frame: true } : {}),
+      output_format: "mp4",
+      ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
+    },
+    p,
+  );
 }
 
 /**
@@ -917,6 +1007,11 @@ export function buildHailuoV2Body(p: VideoJobParams): Record<string, unknown> {
  */
 export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
   validateVendorVideoParams("minimax_video", p);
+  return withModelParameters("minimax_video", hailuoBaseBody(p), p);
+}
+
+/** Hailuo 三种请求体形状的分派，不含模型专属参数；参数只在 `buildHailuoBody` 末尾写一次。 */
+function hailuoBaseBody(p: VideoJobParams): Record<string, unknown> {
   if (p.modelName === "MiniMax-H3" || p.modelName === "MiniMax-H3-Max") {
     return buildHailuoV2Body(p);
   }
@@ -1026,7 +1121,7 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
 // D-019：模式决定打哪个 /ent/v2 端点（text2video、img2video、start-end2video、reference2video）。
 // baseUrl 已带 /ent/v2 前缀，所以这里只写路径后缀（兼容旧调用方）；显式 `mode` 永远优先于按图片数量推断。
 // 提交 POST → { task_id }；查询 GET /tasks/{id}/creations → { state, creations }。
-// 鉴权 `Token {key}`。seed、audio+audio_type、off_peak 都只在显式设置时透传——off_peak 最多加 48 小时，
+// 鉴权 `Token {key}`。seed、audio、off_peak 都只在显式设置时透传；audio_type 属模型专属参数，经 applyModelParameters 写入——off_peak 最多加 48 小时，
 // 绝不能成为默认值。
 /**
  * 拼 Vidu 的提交路径与请求体。
@@ -1034,7 +1129,7 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
  * 路径选择：显式 mode 优先（reference/text/first 或 last/first_last），没有 mode 时才按图片数量推断
  * （2 张走 start-end2video、1 张走 img2video、0 张走 text2video），这条推断只服务还没有 mode 的旧调用方。
  * reference 模式下不发 `images` 而发带角色的 `references`；其余模式的 `images` 按首帧、末帧顺序。
- * `negative_prompt` 放顶层；`audio`/`audio_type` 只在需要音频时带；`off_peak` 只在显式开启时带。
+ * `negative_prompt` 放顶层；`audio` 只在需要音频时带；`off_peak` 只在显式开启时带；模型专属参数（如 `audio_type`）最后统一写入。
  */
 export function buildViduRequest(p: VideoJobParams): {
   path: string;
@@ -1074,12 +1169,9 @@ export function buildViduRequest(p: VideoJobParams): {
     }));
   }
   if (p.seed !== undefined) body.seed = p.seed;
-  if (p.generateAudio) {
-    body.audio = true;
-    if (p.audioType) body.audio_type = p.audioType;
-  }
+  if (p.generateAudio) body.audio = true;
   if (p.offPeak) body.off_peak = true;
-  return { path, body };
+  return { path, body: withModelParameters("vidu_video", body, p) };
 }
 
 /**
@@ -1135,15 +1227,19 @@ export function buildWanBody(p: VideoJobParams): Record<string, unknown> {
   } else if (p.firstFrame) {
     input.img_url = p.firstFrame;
   }
-  return {
-    model: p.modelName,
-    input,
-    parameters: {
-      resolution: p.resolution,
-      duration: p.durationSec,
-      ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
+  return withModelParameters(
+    "dashscope_video",
+    {
+      model: p.modelName,
+      input,
+      parameters: {
+        resolution: p.resolution,
+        duration: p.durationSec,
+        ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
+      },
     },
-  };
+    p,
+  );
 }
 
 /**
@@ -1242,7 +1338,7 @@ export function buildKlingRequest(p: VideoJobParams): {
     settings.aspect_ratio = p.aspect;
     return {
       path: `/text-to-video/${encodeURIComponent(p.modelName)}`,
-      body: { prompt: p.prompt, settings },
+      body: withModelParameters("kling_video", { prompt: p.prompt, settings }, p),
     };
   }
   const contents: Record<string, unknown>[] = [{ type: "prompt", text: p.prompt }];
@@ -1250,7 +1346,7 @@ export function buildKlingRequest(p: VideoJobParams): {
   if (p.lastFrame) contents.push({ type: "last_frame", url: p.lastFrame });
   return {
     path: `/image-to-video/${encodeURIComponent(p.modelName)}`,
-    body: { contents, settings },
+    body: withModelParameters("kling_video", { contents, settings }, p),
   };
 }
 
@@ -1526,7 +1622,7 @@ export function runVendorVideoJob(
   def: ProviderDef,
   config: ProviderConfig,
   params: VideoJobParams,
-  deps: VendorJobDeps = {},
+  deps: VendorJobDeps,
 ): Promise<string> {
   return RUNNERS[transport](resolve(def, config, deps), params);
 }
@@ -1540,7 +1636,7 @@ export function pollVendorVideoJob(
   def: ProviderDef,
   config: ProviderConfig,
   remoteJobId: string,
-  deps: Pick<VendorJobDeps, "fetchImpl" | "signal"> & { modelName?: string } = {},
+  deps: Pick<VendorJobDeps, "fetchImpl" | "signal"> & { modelName?: string },
 ): Promise<VendorPollResult> {
   const resolved = resolve(def, config, deps);
   if (transport === "minimax_video") return pollHailuo(resolved, remoteJobId, deps.modelName);
@@ -1560,7 +1656,7 @@ export async function submitVendorVideoJob(
   def: ProviderDef,
   config: ProviderConfig,
   params: VideoJobParams,
-  deps: Pick<VendorJobDeps, "fetchImpl" | "signal" | "onSubmitted"> = {},
+  deps: Pick<VendorJobDeps, "fetchImpl" | "signal" | "onSubmitted">,
 ): Promise<VendorSubmissionOutcome> {
   validateVendorVideoParams(transport, params);
   const resolved = resolve(def, config, deps);
@@ -1633,6 +1729,8 @@ export async function submitVendorVideoJob(
     }
     return { state: "accepted", jobId: id };
   } catch (error) {
+    // 参数写入失败发生在发送之前，是程序错误：请求从未离开本机，不能归入「受理未知」。
+    if (error instanceof ModelParameterWireError) throw error;
     // HTTP 状态码/响应体错误能证明被拒绝；网络与超时错误证明不了 provider 有没有收下请求。
     const message = error instanceof Error ? error.message : String(error);
     const status = Number(message.match(/^submit failed \((\d+)\)/i)?.[1]);

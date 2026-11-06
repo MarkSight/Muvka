@@ -97,7 +97,12 @@ export const WORKFLOW_STAGES = [
     id: "storyboard",
     roles: ["planner", "executor", "supervisor"],
     requiredState: ["storyboards", "storyboard_assets", "scriptEpisodeId"],
-    allowedTaskTypes: ["storyboard_image_generation", "prompt_generation"],
+    allowedTaskTypes: [
+      "storyboard_image_generation",
+      "prompt_generation",
+      // 参考片拉片：页面路由入口，Agent 不可直接创建（门禁在 taskCapabilities）。
+      "reference_breakdown",
+    ],
   },
   {
     id: "canvas",

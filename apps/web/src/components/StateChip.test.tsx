@@ -7,7 +7,7 @@
  */
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { StateChip } from "./StateChip";
+import { STATE_GROUPS, StateChip } from "./StateChip";
 
 // 没有匹配 key 时 i18n provider 回退到原始状态字符串，StateChip 在测试里不用包 provider。
 /** 取 chip 类名；没有匹配到 `.chip` 直接抛错，免得把渲染失败当成类名不符。 */
@@ -46,12 +46,16 @@ describe("StateChip D-006 five-state mapping", () => {
   });
 
   it("renders cancelled/stale as the neutral tertiary treatment, not their own color", () => {
-    for (const state of ["cancelled", "stale", "expired", "ignored", "stopped"]) {
+    for (const state of ["cancelled", "stale", "expired", "ignored", "stopped", "interrupted"]) {
       const cls = chipClass(state);
       expect(cls, state).toContain("bg-chip");
       expect(cls, state).toContain("text-fg-subtle");
       expect(cls, state).not.toMatch(/status-(running|awaiting|success|warning|danger)/);
     }
+  });
+
+  it("explicitly registers interrupted in STATE_GROUPS", () => {
+    expect(STATE_GROUPS.interrupted).toBe("neutral");
   });
 
   it("uses the solid status token for the 8px dot while the chip body stays soft", () => {

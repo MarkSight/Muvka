@@ -9,9 +9,6 @@
 
 import type { PromptTargetKind } from "@muvka/shared";
 
-/** 候选条数默认值；读取与写入都会夹到 [1, 16]，与界面输入框的上下限一致。 */
-export const DEFAULT_CANDIDATE_COUNT = 4;
-
 /**
  * `auto` 增强模式的文本长度阈值，单位：字符；达到阈值才先出候选走复核，短文本直接走原有的直写路径。
  *
@@ -25,24 +22,15 @@ export type EnhanceMode = "auto" | "on" | "off";
 
 /** 生成条要记住的一组参数；每一项都允许 null，表示「还没记过，用默认值」。 */
 export interface GenerationBarMemory {
-  /** 画幅，如 `16:9`；null 表示没记过。 */
-  aspect: string | null;
-  /** 时长（秒）或数量（张），随目标类型而定；null 表示没记过。 */
-  durationOrCount: number | null;
   /** 模型标识（提交时回传的 `modelRef`）；null 表示没记过，用服务端默认。 */
   modelRef: string | null;
-  /** 候选条数，取值域 [1, 16]。 */
-  candidateCount: number;
   enhanceMode: EnhanceMode;
   /** 是否启用负向提示。 */
   negativePromptEnabled: boolean;
 }
 
 const DEFAULT_MEMORY: GenerationBarMemory = {
-  aspect: null,
-  durationOrCount: null,
   modelRef: null,
-  candidateCount: DEFAULT_CANDIDATE_COUNT,
   enhanceMode: "auto",
   negativePromptEnabled: false,
 };
@@ -52,13 +40,6 @@ const KEY_PREFIX = "mal:genbar:";
 /** 记忆的 localStorage 键；按项目加目标类型隔离，改一个类型不会覆盖其他类型。 */
 function storageKey(projectId: string, targetKind: PromptTargetKind): string {
   return `${KEY_PREFIX}${projectId}:${targetKind}`;
-}
-
-/** 夹到 [1, 16]；非数字、非有限值或 ≤0 一律退回默认条数。 */
-function clampCandidateCount(value: unknown): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_CANDIDATE_COUNT;
-  return Math.min(Math.max(Math.floor(n), 1), 16);
 }
 
 /** 只认 `on`/`off` 两个字面量，其余（含旧值、脏值）按 `auto` 处理。 */
@@ -82,13 +63,7 @@ function parseMemory(raw: string | null): GenerationBarMemory | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const rec = parsed as Record<string, unknown>;
   return {
-    aspect: typeof rec.aspect === "string" ? rec.aspect : null,
-    durationOrCount:
-      typeof rec.durationOrCount === "number" && Number.isFinite(rec.durationOrCount)
-        ? rec.durationOrCount
-        : null,
     modelRef: typeof rec.modelRef === "string" ? rec.modelRef : null,
-    candidateCount: clampCandidateCount(rec.candidateCount),
     enhanceMode: normalizeEnhanceMode(rec.enhanceMode),
     negativePromptEnabled: rec.negativePromptEnabled === true,
   };
@@ -110,7 +85,7 @@ export function readGenerationBarMemory(
 }
 
 /**
- * 写记忆；条数与增强模式在写入前再夹一次，脏值不会落盘。
+ * 写记忆；增强模式在写入前归一化，脏值不会落盘。
  *
  * 调用方只在生成成功或采纳后调用，失败、取消不写。写不进去（配额、隐私模式）静默跳过。
  */
@@ -124,10 +99,7 @@ export function writeGenerationBarMemory(
     window.localStorage.setItem(
       storageKey(projectId, targetKind),
       JSON.stringify({
-        aspect: memory.aspect,
-        durationOrCount: memory.durationOrCount,
         modelRef: memory.modelRef,
-        candidateCount: clampCandidateCount(memory.candidateCount),
         enhanceMode: normalizeEnhanceMode(memory.enhanceMode),
         negativePromptEnabled: memory.negativePromptEnabled === true,
       }),

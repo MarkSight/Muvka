@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GenerationState, isActiveGenerationState } from "./enums.js";
+import { GenerationState, ModelKind, isActiveGenerationState } from "./enums.js";
 
 describe("isActiveGenerationState", () => {
   it("classifies only queued and generating as active", () => {
@@ -14,5 +14,11 @@ describe("isActiveGenerationState", () => {
     for (const state of [null, undefined, "", "running", "QUEUED", 1, {}]) {
       expect(isActiveGenerationState(state), String(state)).toBe(false);
     }
+  });
+});
+
+describe("ModelKind", () => {
+  it("包含语音识别类别，且保持既有四类", () => {
+    expect(ModelKind.options).toEqual(["text", "image", "video", "tts", "transcription"]);
   });
 });

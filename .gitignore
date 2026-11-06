@@ -60,3 +60,7 @@ tmp/
 !.env.example
 test-results/
 playwright-report/
+
+# 本地持久目录：只入库说明文件（各子目录用途见 localfile/README.md）
+/localfile/*
+!/localfile/README.md

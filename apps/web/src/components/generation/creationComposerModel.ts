@@ -28,6 +28,7 @@ import {
   type GenerationRecipeInput,
   GenerationRecipeSchema,
   MEDIA_ASPECT_CATALOG,
+  type ModelParameterValues,
   RESOLUTION_ORDER,
   type projectGenerationCapabilityForUi,
   sortAspects,
@@ -761,6 +762,19 @@ export function withRecipeSelection(
 ): GenerationRecipe {
   if (recipe.modality === "image") return { ...recipe, selection };
   return { ...recipe, selection };
+}
+
+/** 替换或更新 modelParameters（空对象或 null 等价于删除该键）。 */
+export function withModelParameters(
+  recipe: GenerationRecipe,
+  modelParameters?: ModelParameterValues | null,
+): GenerationRecipe {
+  const hasValues = modelParameters && Object.keys(modelParameters).length > 0;
+  if (!hasValues) {
+    const { modelParameters: _removed, ...rest } = recipe;
+    return rest as GenerationRecipe;
+  }
+  return { ...recipe, modelParameters };
 }
 
 /** 局部修改视频输出块；图片 recipe 原样返回。 */

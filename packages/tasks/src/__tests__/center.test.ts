@@ -13,7 +13,13 @@
  */
 import { join } from "node:path";
 import { createDb, eq, runMigrations, tasks } from "@muvka/db";
-import { HOST_RECOVERY_MAX_ATTEMPTS, TaskType, now, readHostRecoveryMarker } from "@muvka/shared";
+import {
+  HOST_RECOVERY_MAX_ATTEMPTS,
+  HOST_RESUMABLE_TASK_TYPES,
+  TaskType,
+  now,
+  readHostRecoveryMarker,
+} from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   type PoolPolicy,
@@ -675,19 +681,43 @@ describe("TaskCenter", () => {
       ).toHaveLength(1);
     });
 
-    it.each(TaskType.options.filter((type) => type !== "video_generation"))(
-      "start() 对 %s 行为不变：仍取消，不写回收标记",
-      (type) => {
-        const db = makeDb();
-        const center = new TaskCenter(db);
-        const task = runningRow(center, db, type, { owner: "worker-prev", heartbeatAt: now() });
-        center.start();
-        center.stop();
-        const row = center.get(task.id);
-        expect(row?.state).toBe("cancelled");
-        expect(readHostRecoveryMarker(row?.payload)).toBeNull();
-      },
-    );
+    it("start() 把他 owner 的 running image_refinement 退回 pending，hostRecovery 带 restart，retryCount 与 payload 不变", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = runningRow(center, db, "image_refinement", {
+        owner: "worker-prev",
+        heartbeatAt: now(),
+      });
+      db.update(tasks).set({ retryCount: 1 }).where(eq(tasks.id, task.id)).run();
+      const before = center.get(task.id);
+
+      center.start();
+      center.stop();
+
+      const row = center.get(task.id);
+      expect(row).toMatchObject({ state: "pending", retryCount: 1, workerOwner: null });
+      expect(readHostRecoveryMarker(row?.payload)).toMatchObject({ count: 1, reason: "restart" });
+      const { hostRecovery: _marker, ...restPayload } = (row?.payload ?? {}) as Record<
+        string,
+        unknown
+      >;
+      expect(restPayload).toEqual(before?.payload ?? {});
+    });
+
+    it.each(
+      TaskType.options.filter(
+        (type) => !(HOST_RESUMABLE_TASK_TYPES as readonly string[]).includes(type),
+      ),
+    )("start() 对 %s 行为不变：仍取消，不写回收标记", (type) => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = runningRow(center, db, type, { owner: "worker-prev", heartbeatAt: now() });
+      center.start();
+      center.stop();
+      const row = center.get(task.id);
+      expect(row?.state).toBe("cancelled");
+      expect(readHostRecoveryMarker(row?.payload)).toBeNull();
+    });
 
     it("运行期心跳超时的 video_generation 同样退回 pending（lease_expired），新鲜租约不动", async () => {
       vi.useFakeTimers();
@@ -887,16 +917,17 @@ describe("TaskCenter", () => {
       }
     });
 
-    it.each(TaskType.options.filter((type) => type !== "video_generation"))(
-      "其它任务类型 %s 不受影响：仍是 failed，不写标记",
-      (type) => {
-        const db = makeDb();
-        const center = new TaskCenter(db);
-        const task = failedRow(center, db, type);
-        expect(center.requeueAfterReconciledAbsent(task.id)?.state).toBe("failed");
-        expect(readHostRecoveryMarker(center.get(task.id)?.payload)).toBeNull();
-      },
-    );
+    it.each(
+      TaskType.options.filter(
+        (type) => !(HOST_RESUMABLE_TASK_TYPES as readonly string[]).includes(type),
+      ),
+    )("其它任务类型 %s 不受影响：仍是 failed，不写标记", (type) => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = failedRow(center, db, type);
+      expect(center.requeueAfterReconciledAbsent(task.id)?.state).toBe("failed");
+      expect(readHostRecoveryMarker(center.get(task.id)?.payload)).toBeNull();
+    });
 
     it("不存在的任务返回 undefined", () => {
       const center = new TaskCenter(makeDb());

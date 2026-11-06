@@ -71,6 +71,7 @@ import type {
   LlmUsage,
   ProjectStateAccess,
   SkillActivationOptions,
+  SteeringInput,
   ToolCall,
   ToolContext,
   UserQuestion,
@@ -177,7 +178,11 @@ export type SessionEvent =
   /** 压缩完成；`chunkPath` 是归档分块位置，未配置归档时为 undefined。 */
   | { type: "compressed"; chunkPath?: string; topics?: string | null }
   /** 缓存预热完成。 */
-  | { type: "prewarmed" };
+  | { type: "prewarmed" }
+  /** 回合内引导已作为用户消息追加到历史尾部（D-1001）。 */
+  | { type: "steer_injected"; items: SteeringInput[] }
+  /** 压缩开始；宿主据此把回合阶段标为压缩中，期间不接受排队（D-1003）。 */
+  | { type: "compression_started" };
 
 /** 一条延后注入的技能说明：等当前工具轮的结果全部落进历史后再插入，保证消息顺序合法。 */
 interface PendingInjection {
@@ -544,6 +549,11 @@ export class AgentSession {
       hostRoutedSkill?: boolean;
       /** 宿主已解析的任务意图，避免把附带的原文当成路由指令；仅 hostRoutedSkill 生效。 */
       hostWorkflowText?: string;
+      /**
+       * 每个工具轮之后、下一次模型调用之前调用；返回宿主已从队列取出的引导，空数组表示没有。
+       * 抛错会被吞掉，宿主数据层出错不应让回合失败（D-1001）。
+       */
+      takeSteering?: () => readonly SteeringInput[];
     } = {},
   ): Promise<string> {
     if (this.operationActive) throw new Error("agent_turn_busy");
@@ -596,6 +606,7 @@ export class AgentSession {
         this.messages.push({
           role: "user",
           content: userText,
+          turnId: this.currentTurnId ?? undefined,
           ...(opts.files?.length ? { files: opts.files } : {}),
         });
         // 工作流路由说明紧跟用户消息，作为 systemInjected 文本一起进 provider 请求。
@@ -629,6 +640,40 @@ export class AgentSession {
         /** 连续「无成功写入、无新文本」的工具轮数。 */
         let noProgressRounds = 0;
         let prevToolRoundFingerprint = "";
+        /**
+         * 把宿主取出的引导作为普通用户消息追加到历史尾部，并记为回滚检查点：
+         * 之后失败或取消也保留用户的话。引导之后再读同一份状态不算原地打转，所以清停滞计数。
+         */
+        const injectSteering = (): void => {
+          if (!opts.takeSteering) return;
+          let items: readonly SteeringInput[];
+          try {
+            items = opts.takeSteering();
+          } catch (error) {
+            console.warn(
+              "[session] takeSteering failed:",
+              error instanceof Error ? error.message : String(error),
+            );
+            return;
+          }
+          if (items.length === 0) return;
+          for (const item of items) {
+            this.messages.push({
+              role: "user",
+              content: item.text,
+              turnId: this.currentTurnId ?? undefined,
+              steerId: item.id,
+            });
+          }
+          lastValidLength = this.messages.length;
+          lastToolRoundFingerprint = "";
+          prevToolRoundFingerprint = "";
+          noProgressRounds = 0;
+          this.emit({
+            type: "steer_injected",
+            items: items.map(({ id, text }) => ({ id, text })),
+          });
+        };
         /** 本回合成功执行过的工具名，用于判断技能要求的必需工具是否已满足。 */
         const successfulToolsThisTurn = new Set<string>(pendingApproval?.successfulTools ?? []);
         if (
@@ -867,6 +912,7 @@ export class AgentSession {
               this.messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
               lastValidLength = this.messages.length;
               await delay(this.stallPauseMs, opts.signal);
+              injectSteering();
               round--;
               continue;
             }
@@ -895,6 +941,7 @@ export class AgentSession {
               lastValidLength = this.messages.length;
               await delay(this.stallPauseMs, opts.signal);
               noProgressRounds = 0;
+              injectSteering();
               round--;
               continue;
             }
@@ -943,6 +990,9 @@ export class AgentSession {
             lastValidLength = this.messages.length;
             return confirmation;
           }
+
+          // 放在 tool_commit 早退之后：技能已落库时回合照常结束，未消费的引导留在队列等下一轮。
+          injectSteering();
         }
         if (completed) return finalText;
         // 有硬性完成契约（例如必须写库）的技能始终没满足，是真失败，不是轮数上限的问题——
@@ -959,6 +1009,7 @@ export class AgentSession {
         // 否则轮数上限只是一道通用护栏，不该让整轮失败并回滚 Agent 做过的所有事。
         // 这里补一次不带工具的调用，让模型基于已有进展给一段收尾回答。
         throwIfAborted(opts.signal);
+        injectSteering();
         const finalResponse = await callTurnLlm(true);
         activeAssistantText = "";
         this.messages.push({
@@ -1010,6 +1061,29 @@ export class AgentSession {
   }
 
   /**
+   * 把历史截到某个回合首条用户消息之前，返回被截掉的回合 id（按出现顺序）。
+   *
+   * 回合进行中抛 `agent_turn_busy`；找不到该回合首条（已被压缩或属于无 `turnId` 的旧历史）抛
+   * `turn_not_found`。被截回合挂起的审批随之作废，状态读缓存清空；`chunks` 不动——归档块都在
+   * 截点之前（D-1008）。
+   */
+  truncateBeforeTurn(turnId: string): { removedTurnIds: string[] } {
+    if (this.operationActive) throw new Error("agent_turn_busy");
+    const cut = this.messages.findIndex(isTurnHead(turnId));
+    if (cut < 0) throw new Error("turn_not_found");
+    const removedTurnIds: string[] = [];
+    for (const message of this.messages.slice(cut)) {
+      if (isTurnHead()(message) && message.turnId && !removedTurnIds.includes(message.turnId)) {
+        removedTurnIds.push(message.turnId);
+      }
+    }
+    this.messages = this.messages.slice(0, cut);
+    this.pendingApproval = null;
+    this.stateReadCache.clear();
+    return { removedTurnIds };
+  }
+
+  /**
    * 立即压缩一次历史（不等阈值）；失败会抛出。
    *
    * 只在测试中被调用；生产路径是回合前的 `maybeCompress`（按阈值）与空闲时的 `runMaintenance`。
@@ -1034,6 +1108,7 @@ export class AgentSession {
     // 全部消息都在保留窗口内，压了等于没压，直接返回。
     if (nonSystem.length <= recent.length) return;
 
+    this.emit({ type: "compression_started" });
     this.messages.push(buildCompressionMessage());
     let response: LlmResponse;
     try {
@@ -1977,6 +2052,16 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 连续多少个无产出的工具轮后停止。 */
 const MAX_NO_PROGRESS_ROUNDS = 3;
+
+/** 回合首条用户消息：带 `turnId`，且不是引导、不是运行时注入（D-1007）。 */
+function isTurnHead(turnId?: string): (message: AgentMessage) => boolean {
+  return (message) =>
+    message.role === "user" &&
+    !!message.turnId &&
+    !message.steerId &&
+    !message.systemInjected &&
+    (turnId === undefined || message.turnId === turnId);
+}
 
 /** 停滞催促后的默认暂停时长（ms）：给弱模型/远端模型一个换思路的呼吸窗口。 */
 const DEFAULT_STALL_PAUSE_MS = 5_000;

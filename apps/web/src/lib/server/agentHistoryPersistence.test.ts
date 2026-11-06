@@ -52,38 +52,43 @@ describe("agent history persistence contract", () => {
     expect(getSession).toContain("existing.session.projectId !== projectId");
     expect(getSession).toContain("throw new AgentSessionNotFoundError");
     expect(persistence).toContain("if (!existing) return false");
-    expect(agent).toContain("cached?.session.projectId === projectId");
+    expect(agent).toContain("cached?.session.projectId !== projectId");
   });
 
   it("treats the server session as authoritative and only extracts the latest submitted user text", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const runner = source("src/lib/server/agentTurnRunner.ts");
 
     expect(route).toContain("const last = [...parsed.data.messages].reverse().find");
     expect(route).toContain("getAgentSession(projectId, parsed.data.sessionId)");
+    expect(route).toMatch(/run(AgentUser|InteractiveAgent)Turn\(/);
     // 回合跑在审计 trace 里，但送出去的仍然只有最新提取到的那条用户文本。
-    expect(route).toContain("session.send(text, {");
-    expect(route).toContain("persistTurn()");
-    expect(route).toContain("catch (err)");
+    expect(runner).toContain("session.send(message.text, {");
+    expect(runner).toContain("persistTurn()");
+    expect(runner).toContain("catch (err)");
     expect(route).not.toContain("session.restore(parsed.data.messages");
     expect(route).not.toContain("session.send(parsed.data.messages");
   });
 
   it("persists failed or partial stream turns before surfacing the error", () => {
-    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
-    const catchBlock = route.slice(route.indexOf("} catch (err) {"), route.indexOf("} finally {"));
+    const runner = source("src/lib/server/agentTurnRunner.ts");
+    const catchBlock = runner.slice(
+      runner.indexOf("} catch (err) {"),
+      runner.indexOf("} finally {", runner.indexOf("} catch (err) {")),
+    );
 
-    expect(route).toContain("const persistTurn = () =>");
-    expect(route).not.toContain("if (persisted) return");
+    expect(runner).toContain("const persistTurn = () =>");
+    expect(runner).not.toContain("if (persisted) return");
     expect(catchBlock).toContain("persistTurn()");
-    expect(catchBlock).toContain("throw err");
+    expect(runner).toContain("if (failure) throw failure;");
   });
 
   it("activates and names a stream conversation as soon as the turn starts", () => {
-    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const runner = source("src/lib/server/agentTurnRunner.ts");
     const writer = source("src/lib/server/agentStreamWriter.ts");
-    const handlerBlock = route.slice(
-      route.indexOf("const handler ="),
-      route.indexOf("session.subscribe(handler)"),
+    const handlerBlock = runner.slice(
+      runner.indexOf("const handler ="),
+      runner.indexOf("session.subscribe(handler)"),
     );
 
     // 回合一开始就落盘（因而也就有了标题）……
@@ -100,7 +105,7 @@ describe("agent history persistence contract", () => {
 
     expect(route).toContain("getAgentSession(projectId, sessionId)");
     expect(route).toContain("loadAgentTranscript");
-    expect(route).toContain(": transcript.messages");
+    expect(route).toContain("transcript.messages");
     expect(route).toContain("session.visibleHistory()");
   });
 
@@ -121,6 +126,17 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain("createAgentConversation");
     expect(agent).toContain("deleteAgentConversation");
     expect(agent).toContain("getActiveAgentSessionId");
+  });
+
+  it("keeps the conversation list and title helpers only in agentConversations.ts", () => {
+    const agent = source("src/lib/server/agent.ts");
+
+    expect(agent).not.toMatch(
+      /conversationTitle|storedConversationTitle|DEFAULT_CONVERSATION_TITLE/,
+    );
+    expect(agent).not.toMatch(/export function (list|create|delete)AgentConversation/);
+    expect(agent).not.toMatch(/function (getActiveAgentSessionId|latestAgentSession)/);
+    expect(agent).toContain("export function evictAgentSessionRuntime");
   });
 
   it("marks newly created conversations active immediately", () => {

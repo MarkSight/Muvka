@@ -1,6 +1,15 @@
-import type { ConnectionStatus } from "@muvka/providers";
-import { describe, expect, it, vi } from "vitest";
-import { createHealthStatusCache } from "./healthCache";
+import { BUILTIN_PROVIDERS, type ConnectionStatus } from "@muvka/providers";
+import type { ProviderConfig } from "@muvka/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const policyFetch = vi.hoisted(() => vi.fn());
+vi.mock("./outboundPolicy", () => ({ providerPolicyFetch: policyFetch }));
+
+import {
+  cachedConnectionSnapshot,
+  clearSharedHealthCache,
+  createHealthStatusCache,
+} from "./healthCache";
 
 const connected: ConnectionStatus = {
   providerId: "lmstudio",
@@ -83,5 +92,32 @@ describe("provider health cache", () => {
 
     resolveRefresh(connected);
     await vi.waitFor(() => expect(cache.peek("lmstudio")).toEqual(connected));
+  });
+});
+
+describe("shared health probe uses the outbound policy fetch", () => {
+  afterEach(() => {
+    clearSharedHealthCache();
+    vi.unstubAllGlobals();
+    policyFetch.mockReset();
+  });
+
+  it("probes through providerPolicyFetch, never the global fetch", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "lmstudio");
+    if (!def) throw new Error("lmstudio provider missing");
+    const config = {
+      providerId: "lmstudio",
+      enabled: true,
+      inputValues: { baseUrl: "http://192.168.1.20:1234/v1" },
+      enabledModels: [],
+    } as unknown as ProviderConfig;
+    const globalFetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", globalFetch);
+    policyFetch.mockResolvedValue(new Response("{}", { status: 200 }));
+
+    cachedConnectionSnapshot(def, config);
+    await vi.waitFor(() => expect(policyFetch).toHaveBeenCalled());
+
+    expect(globalFetch).not.toHaveBeenCalled();
   });
 });

@@ -222,9 +222,9 @@ describe("E04 derived-asset templates", () => {
   });
 
   describe("DERIVED_TEMPLATE_DEFAULTS (D-011~D-014)", () => {
-    it("covers exactly the three template kinds with non-empty scenario text", () => {
+    it("covers exactly the template kinds (incl. single expression) with non-empty scenario text", () => {
       expect(Object.keys(DERIVED_TEMPLATE_DEFAULTS).sort()).toEqual(
-        ["costume_prop_sheet", "expression_grid", "pose"].sort(),
+        ["costume_prop_sheet", "expression", "expression_grid", "pose"].sort(),
       );
       for (const text of Object.values(DERIVED_TEMPLATE_DEFAULTS)) {
         expect(text.length).toBeGreaterThan(0);

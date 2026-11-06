@@ -1,6 +1,8 @@
 /**
- * provider 凭证的读写边界：密码型输入值的明文只存在密钥文件里，`provider_configs.input_values`
- * 存的是 `secret://provider/<configId>/<key>` 引用。
+ * 服务端全部凭证的读写边界（文件名 `provider-secrets.json` 是历史名，不改名以免搬动唯一凭证文件）：
+ * 密码型输入值的明文只存在密钥文件里，`provider_configs.input_values` 存的是
+ * `secret://provider/<configId>/<key>` 引用；出站代理密码走同一文件的第二个命名空间
+ * `secret://network/<key>/<revision>`，由 `networkSecretRef` 系列函数读写，二者互不读取对方的引用。
  *
  * 数据通道：设置页提交 inputValues → `sealProviderInputValues` 换成引用后写库（明文落密钥文件）→
  * 调用方（`llm.ts`、provider 测试路由、远端视频恢复等）在服务端用 `hydrateProviderConfig` 换回明文。
@@ -23,7 +25,9 @@ import { eq } from "drizzle-orm";
 /** 密钥引用的前缀，后接 `<configId>/<key>`；判定「这个值是不是引用」也用它。 */
 const SECRET_PREFIX = "secret://provider/";
 /** 密码字段回显给前端的占位符；提交时原样回传表示「保留已存密钥」。 */
-const MASKED_VALUE = "•••";
+export const MASKED_VALUE = "•••";
+/** 出站代理等网络凭证的引用前缀，后接 `<key>/<revision>`。 */
+const NETWORK_SECRET_PREFIX = "secret://network/";
 /** `VITEST` 下的密钥表替身，避免测试读写开发机上的真实密钥文件。 */
 const memorySecrets = new Map<string, string>();
 
@@ -270,4 +274,38 @@ export function providerSetKeys(
 ): string[] {
   const declared = def ? new Set(def.inputs.map((input) => input.key)) : new Set<string>();
   return Object.keys(config.inputValues).filter((key) => declared.has(key));
+}
+
+/** 拼出网络凭证引用；带 revision，使「保存失败留下的新引用」与「行指向的旧引用」可以并存。 */
+export function networkSecretRef(key: string, revision: number): string {
+  return `${NETWORK_SECRET_PREFIX}${encodeURIComponent(key)}/${revision}`;
+}
+
+/** 写一条网络凭证；引用不在 `secret://network/` 下直接拒绝，错误信息不带明文。 */
+export function writeNetworkSecret(ref: string, value: string): void {
+  if (!ref.startsWith(NETWORK_SECRET_PREFIX)) throw new Error("invalid_network_secret_ref");
+  const secrets = readSecretMap();
+  if (secrets[ref] === value) return;
+  secrets[ref] = value;
+  writeSecretMap(secrets);
+}
+
+/** 读一条网络凭证；引用不存在或不属于网络命名空间返回 null，整份文件读不动仍抛 store_unreadable。 */
+export function readNetworkSecret(ref: string): string | null {
+  if (!ref.startsWith(NETWORK_SECRET_PREFIX)) return null;
+  return readSecretMap()[ref] ?? null;
+}
+
+/** 删除 `secret://network/` 下不在保留集里的引用；provider 引用一律不动。 */
+export function pruneNetworkSecrets(keepRefs: readonly string[]): void {
+  const keep = new Set(keepRefs);
+  const secrets = readSecretMap();
+  let changed = false;
+  for (const ref of Object.keys(secrets)) {
+    if (ref.startsWith(NETWORK_SECRET_PREFIX) && !keep.has(ref)) {
+      delete secrets[ref];
+      changed = true;
+    }
+  }
+  if (changed) writeSecretMap(secrets);
 }

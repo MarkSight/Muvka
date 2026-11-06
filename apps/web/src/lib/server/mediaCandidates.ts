@@ -16,19 +16,29 @@ import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import {
+  type DbTransaction,
   type MuvkaDb,
   assets,
   dataRoot,
   derivedAssets,
   imageFlows,
   materializeForProvider,
+  mediaCandidateSources,
   mediaCandidates,
   storyboards,
   videoCandidates,
   videoTrackReferences,
 } from "@muvka/db";
-import { newId, now } from "@muvka/shared";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import {
+  type MediaDerivationKind,
+  type MediaDerivationParams,
+  MediaDerivationParamsSchema,
+  type MediaDerivationSourceRole,
+  canonicalJsonStringify,
+  newId,
+  now,
+} from "@muvka/shared";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   CONTINUITY_QUALITY_EVIDENCE_VERSION,
   type ContinuityQualityEvaluation,
@@ -45,6 +55,7 @@ import {
   resolveDeliveryGate,
 } from "./dataObjects/deliveryGateCommands.js";
 import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js";
+import { TTS_LINE_FINGERPRINT_PREFIX } from "./shotDialogueTimeline.js";
 
 /** 内部 helper 需要的最小 db 接口，主库与事务客户端都满足。 */
 type MediaCandidatesDb = Pick<MuvkaDb, "select" | "insert" | "update">;
@@ -316,6 +327,11 @@ export interface ResolveMediaCandidateGateInput {
   inputFingerprint: string | null;
   /** 旧候选的历史失败原因，交给门判断可用性。 */
   legacyErrorReason?: string | null;
+  /**
+   * 衍生方式；非空表示候选由别的候选加工而来（D-702）。不传时对图片 / 音频候选自行按候选 id 查，
+   * 传 `null` 明确表示不是衍生候选。
+   */
+  derivationKind?: string | null;
 }
 
 /** 没有证据时的门基线：状态 `unavailable`，版本取当前策略/证据版本。 */
@@ -370,6 +386,11 @@ export function resolveMediaCandidateGateEvidence(
   const policyVersion = CONTINUITY_SELECTION_POLICY_VERSION;
   const evidenceVersion = CONTINUITY_QUALITY_EVIDENCE_VERSION;
   if (!managed) {
+    // 血缘不降级：衍生候选自己没有快照，但来源受管（或来源已删、无从判断）时，
+    // 不能靠本地加工把未经校验的字节「洗」成可直接选中的旧候选。
+    if (derivedFromManagedOrUnknown(db, input)) {
+      return unresolvedGate("unavailable", { policyVersion, evidenceVersion });
+    }
     return unresolvedGate("legacy_unverifiable", { policyVersion, evidenceVersion });
   }
   const bodyHash = mediaCandidateBodyHash(input);
@@ -445,6 +466,59 @@ export function resolveMediaCandidateGateEvidence(
 }
 
 /**
+ * 衍生候选的 `base` / `segment` 来源里，是否有受管候选，或有无法判断的来源（缺来源行、候选 id 为空、
+ * 来源候选已删）。非衍生候选恒为 false。
+ */
+function derivedFromManagedOrUnknown(db: MuvkaDb, input: ResolveMediaCandidateGateInput): boolean {
+  let derivationKind = input.derivationKind;
+  if (derivationKind === undefined) {
+    derivationKind =
+      input.candidateKind === "media_candidate"
+        ? (db
+            .select({ kind: mediaCandidates.derivationKind })
+            .from(mediaCandidates)
+            .where(
+              and(
+                eq(mediaCandidates.projectId, input.projectId),
+                eq(mediaCandidates.id, input.candidateId),
+              ),
+            )
+            .get()?.kind ?? null)
+        : null;
+  }
+  if (!derivationKind) return false;
+  const sources = db
+    .select()
+    .from(mediaCandidateSources)
+    .where(
+      and(
+        eq(mediaCandidateSources.projectId, input.projectId),
+        eq(mediaCandidateSources.candidateId, input.candidateId),
+        inArray(mediaCandidateSources.role, ["base", "segment"]),
+      ),
+    )
+    .all();
+  if (sources.length === 0) return true;
+  return sources.some((source) => {
+    if (!source.sourceCandidateId) return true;
+    const parent = db
+      .select({
+        generationSnapshotRef: mediaCandidates.generationSnapshotRef,
+        inputFingerprint: mediaCandidates.inputFingerprint,
+      })
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, input.projectId),
+          eq(mediaCandidates.id, source.sourceCandidateId),
+        ),
+      )
+      .get();
+    return !parent || readMediaCandidateSnapshotHash(parent).managed;
+  });
+}
+
+/**
  * 给候选列表逐行附 `gateStatus`（与选择路径的 `resolveMediaCandidateGateEvidence` 同一口径），
  * 让页面卡片直接显示门禁 chip 与「人工批准」入口，不必逐个候选再问一次。
  *
@@ -459,6 +533,7 @@ export function withMediaCandidateGateStatus<
     generationSnapshotRef: string | null;
     inputFingerprint: string | null;
     errorReason: string | null;
+    derivationKind?: string | null;
   },
 >(
   db: MuvkaDb,
@@ -475,6 +550,7 @@ export function withMediaCandidateGateStatus<
       generationSnapshotRef: row.generationSnapshotRef,
       inputFingerprint: row.inputFingerprint,
       legacyErrorReason: row.errorReason,
+      derivationKind: row.derivationKind ?? null,
     });
     return { ...row, gateStatus: gate.status };
   });
@@ -683,6 +759,10 @@ export function selectMediaCandidate(
   if (candidate.state !== "succeeded" || !candidate.filePath) {
     return { error: "candidate_not_selectable", gate: null };
   }
+  // 逐句 TTS 候选是句轴载体，不是可采用的音频结果：选中它会让分镜音频只剩一句。
+  if (candidate.inputFingerprint?.startsWith(TTS_LINE_FINGERPRINT_PREFIX)) {
+    return { error: "candidate_not_selectable", gate: null };
+  }
   const gate = resolveMediaCandidateGateEvidence(db, {
     projectId: input.projectId,
     candidateKind: "media_candidate",
@@ -691,6 +771,7 @@ export function selectMediaCandidate(
     generationSnapshotRef: candidate.generationSnapshotRef,
     inputFingerprint: candidate.inputFingerprint,
     legacyErrorReason: candidate.errorReason,
+    derivationKind: candidate.derivationKind,
   });
 
   if (input.expectedSelectedCandidateId !== undefined) {
@@ -891,6 +972,240 @@ export function recordMediaCandidate(db: MuvkaDb, input: RecordMediaCandidateInp
   selection.gate = selected.gate;
   selection.error = selected.error;
   return { ...row, selection };
+}
+
+/** 衍生候选的一条来源：主来源 / 蒙版 / 标记合成图 / 拼接片段。 */
+export interface DerivedCandidateSource {
+  role: MediaDerivationSourceRole;
+  /** 来源候选；mask / markup 必须为 null，base / segment 必须给出。 */
+  sourceCandidateId: string | null;
+  /** 实际使用字节的 data ref，冻结，之后父候选怎么变都以它为准。 */
+  sourceRef: string;
+}
+
+export interface RecordDerivedMediaCandidateInput {
+  projectId: string;
+  targetKind: TargetKind;
+  targetId: string;
+  mediaKind: MediaKind;
+  /** 产出字节的 data ref（已落盘）。 */
+  filePath: string;
+  derivation: { params: MediaDerivationParams; key: string };
+  /** 至少一条 base 或 segment；数组顺序即来源 ordinal。 */
+  sources: readonly DerivedCandidateSource[];
+  prompt?: string | null;
+  model?: string | null;
+  /** `parent_snapshot`：从唯一的 base 来源继承快照与指纹；`none`：不继承（宫格格子）。 */
+  snapshot: "parent_snapshot" | "none";
+  createdAt?: number;
+}
+
+export type RecordDerivedMediaCandidateError =
+  | "derivation_params_invalid"
+  | "derivation_source_invalid"
+  | "derivation_media_kind_mismatch";
+
+/**
+ * 登记一条由已有媒体加工出的候选（局部重绘、标记重绘、光影重生成、宫格格子、音频剪辑）。
+ *
+ * 一个事务内完成：先按 `(projectId, derivationKey)` 找已有行，命中直接 `reused`（任务续跑不重复登记，
+ * 此时即使父候选已被删也照样成功）；否则校验参数 schema 与来源，写候选行和有序来源行。
+ * 候选恒为 `succeeded` 且**从不自动选中**——选中必须走 `selectMediaCandidate` 过门。
+ * 来源候选已被删除时来源行照写、候选 id 悬空，读模型报 `sourceExists: false`；
+ * 来源候选属于别的项目、或还没成功，视为非法。可在外层事务内调用（保存点嵌套）。
+ */
+export function recordDerivedMediaCandidate(
+  db: MuvkaDb | DbTransaction,
+  input: RecordDerivedMediaCandidateInput,
+):
+  | { candidate: typeof mediaCandidates.$inferSelect; reused: boolean }
+  | { error: RecordDerivedMediaCandidateError } {
+  const findByKey = (tx: MediaCandidatesDb) =>
+    tx
+      .select()
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, input.projectId),
+          eq(mediaCandidates.derivationKey, input.derivation.key),
+        ),
+      )
+      .get();
+  return db.transaction((tx) => {
+    const existing = findByKey(tx);
+    if (existing) return { candidate: existing, reused: true };
+    const params = MediaDerivationParamsSchema.safeParse(input.derivation.params);
+    if (!params.success) return { error: "derivation_params_invalid" as const };
+
+    const carriesBytes = (source: DerivedCandidateSource) =>
+      source.role === "base" || source.role === "segment";
+    if (!input.sources.some(carriesBytes)) return { error: "derivation_source_invalid" as const };
+    for (const source of input.sources) {
+      if (carriesBytes(source) !== (source.sourceCandidateId !== null)) {
+        return { error: "derivation_source_invalid" as const };
+      }
+    }
+    const ids = input.sources.flatMap((source) =>
+      source.sourceCandidateId ? [source.sourceCandidateId] : [],
+    );
+    const found = new Map(
+      (ids.length === 0
+        ? []
+        : tx.select().from(mediaCandidates).where(inArray(mediaCandidates.id, ids)).all()
+      ).map((row) => [row.id, row]),
+    );
+    for (const id of ids) {
+      const row = found.get(id);
+      // 行不存在 = 父候选已被删，血缘仍由冻结的 sourceRef 描述，允许悬空
+      if (row && (row.projectId !== input.projectId || row.state !== "succeeded")) {
+        return { error: "derivation_source_invalid" as const };
+      }
+    }
+    for (const id of ids) {
+      const row = found.get(id);
+      if (row && row.mediaKind !== input.mediaKind) {
+        return { error: "derivation_media_kind_mismatch" as const };
+      }
+    }
+
+    let generationSnapshotRef: string | null = null;
+    let inputFingerprint: string | null = null;
+    if (input.snapshot === "parent_snapshot") {
+      const bases = input.sources.filter((source) => source.role === "base");
+      const baseId = bases.length === 1 ? bases[0]?.sourceCandidateId : null;
+      if (!baseId) return { error: "derivation_source_invalid" as const };
+      const parentRow = found.get(baseId);
+      // 不升不降：父候选没有快照（或父已删，无从继承）时子候选也没有
+      if (parentRow?.generationSnapshotRef?.trim()) {
+        generationSnapshotRef = parentRow.generationSnapshotRef;
+        inputFingerprint = parentRow.inputFingerprint;
+      }
+    }
+
+    const timestamp = input.createdAt ?? now();
+    const row = {
+      id: newId("mcd"),
+      projectId: input.projectId,
+      // 与 recordMediaCandidate 共用 scope 推导；事务客户端在运行期同样提供 select
+      scopeId: projectScopeIdForProject(tx as unknown as MuvkaDb, input.projectId),
+      targetKind: input.targetKind,
+      targetId: input.targetId,
+      mediaKind: input.mediaKind,
+      filePath: input.filePath,
+      state: "succeeded",
+      errorReason: null,
+      prompt: input.prompt ?? null,
+      model: input.model ?? null,
+      generationSnapshotRef,
+      inputFingerprint,
+      // 衍生字节由本地加工产出，没有供应商原生音轨
+      hasNativeAudio: false,
+      selected: false,
+      createdAt: timestamp,
+      selectedAt: null,
+      derivationKind: params.data.kind,
+      derivationParams: canonicalJsonStringify(params.data),
+      derivationKey: input.derivation.key,
+    };
+    try {
+      tx.insert(mediaCandidates).values(row).run();
+    } catch (error) {
+      // 另一个连接抢先登记了同一幂等键：唯一索引兜底，读回它的行
+      const raced = findByKey(tx);
+      if (raced) return { candidate: raced, reused: true };
+      throw error;
+    }
+    input.sources.forEach((source, ordinal) => {
+      tx.insert(mediaCandidateSources)
+        .values({
+          candidateId: row.id,
+          ordinal,
+          projectId: input.projectId,
+          role: source.role,
+          sourceCandidateId: source.sourceCandidateId,
+          sourceRef: source.sourceRef,
+          sourceSha256: mediaCandidateBodyHash({ filePath: source.sourceRef }),
+        })
+        .run();
+    });
+    return { candidate: row, reused: false };
+  });
+}
+
+/** 候选的血缘读模型：衍生方式与有序来源；来源候选是否仍存在。 */
+export interface CandidateDerivationView {
+  kind: MediaDerivationKind;
+  sources: Array<{
+    role: MediaDerivationSourceRole;
+    sourceCandidateId: string | null;
+    sourceExists: boolean;
+  }>;
+}
+
+/**
+ * 批量读候选血缘，供候选列表一次附带，不逐候选往返。只返回衍生候选（原生生成 / 上传的不在结果里）；
+ * 全部查询带 `projectId`。
+ */
+export function listCandidateDerivations(
+  db: MediaCandidatesDb,
+  projectId: string,
+  candidateIds: readonly string[],
+): Map<string, CandidateDerivationView> {
+  const result = new Map<string, CandidateDerivationView>();
+  if (candidateIds.length === 0) return result;
+  const derived = db
+    .select({ id: mediaCandidates.id, kind: mediaCandidates.derivationKind })
+    .from(mediaCandidates)
+    .where(
+      and(eq(mediaCandidates.projectId, projectId), inArray(mediaCandidates.id, [...candidateIds])),
+    )
+    .all()
+    .filter((row) => row.kind !== null);
+  if (derived.length === 0) return result;
+  const sources = db
+    .select()
+    .from(mediaCandidateSources)
+    .where(
+      and(
+        eq(mediaCandidateSources.projectId, projectId),
+        inArray(
+          mediaCandidateSources.candidateId,
+          derived.map((row) => row.id),
+        ),
+      ),
+    )
+    .orderBy(asc(mediaCandidateSources.candidateId), asc(mediaCandidateSources.ordinal))
+    .all();
+  const parentIds = [
+    ...new Set(
+      sources.flatMap((source) => (source.sourceCandidateId ? [source.sourceCandidateId] : [])),
+    ),
+  ];
+  const existing = new Set(
+    parentIds.length === 0
+      ? []
+      : db
+          .select({ id: mediaCandidates.id })
+          .from(mediaCandidates)
+          .where(
+            and(eq(mediaCandidates.projectId, projectId), inArray(mediaCandidates.id, parentIds)),
+          )
+          .all()
+          .map((row) => row.id),
+  );
+  for (const row of derived) {
+    result.set(row.id, {
+      kind: row.kind as MediaDerivationKind,
+      sources: sources
+        .filter((source) => source.candidateId === row.id)
+        .map((source) => ({
+          role: source.role as MediaDerivationSourceRole,
+          sourceCandidateId: source.sourceCandidateId,
+          sourceExists: source.sourceCandidateId ? existing.has(source.sourceCandidateId) : false,
+        })),
+    });
+  }
+  return result;
 }
 
 /**

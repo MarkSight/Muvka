@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 /**
  * 共享的 Agent 对话界面：读历史 → 用 AI SDK 数据流协议跑一轮，含推理块、工具步骤、审批卡、
  * 提案 diff、用量条与输入框。停靠面板与全页控制台渲染的是同一个组件。
@@ -28,23 +29,49 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { AgentProposalDiffCard } from "@/components/agent/AgentProposalDiffCard";
 import type { GenerationContextView } from "@/components/generationContextPanel";
 import { GenerationContextPanel } from "@/components/generationContextPanelUI";
+import { DictationButton } from "@/components/speech/DictationButton";
 import {
   AGENT_APPROVAL_DATA_PART_TYPE,
+  AGENT_PHASE_DATA_PART_TYPE,
+  AGENT_QUEUE_DATA_PART_TYPE,
+  AGENT_STEER_DATA_PART_TYPE,
   type AgentApprovalDataPart,
   type AgentApprovalUiData,
+  type AgentSteerUiData,
   approvalActionValue,
   normalizeAgentApprovalDataPart,
   toAgentApprovalDataPart,
 } from "@/lib/agentUiMessage";
 import { api } from "@/lib/api";
 import { beginActivity } from "@/lib/client/activity";
+import { insertTextAtCursor } from "@/lib/client/dictation";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
+import { useFeedback } from "@/lib/feedback/useFeedback";
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
-import type { ProjectChange } from "@muvka/shared";
+import {
+  type AssetMentionCatalogItem,
+  MAX_AGENT_ATTACHMENTS,
+  MAX_AGENT_ATTACHMENT_BYTES,
+  type ProjectChange,
+  canonicalizeAssetMentionTokens,
+} from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { AtSign, Loader2, Paperclip, RotateCcw, Square, Wrench, X } from "lucide-react";
+import {
+  AtSign,
+  CornerDownLeft,
+  GitBranch,
+  Loader2,
+  Paperclip,
+  Pencil,
+  RotateCcw,
+  Square,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModelPicker } from "../settings/ModelPicker";
 import { type PickerCatalogRow, catalogRowsToProviders } from "../settings/modelPickerState";
@@ -52,6 +79,7 @@ import {
   pickerValueToStoredTextModel,
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
+import { AgentQueueList } from "./AgentQueueList";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import {
@@ -62,11 +90,20 @@ import {
 } from "./agentComposerAssist";
 import { draftSync } from "./draftSync";
 import { chatErrorMessage, coerceChatError } from "./error";
-import { shouldApplyHistorySnapshot } from "./historyReconciliation";
+import { nextTurnReconnect, shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
 import { CHAT_STREAM_THROTTLE_MS, shouldShowThinkingStatus } from "./streamRendering";
 import { agentConversationSelectionKey } from "./useAgentConversations";
+import {
+  type AgentQueueSubmitMode,
+  type AgentTurnPhase,
+  agentQueueSubmitMode,
+  isTurnBusyError,
+  mergeRetrievedText,
+  normalizeTransportError,
+  useAgentQueue,
+} from "./useAgentQueue";
 
 /** 暴露给宿主的命令式句柄（例如控制台的快捷动作据此发消息）。 */
 export interface AgentConversationApi {
@@ -105,6 +142,10 @@ interface HistoryAttachment {
   name?: string;
   contentType?: string;
   url: string;
+  /** 文档类附件抽出的字数；服务端写入，旧转写行没有。 */
+  extractedChars?: number;
+  /** 抽出的文本是否因预算被截断。 */
+  truncated?: boolean;
 }
 
 /** 持久化转写里的一条消息——服务端保留 v4 的存储形状。 */
@@ -115,6 +156,22 @@ interface HistoryMessage {
   parts?: UIPartLike[];
   experimental_attachments?: HistoryAttachment[];
   annotations?: UsageAnnotation[];
+  /** 用户消息的来源：回合内注入的引导，或停止后退回的「未发送」原话。 */
+  origin?: "steer" | "not_sent";
+  /** 编辑重发 / 分支的可用性：`true` 或不可用原因；只有用户首条与每轮最后一条助手消息带。 */
+  actions?: MessageActions;
+}
+
+/** 消息动作的可用性：`true` 可用，字符串是服务端给出的不可用原因。 */
+interface MessageActions {
+  edit?: true | string;
+  branch?: true | string;
+}
+
+/** 随 `UIMessage.metadata` 带的转写附加信息。 */
+interface MessageMeta {
+  origin?: "steer" | "not_sent";
+  actions?: MessageActions;
 }
 
 /**
@@ -135,6 +192,13 @@ export function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
         url: att.url,
         mediaType: att.contentType ?? "application/octet-stream",
         ...(att.name ? { filename: att.name } : {}),
+        ...(att.extractedChars !== undefined
+          ? {
+              providerMetadata: {
+                muvka: { extractedChars: att.extractedChars, truncated: att.truncated === true },
+              },
+            }
+          : {}),
       });
     }
     const sourceParts: UIPartLike[] =
@@ -176,7 +240,15 @@ export function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
       id: m.id,
       role: m.role,
       parts: parts as UIMessage["parts"],
-      ...(m.annotations?.length ? { metadata: { usages: m.annotations } } : {}),
+      ...(m.annotations?.length || m.origin || m.actions
+        ? {
+            metadata: {
+              ...(m.annotations?.length ? { usages: m.annotations } : {}),
+              ...(m.origin ? { origin: m.origin } : {}),
+              ...(m.actions ? { actions: m.actions } : {}),
+            },
+          }
+        : {}),
     };
   });
 }
@@ -254,12 +326,15 @@ export function AgentConversation({
   sessionId,
   onReady,
   onProposal,
+  onSessionBranched,
 }: {
   projectId: string;
   context?: AgentSurfaceContext;
   sessionId?: string | null;
   onReady?: (api: AgentConversationApi) => void;
   onProposal?: (proposal: AgentTextProposal) => void;
+  /** 从某一轮分支出新对话成功后调用，宿主据此切到新会话；缺省时服务端已把新会话设为活跃。 */
+  onSessionBranched?: (sessionId: string) => void;
 }) {
   const { t } = useI18n();
   // 本地流状态提到这一层，是为了让外层历史查询在浏览器已经开着流时不再轮询。
@@ -270,7 +345,7 @@ export function AgentConversation({
     queryFn: () =>
       api<{
         sessionId: string;
-        activeTurn: { sessionId: string; startedAt: number } | null;
+        activeTurn: { sessionId: string; startedAt: number; phase?: AgentTurnPhase } | null;
         messages: HistoryMessage[];
         pendingQuestion: UserQuestionData["question"] | null;
         turn: AgentTurn | null;
@@ -328,11 +403,12 @@ export function AgentConversation({
       initialPendingQuestion={history.data?.pendingQuestion ?? null}
       initialTurn={history.data?.turn ?? null}
       historyRevision={history.data?.revision ?? 0}
-      remoteActive={!!history.data?.activeTurn}
+      remoteTurn={history.data?.activeTurn ?? null}
       onLocalStreamingChange={setLocalStreaming}
       context={context}
       onReady={onReady}
       onProposal={onProposal}
+      onSessionBranched={onSessionBranched}
     />
   );
 }
@@ -351,11 +427,12 @@ function ChatSession({
   initialPendingQuestion,
   initialTurn,
   historyRevision,
-  remoteActive,
+  remoteTurn,
   onLocalStreamingChange,
   context,
   onReady,
   onProposal,
+  onSessionBranched,
 }: {
   projectId: string;
   sessionId: string | null;
@@ -366,13 +443,14 @@ function ChatSession({
   initialTurn: AgentTurn | null;
   /** 服务端历史修订号；用来判断快照是否比本地这一轮新。 */
   historyRevision: number;
-  /** 服务端说这轮还在跑（可能是别的标签页发起的）。 */
-  remoteActive: boolean;
+  /** 服务端的活动轮次（别的标签页发起的，或队列续跑开的新一轮）；按 startedAt 判断是否换了一轮。 */
+  remoteTurn: { startedAt: number; phase?: AgentTurnPhase } | null;
   /** 告诉父级本地是否开着流，父级据此决定要不要轮询历史。 */
   onLocalStreamingChange?: (streaming: boolean) => void;
   context?: AgentSurfaceContext;
   onReady?: (api: AgentConversationApi) => void;
   onProposal?: (proposal: AgentTextProposal) => void;
+  onSessionBranched?: (sessionId: string) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -385,6 +463,17 @@ function ChatSession({
   const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
   const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
+  // 回合阶段（`data-agent_phase`）：压缩期间禁止新增排队；回合结束后清掉，以排队查询 / 历史为准。
+  const [livePhase, setLivePhase] = useState<AgentTurnPhase | null>(null);
+  // 直接发送撞上别处刚开的轮次（409）后的提示：文本已放回输入框，回车即入队。
+  const [busyHint, setBusyHint] = useState(false);
+  // 最近一次直接发送的原文；409 时据此撤回乐观消息，处理一次即清空。
+  const lastSentTextRef = useRef("");
+  const queueInvalidateRef = useRef<() => void>(() => {});
+  const sendFailureRef = useRef<(err: unknown) => boolean>(() => false);
+  const [branching, setBranching] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const feedback = useFeedback();
   // A3：最近的 data-sync 事件（含工具名），步骤块据此在对应工具旁贴「已更新 X」标记。
   // 只短期保留，过 TTL 就不展示，免得翻旧轮次时到处都是过期标记。
   const [recentSyncs, setRecentSyncs] = useState<RecentSyncEntry[]>([]);
@@ -526,6 +615,13 @@ function ChatSession({
 
   // v5 的 `useChat` 不再管输入框，输入状态放在这里（下面的草稿持久化让它跨导航留存）。
   const [input, setInput] = useState("");
+  // 提交前把输入框里的资产名规范化为 id（D-609）：目录与输入区同一个查询键，共用缓存；
+  // `pinnedMentions` 记下用户从候选里点选的 名称→id，同名资产才不会认错。
+  const mentionAssets = useQuery({
+    queryKey: ["assets", projectId],
+    queryFn: () => api<{ assets: AgentMentionAsset[] }>(`/api/projects/${projectId}/assets`),
+  });
+  const pinnedMentions = useRef(new Map<string, string>());
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
@@ -562,6 +658,15 @@ function ChatSession({
       } else if (dataPart.type === "data-user_question") {
         const question = questionFromData(dataPart.data);
         if (question) setPendingQuestion(question);
+      } else if (
+        dataPart.type === AGENT_QUEUE_DATA_PART_TYPE ||
+        dataPart.type === AGENT_STEER_DATA_PART_TYPE
+      ) {
+        // 引导被注入或排队被续跑取走：队列以服务端为准，重取即可。
+        queueInvalidateRef.current();
+      } else if (dataPart.type === AGENT_PHASE_DATA_PART_TYPE) {
+        const phase = (dataPart.data as { phase?: unknown } | null)?.phase;
+        if (phase === "running" || phase === "compressing") setLivePhase(phase);
       } else if (dataPart.type === "data-agent_recall") {
         setRecallNotice(recallNoticeFromData(dataPart.data));
       } else if (dataPart.type === "data-tool_error") {
@@ -591,14 +696,18 @@ function ChatSession({
     onFinish: () => {
       // 一轮结束：清掉本地错误，并让历史与会话列表重取（标题、用量、活跃指针都可能变了）。
       setSubmissionError(null);
+      // 续跑会在本流结束后立刻开新一轮：历史与队列一并重取，新的 activeTurn.startedAt 触发重连。
+      queueInvalidateRef.current();
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
       ]);
       queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
     },
     onError: (err) => {
+      // 撞上别处刚开的轮次：不算失败，撤回乐观消息并提示入队。
+      if (sendFailureRef.current(err)) return;
       // 失败也走同一个刷新：服务端可能已经把这一轮记成 failed 并写了转写。
-      setSubmissionError(coerceChatError(err));
+      setSubmissionError(coerceChatError(normalizeTransportError(err)));
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
       ]);
@@ -607,6 +716,34 @@ function ChatSession({
   });
 
   const localStreaming = status === "submitted" || status === "streaming";
+  const remoteActive = remoteTurn !== null;
+  const queue = useAgentQueue(projectId, sessionId, { remoteActive, localStreaming });
+  queueInvalidateRef.current = queue.invalidate;
+
+  /**
+   * 直接发送撞上别处刚开的轮次（409 `agent_turn_busy`）：撤回乐观插入的用户消息、把文本放回输入框、
+   * 立刻重取历史（界面随之进入流式 / 排队态）。不自动入队，避免把附件 / 提及悄悄丢掉。
+   * 返回是否已按「忙」处理；同一次发送只处理一次（传输层既可能 reject 也可能走 onError）。
+   */
+  sendFailureRef.current = (err: unknown) => {
+    if (!isTurnBusyError(err)) return false;
+    const text = lastSentTextRef.current;
+    if (!text) return true;
+    lastSentTextRef.current = "";
+    setMessages((prev) => (prev.at(-1)?.role === "user" ? prev.slice(0, -1) : prev));
+    setInput((current) => mergeRetrievedText(current, text));
+    setBusyHint(true);
+    localTurnStartedRevisionRef.current = null;
+    invalidatePageData([
+      { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+    ]);
+    return true;
+  };
+  /** 发送失败的统一出口：忙则按排队提示处理，其余落到提交错误。 */
+  const reportSendFailure = (err: unknown) => {
+    if (sendFailureRef.current(err)) return;
+    setSubmissionError(coerceChatError(normalizeTransportError(err)));
+  };
 
   // 一轮结束会先改 `useChat` 的状态，被失效的历史请求未必已经回来。只有服务端修订号比本地这轮
   // 更新（说明它已落库）时，才允许覆盖本地拼装的推理/工具/文本段。
@@ -660,6 +797,7 @@ function ChatSession({
       setRecallNotice(null);
       // 记下这轮开始时的修订号：服务端修订号超过它才说明这轮已落库，可以覆盖本地消息。
       localTurnStartedRevisionRef.current = historyRevision;
+      lastSentTextRef.current = text;
       setPendingQuestion(null);
       setInput("");
       sendMessageRef
@@ -677,26 +815,45 @@ function ChatSession({
         )
         .catch((err: unknown) => {
           // 这里必须自己兜：`ask` 是命令式入口，没有 onError 那条回调链。
-          setSubmissionError(coerceChatError(err));
+          sendFailureRef.current(err) ||
+            setSubmissionError(coerceChatError(normalizeTransportError(err)));
         });
     },
     [historyRevision, sessionId],
   );
   const streaming = localStreaming || remoteActive;
+  // 回合结束后阶段不再有意义：清掉本地推送的值，以排队查询 / 历史为准。
+  useEffect(() => {
+    if (!streaming) setLivePhase(null);
+  }, [streaming]);
+  const phase = livePhase ?? queue.phase ?? remoteTurn?.phase ?? null;
+  const submitMode = agentQueueSubmitMode({
+    streaming,
+    phase,
+    hasFiles: !!files?.length,
+    text: input,
+  });
   useEffect(() => {
     onReady?.({ ask, isStreaming: streaming });
   }, [onReady, ask, streaming]);
 
   // 接回一轮仍在服务端跑的任务（离开又回来，或别的标签页发起）。已落库的历史已经加载过，
   // 重连会从当前位置回放进行中的推理/工具/文本再接着收，既不丢已生成内容，也不用等下一次轮询快照。
-  const resumedRef = useRef(false);
+  // 按轮次标识（startedAt）判重：续跑会在同一会话连开新一轮，布尔标记认不出换了一轮。
+  const handledTurnRef = useRef<number | null>(null);
+  const remoteStartedAt = remoteTurn?.startedAt ?? null;
   useEffect(() => {
-    // 只尝试一次：重连失败不自动重试，交给用户或下一次历史轮询。
-    if (resumedRef.current || !remoteActive || localStreaming) return;
-    resumedRef.current = true;
+    const decision = nextTurnReconnect({
+      remoteStartedAt,
+      localStreaming,
+      handledStartedAt: handledTurnRef.current,
+    });
+    handledTurnRef.current = decision.handledStartedAt;
+    // 每个 startedAt 只尝试一次：重连失败不自动重试，交给用户或下一次历史轮询。
+    if (!decision.reconnect) return;
     setResuming(true);
     resumeStream();
-  }, [remoteActive, localStreaming, resumeStream]);
+  }, [remoteStartedAt, localStreaming, resumeStream]);
 
   // E1：一旦有数据块到达（状态转为 streaming）或这一轮结束，就撤掉「正在恢复」标记——
   // 「思考中」与「正在恢复会话」的区别只在首个数据块之前那段时间里有意义。
@@ -819,22 +976,163 @@ function ChatSession({
    */
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (streaming || modelMissing || (!input.trim() && !files?.length)) return;
+    if (streaming) {
+      // 流式期间只有纯文字能入队；附件 / 提及 / 压缩阶段按钮已禁用，回车同样不处理。
+      if (submitMode === "queue") void enqueueCurrent();
+      return;
+    }
+    if (modelMissing || (!input.trim() && !files?.length)) return;
+    sendCurrent();
+  }
+
+  /** 直接发送当前输入（含附件）；`sendMessage` 发后不管，失败统一走 `reportSendFailure`。 */
+  function sendCurrent() {
     setSubmissionError(null);
     setRecallNotice(null);
+    setBusyHint(false);
     localTurnStartedRevisionRef.current = historyRevision;
     setPendingQuestion(null);
     const pendingFiles = files;
     setFiles(undefined);
     if (fileRef.current) fileRef.current.value = "";
+    const text = canonicalizeAgentMentions(
+      input,
+      mentionAssets.data?.assets ?? [],
+      pinnedMentions.current,
+    );
+    lastSentTextRef.current = text;
     // 「文本活动」指示灯由 streaming 状态那个 effect 驱动，不在这里开关。
     sendMessage(
-      { text: input, ...(pendingFiles?.length ? { files: pendingFiles } : {}) },
+      { text, ...(pendingFiles?.length ? { files: pendingFiles } : {}) },
       { body: { model: model || undefined, effort: effort || undefined, context, sessionId } },
-    ).catch(() => {
-      /* 由 onError 统一呈现 */
-    });
+    ).catch(reportSendFailure);
     setInput("");
+    pinnedMentions.current = new Map();
+  }
+
+  /** 入队当前输入；服务端说已无活动轮次时（竞态）改为直接发送同一文本。 */
+  async function enqueueCurrent() {
+    setSubmissionError(null);
+    try {
+      const outcome = await queue.enqueue(
+        canonicalizeAgentMentions(input, mentionAssets.data?.assets ?? [], pinnedMentions.current),
+        { model: model || null, effort: effort || undefined, context },
+      );
+      if (outcome === "idle") {
+        sendCurrent();
+        return;
+      }
+      setBusyHint(false);
+      setInput("");
+      pinnedMentions.current = new Map();
+    } catch (err) {
+      setSubmissionError(coerceChatError(err));
+    }
+  }
+
+  /** 取回编辑：删掉队列条目并把原文放回输入框；条目已被取走时提示「已送达」。 */
+  async function editQueued(itemId: string) {
+    try {
+      const text = await queue.retrieve(itemId);
+      setInput((current) => mergeRetrievedText(current, text));
+    } catch (err) {
+      setSubmissionError(coerceChatError(err));
+    }
+  }
+
+  async function runQueueAction(action: () => Promise<unknown>) {
+    try {
+      await action();
+    } catch (err) {
+      setSubmissionError(coerceChatError(err));
+    }
+  }
+
+  /**
+   * 编辑重发：本地先截到该消息之前，再带 `editOf` 发送；该消息之后还有轮次时先确认
+   *（想保留后续对话请改用分支）。截断只作用于会话，项目状态不回退。
+   */
+  async function resendEdited(messageId: string, text: string): Promise<boolean> {
+    const index = messages.findIndex((message) => message.id === messageId);
+    if (index < 0 || !text.trim()) return false;
+    const laterTurn = messages.slice(index + 1).some((message) => {
+      const meta = message.metadata as MessageMeta | undefined;
+      return message.role === "user" && !meta?.origin && meta?.actions?.edit !== undefined;
+    });
+    if (
+      laterTurn &&
+      !(await confirm({
+        title: t.agentEditConfirmTitle,
+        message: t.agentEditConfirmBody,
+        confirmLabel: t.agentEditConfirmAction,
+      }))
+    ) {
+      return false;
+    }
+    setSubmissionError(null);
+    setRecallNotice(null);
+    setPendingQuestion(null);
+    localTurnStartedRevisionRef.current = historyRevision;
+    const sent = canonicalizeAgentMentions(
+      text,
+      mentionAssets.data?.assets ?? [],
+      new Map<string, string>(),
+    );
+    lastSentTextRef.current = sent;
+    setMessages(messages.slice(0, index));
+    sendMessage(
+      { text: sent },
+      {
+        body: {
+          model: model || undefined,
+          effort: effort || undefined,
+          context,
+          sessionId,
+          editOf: { messageId },
+        },
+      },
+    ).catch((err: unknown) => {
+      // 编辑点失效等失败：本地已截断，放行下一份服务端快照把会话还原。
+      localTurnStartedRevisionRef.current = null;
+      reportSendFailure(err);
+    });
+    return true;
+  }
+
+  /** 从某一轮的最后一条助手消息分支出新对话，成功后交给宿主切会话。 */
+  async function branchFrom(messageId: string) {
+    if (!sessionId || branching) return;
+    setBranching(true);
+    try {
+      const cached = queryClient.getQueryData<{ conversations: { id: string; title: string }[] }>([
+        "agent-conversations",
+        projectId,
+      ]);
+      const sourceTitle = cached?.conversations.find((c) => c.id === sessionId)?.title;
+      const title = sourceTitle
+        ? interpolateMessage(t.agentBranchTitle, { title: sourceTitle }).slice(0, 80)
+        : undefined;
+      const created = await api<{ sessionId: string }>(
+        `/api/projects/${projectId}/agent/conversations/${encodeURIComponent(sessionId)}/branch`,
+        { method: "POST", json: { throughMessageId: messageId, ...(title ? { title } : {}) } },
+      );
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
+      try {
+        feedback.notify({
+          tone: "success",
+          message: t.agentBranchCreated,
+          mergeKey: "agent-branch",
+        });
+      } catch {
+        /* 反馈栈未挂载时不打断分支流程 */
+      }
+      onSessionBranched?.(created.sessionId);
+    } catch (err) {
+      setSubmissionError(coerceChatError(err));
+    } finally {
+      setBranching(false);
+    }
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
@@ -910,6 +1208,13 @@ function ChatSession({
               projectId={projectId}
               onProposal={onProposal}
               onApprovalDecided={invalidateApprovalDecision}
+              messageActions={{
+                streaming,
+                branching,
+                onEditResend: resendEdited,
+                onBranch: (messageId) => void branchFrom(messageId),
+                onResendNotSent: (text) => setInput((current) => mergeRetrievedText(current, text)),
+              }}
               pin={
                 sessionId
                   ? {
@@ -985,10 +1290,23 @@ function ChatSession({
         files={files}
         setFiles={setFiles}
         fileRef={fileRef}
+        onPinMention={(name, id) => pinnedMentions.current.set(name, id)}
         usageStrip={<UsageStrip projectId={projectId} messages={messages} />}
         modelMissing={modelMissing}
         onStop={cancelAgentTurn}
         stopping={stopping}
+        submitMode={submitMode}
+        busyHint={busyHint}
+        queueList={
+          <AgentQueueList
+            items={queue.items}
+            turnActive={streaming}
+            onSteer={(id) => void runQueueAction(() => queue.steer(id))}
+            onEdit={(id) => void editQueued(id)}
+            onRemove={(id) => void runQueueAction(() => queue.retrieve(id))}
+            onSendNow={() => void runQueueAction(() => queue.dispatch())}
+          />
+        }
         modelPicker={
           <>
             <ModelPicker
@@ -1014,6 +1332,7 @@ function ChatSession({
           </>
         }
       />
+      {confirmDialog}
     </>
   );
 }
@@ -1216,6 +1535,7 @@ function MessageView({
   onProposal,
   onApprovalDecided,
   pin,
+  messageActions,
 }: {
   message: UIMessage;
   isLast: boolean;
@@ -1234,28 +1554,12 @@ function MessageView({
     onToggle: () => void;
     label: string;
   };
+  messageActions?: MessageActionHandlers;
 }) {
+  const meta = message.metadata as MessageMeta | undefined;
   if (message.role === "user") {
-    // 用户消息把所有文本段拼成一段展示；附件只用 url 前 64 字符当 key（url 很长且必须唯一）。
-    const text = message.parts
-      .filter((part): part is Extract<UIPart, { type: "text" }> => part.type === "text")
-      .map((part) => part.text)
-      .join("");
-    const files = message.parts.filter(
-      (part): part is Extract<UIPart, { type: "file" }> => part.type === "file",
-    );
     return (
-      <div className="ml-auto max-w-[85%] space-y-1">
-        <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-14 text-fg-heading">
-          {text}
-        </div>
-        {files.map((att) => (
-          <div key={att.url.slice(0, 64)} className="truncate text-right text-11 text-fg-subtle">
-            📎 {att.filename ?? att.mediaType}
-          </div>
-        ))}
-        <TranscriptPinButton pin={pin} />
-      </div>
+      <UserMessageView message={message} meta={meta} pin={pin} messageActions={messageActions} />
     );
   }
 
@@ -1276,7 +1580,8 @@ function MessageView({
     } else if (
       part.type === "reasoning" ||
       part.type === "text" ||
-      part.type === AGENT_APPROVAL_DATA_PART_TYPE
+      part.type === AGENT_APPROVAL_DATA_PART_TYPE ||
+      part.type === AGENT_STEER_DATA_PART_TYPE
     ) {
       groups.push({ kind: "part", part });
     }
@@ -1309,6 +1614,12 @@ function MessageView({
             />
           );
         }
+        if (group.part.type === AGENT_STEER_DATA_PART_TYPE) {
+          const items = (group.part as { data?: Partial<AgentSteerUiData> }).data?.items ?? [];
+          return items.map((item) => (
+            <UserBubble key={`steer-${message.id}-${item.id}`} text={item.text} chip="steer" />
+          ));
+        }
         if (group.part.type === AGENT_APPROVAL_DATA_PART_TYPE) {
           const approval = normalizeAgentApprovalDataPart(group.part);
           return approval ? (
@@ -1336,6 +1647,190 @@ function MessageView({
         );
       })}
       <TranscriptPinButton pin={pin} />
+      {messageActions && meta?.actions?.branch !== undefined && !live && (
+        <BranchAction
+          availability={meta.actions.branch}
+          pending={messageActions.branching}
+          onBranch={() => messageActions.onBranch(message.id)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 消息动作的宿主回调与状态。 */
+interface MessageActionHandlers {
+  /** 本地或远端有活动轮次；期间隐藏编辑重发。 */
+  streaming: boolean;
+  branching: boolean;
+  onEditResend: (messageId: string, text: string) => Promise<boolean>;
+  onBranch: (messageId: string) => void;
+  /** 「未发送」原话放回输入框。 */
+  onResendNotSent: (text: string) => void;
+}
+
+/** 不可用原因 → 提示文案；未知原因按「不支持」处理。 */
+function actionReasonText(reason: string, t: Dict): string {
+  if (reason === "compacted") return t.agentActionCompacted;
+  if (reason === "active_turn") return t.agentActionActiveTurn;
+  return t.agentActionUnanchored;
+}
+
+/** 用户气泡：普通消息、引导与未发送共用，标记 chip 区分来源。 */
+function UserBubble({
+  text,
+  chip,
+}: {
+  text: string;
+  chip?: "steer" | "not_sent";
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="ml-auto max-w-[85%] space-y-1">
+      <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-14 text-fg-heading">
+        {text}
+      </div>
+      {chip && (
+        <div className="flex justify-end">
+          <span className="chip bg-chip text-fg-subtle">
+            {chip === "steer" ? t.agentSteerTag : t.agentNotSentTag}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 「从这里分支」：每轮最后一条助手消息的动作；不可用时禁用并在提示里写原因。 */
+function BranchAction({
+  availability,
+  pending,
+  onBranch,
+}: {
+  availability: true | string;
+  pending: boolean;
+  onBranch: () => void;
+}) {
+  const { t } = useI18n();
+  const reason = availability === true ? null : actionReasonText(availability, t);
+  return (
+    <button
+      type="button"
+      className="btn-ghost btn-xs inline-flex items-center gap-1 text-fg-subtle"
+      title={reason ?? t.agentBranchFromHere}
+      aria-label={t.agentBranchFromHere}
+      disabled={reason !== null || pending}
+      onClick={onBranch}
+    >
+      <GitBranch size={12} />
+    </button>
+  );
+}
+
+/**
+ * 用户消息：正文、附件、钉，以及编辑重发（仅轮次首条、非流式）与「未发送」的重新编辑。
+ * 编辑态原位变成文本框，保存 = 调用宿主的发送；宿主返回 false（取消确认等）时留在编辑态。
+ */
+function UserMessageView({
+  message,
+  meta,
+  pin,
+  messageActions,
+}: {
+  message: UIMessage;
+  meta: MessageMeta | undefined;
+  pin?: { pending: boolean; disabled: boolean; onToggle: () => void; label: string };
+  messageActions?: MessageActionHandlers;
+}) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  // 用户消息把所有文本段拼成一段展示；附件只用 url 前 64 字符当 key（url 很长且必须唯一）。
+  const text = message.parts
+    .filter((part): part is Extract<UIPart, { type: "text" }> => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+  const files = message.parts.filter(
+    (part): part is Extract<UIPart, { type: "file" }> => part.type === "file",
+  );
+  const edit = meta?.actions?.edit;
+  const canEdit =
+    !!messageActions && !messageActions.streaming && edit !== undefined && !meta?.origin;
+  const editReason = edit === undefined || edit === true ? null : actionReasonText(edit, t);
+
+  if (editing) {
+    return (
+      <div className="ml-auto w-full max-w-[85%] space-y-1">
+        <textarea
+          className="input w-full resize-none text-14"
+          rows={3}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <div className="flex justify-end gap-1">
+          <button type="button" className="btn-ghost btn-xs" onClick={() => setEditing(false)}>
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs"
+            disabled={!draft.trim()}
+            onClick={() => {
+              void messageActions?.onEditResend(message.id, draft).then((sent) => {
+                if (sent) setEditing(false);
+              });
+            }}
+          >
+            {t.save}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ml-auto max-w-[85%] space-y-1">
+      <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-14 text-fg-heading">
+        {text}
+      </div>
+      {meta?.origin && (
+        <div className="flex items-center justify-end gap-1">
+          <span className="chip bg-chip text-fg-subtle">
+            {meta.origin === "steer" ? t.agentSteerTag : t.agentNotSentTag}
+          </span>
+          {meta.origin === "not_sent" && messageActions && (
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => messageActions.onResendNotSent(text)}
+            >
+              {t.agentNotSentResend}
+            </button>
+          )}
+        </div>
+      )}
+      {files.map((att) => (
+        <div key={att.url.slice(0, 64)} className="truncate text-right text-11 text-fg-subtle">
+          📎 {att.filename ?? att.mediaType}
+          <AttachmentExtractionChips part={att} />
+        </div>
+      ))}
+      <TranscriptPinButton pin={pin} />
+      {canEdit && (
+        <button
+          type="button"
+          className="btn-ghost btn-xs inline-flex items-center gap-1 text-fg-subtle"
+          title={editReason ?? t.agentEditMessage}
+          aria-label={t.agentEditMessage}
+          disabled={editReason !== null}
+          onClick={() => {
+            setDraft(text);
+            setEditing(true);
+          }}
+        >
+          <Pencil size={12} />
+        </button>
+      )}
     </div>
   );
 }
@@ -2098,12 +2593,90 @@ export function formatCost(usd: number): string {
   return usd >= 1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
 }
 
+/**
+ * 文档类附件的抽取结果 chip：字数，被截断时再加「已截断」。没有抽取记录（图片 / 音视频 / 旧转写）不渲染。
+ */
+function AttachmentExtractionChips({
+  part,
+}: {
+  part: { providerMetadata?: Record<string, Record<string, unknown>> };
+}) {
+  const { t } = useI18n();
+  const meta = part.providerMetadata?.muvka;
+  const chars = typeof meta?.extractedChars === "number" ? meta.extractedChars : null;
+  if (chars === null) return null;
+  return (
+    <>
+      <span className="chip ml-1 bg-chip text-fg-muted">
+        {interpolateMessage(t.agentAttachmentChars, { count: chars })}
+      </span>
+      {meta?.truncated === true && (
+        <span className="chip ml-1 bg-status-warning-soft text-status-warning-fg">
+          {t.agentAttachmentTruncated}
+        </span>
+      )}
+    </>
+  );
+}
+
 // ── 输入区：附件与 @ 提及 ───────────────────────────────────────────────────────────
 
-/** @ 提及的候选项：内置工作区名 + 本项目的章节标题与资产名。 */
+/** 文件选择器接受的类型：图片 / 音视频，加文本与文档（`.docx`、`.epub` 由服务端抽取文本）。 */
+export const AGENT_ATTACHMENT_ACCEPT =
+  "image/*,video/*,audio/*,.txt,.md,.markdown,.json,.pdf,.docx,.epub";
+
+/** 选择附件的校验结果；`too_large` 带上第一个超限文件名，供提示文案使用。 */
+export type AgentAttachmentCheck =
+  | { ok: true }
+  | { ok: false; reason: "too_large"; name: string }
+  | { ok: false; reason: "too_many" };
+
+/**
+ * 选择时即时校验附件：数量不得超过 `MAX_AGENT_ATTACHMENTS`，单个不得超过 `MAX_AGENT_ATTACHMENT_BYTES`
+ * （恰好等于上限放行）。与服务端同一份共享常量，超限在客户端就拒绝，避免整个请求体白传。
+ */
+export function checkAgentAttachments(
+  files: ArrayLike<{ name: string; size: number }>,
+): AgentAttachmentCheck {
+  if (files.length > MAX_AGENT_ATTACHMENTS) return { ok: false, reason: "too_many" };
+  for (const file of Array.from(files)) {
+    if (file.size > MAX_AGENT_ATTACHMENT_BYTES) {
+      return { ok: false, reason: "too_large", name: file.name };
+    }
+  }
+  return { ok: true };
+}
+
+/** 输入区用的资产目录项：基础资产与衍生资产同形，`id` 是存储用的 id。 */
+interface AgentMentionAsset {
+  id: string;
+  name: string;
+  type: string;
+}
+
+/**
+ * 把输入框里的资产 token 规范化为 id（D-609）：先看本次编辑插入时记下的 名称→id，其次目录里唯一同名；
+ * 重名且没点选过的 token 原样保留，不猜。章节 / 工作区 token 不受影响。
+ */
+export function canonicalizeAgentMentions(
+  text: string,
+  assets: readonly AgentMentionAsset[],
+  pinned: ReadonlyMap<string, string>,
+): string {
+  const catalog: AssetMentionCatalogItem[] = assets.map((asset) => ({
+    assetId: asset.id,
+    assetKind: "asset",
+    name: asset.name,
+    type: asset.type,
+  }));
+  return canonicalizeAssetMentionTokens(text, catalog, { pinned }).text;
+}
+
+/** @ 提及的候选项：内置工作区名 + 本项目的章节标题与资产名；资产候选带 id，插入时记入 pinned。 */
 interface MentionItem {
   kind: "chapter" | "workspace" | "asset";
   name: string;
+  id?: string;
 }
 
 /**
@@ -2124,9 +2697,13 @@ function ChatInput({
   files,
   setFiles,
   fileRef,
+  onPinMention,
   usageStrip,
   modelPicker,
   modelMissing,
+  submitMode,
+  busyHint,
+  queueList,
 }: {
   projectId: string;
   input: string;
@@ -2138,17 +2715,40 @@ function ChatInput({
   files: FileList | undefined;
   setFiles: (f: FileList | undefined) => void;
   fileRef: React.RefObject<HTMLInputElement | null>;
+  /** 资产候选被点选时记下 名称→id，父级提交前据此把名称换成 id。 */
+  onPinMention: (name: string, id: string) => void;
   usageStrip?: React.ReactNode;
   modelPicker?: React.ReactNode;
   /** 没有可用的文本模型：发送按钮禁用并给出原因。 */
   modelMissing?: boolean;
+  /** 提交按钮形态：流式期间纯文字变「加入排队」，附件 / 提及 / 压缩阶段禁用。 */
+  submitMode: AgentQueueSubmitMode;
+  /** 直接发送撞上别处刚开的轮次后的入队提示。 */
+  busyHint: boolean;
+  /** 输入框上方的排队列表。 */
+  queueList?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const formRef = useRef<HTMLFormElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  /** 语音输入结果插入光标处并把光标放到插入文本之后；textarea 失焦后 selectionStart 仍然保留。 */
+  function insertDictation(text: string) {
+    const element = textRef.current;
+    const at = element
+      ? [element.selectionStart, element.selectionEnd]
+      : [input.length, input.length];
+    const next = insertTextAtCursor(input, at[0] ?? input.length, at[1] ?? input.length, text);
+    setInput(next.value);
+    requestAnimationFrame(() => {
+      element?.focus();
+      element?.setSelectionRange(next.caret, next.caret);
+    });
+  }
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [slashCommands, setSlashCommands] = useState<ReturnType<typeof matchSlashCommand>>(null);
   const [composing, setComposing] = useState(false);
+  /** 选择附件时的即时校验提示；null 表示没有问题。 */
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const chapters = useQuery({
     queryKey: ["chapters", projectId],
@@ -2156,7 +2756,7 @@ function ChatInput({
   });
   const assets = useQuery({
     queryKey: ["assets", projectId],
-    queryFn: () => api<{ assets: { name: string }[] }>(`/api/projects/${projectId}/assets`),
+    queryFn: () => api<{ assets: AgentMentionAsset[] }>(`/api/projects/${projectId}/assets`),
   });
 
   const candidates: MentionItem[] = useMemo(
@@ -2172,7 +2772,11 @@ function ChatInput({
         "video_tracks",
       ].map((name) => ({ kind: "workspace" as const, name })),
       ...(chapters.data?.chapters ?? []).map((c) => ({ kind: "chapter" as const, name: c.title })),
-      ...(assets.data?.assets ?? []).map((a) => ({ kind: "asset" as const, name: a.name })),
+      ...(assets.data?.assets ?? []).map((a) => ({
+        kind: "asset" as const,
+        name: a.name,
+        id: a.id,
+      })),
     ],
     [chapters.data, assets.data],
   );
@@ -2218,10 +2822,40 @@ function ChatInput({
     const before = input.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at < 0) return;
-    const token = `@[${item.kind}:${item.name}] `;
+    // 资产插入名称（可读）并记 pinned，提交前由父级换成 id；名称含 `]` 会截断 token，直接用 id。
+    const nameUsable = !item.name.includes("]");
+    if (item.kind === "asset" && item.id && nameUsable) onPinMention(item.name, item.id);
+    const token = `@[${item.kind}:${item.kind === "asset" && item.id && !nameUsable ? item.id : item.name}] `;
     setInput(before.slice(0, at) + token + input.slice(caret));
     setMentionQuery(null);
     el?.focus();
+  }
+
+  /**
+   * 选择附件：先按共享上限校验，超限即时提示并清空选择器，不把文件放进附件条（也就不会随请求发出）。
+   */
+  function selectFiles(selected: FileList | null) {
+    if (!selected || selected.length === 0) {
+      setFiles(undefined);
+      setAttachmentError(null);
+      return;
+    }
+    const check = checkAgentAttachments(selected);
+    if (!check.ok) {
+      setAttachmentError(
+        check.reason === "too_many"
+          ? interpolateMessage(t.agentAttachmentTooMany, { max: MAX_AGENT_ATTACHMENTS })
+          : interpolateMessage(t.agentAttachmentTooLarge, {
+              name: check.name,
+              limitMb: MAX_AGENT_ATTACHMENT_BYTES / 1024 / 1024,
+            }),
+      );
+      setFiles(undefined);
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+    setAttachmentError(null);
+    setFiles(selected);
   }
 
   return (
@@ -2234,6 +2868,14 @@ function ChatInput({
       // panel's bottom-right corner.
       className="relative space-y-1.5 border-t border-line px-2 pt-2 pb-16"
     >
+      {queueList}
+      {submitMode === "compacting" && (
+        <p className="flex items-center gap-1.5 text-12 text-fg-muted" data-agent-queue-compacting>
+          <Loader2 size={14} className="animate-spin" />
+          {t.agentQueueCompacting}
+        </p>
+      )}
+      {busyHint && <p className="text-12 text-fg-muted">{t.agentTurnBusyQueueHint}</p>}
       {matches.length > 0 && (
         <div className="panel-popover absolute bottom-full left-2 right-2 z-menu mb-1 overflow-hidden p-0">
           <p className="px-2 pt-1 text-10 uppercase tracking-wide text-fg-subtle">
@@ -2253,6 +2895,11 @@ function ChatInput({
         </div>
       )}
 
+      {attachmentError && (
+        <p role="alert" className="text-11 text-status-danger-fg">
+          {attachmentError}
+        </p>
+      )}
       {files && files.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {Array.from(files).map((file) => (
@@ -2324,9 +2971,9 @@ function ChatInput({
           ref={fileRef}
           type="file"
           multiple
-          accept="image/*,video/*,audio/*,.txt,.md,.pdf,.json"
+          accept={AGENT_ATTACHMENT_ACCEPT}
           className="hidden"
-          onChange={(e) => setFiles(e.target.files ?? undefined)}
+          onChange={(e) => selectFiles(e.target.files)}
         />
         {/* 回形针按钮只是触发上面那个隐藏的文件输入。 */}
         <button
@@ -2352,6 +2999,8 @@ function ChatInput({
         >
           <AtSign size={14} />
         </button>
+        {/* 语音输入：识别文本插到光标处（选区则替换），不自动发送。 */}
+        <DictationButton projectId={projectId} onText={insertDictation} />
         {/* 这一段的顺序（用量条 → 模型/强度 → 发送/停止）被 `AgentConversationLayout.test.tsx`
             按源码顺序锁定，插槽必须在按钮之前，否则窄屏下按钮会被挤掉。 */}
         {usageStrip && <div className="min-w-0 flex-1 overflow-hidden">{usageStrip}</div>}
@@ -2361,14 +3010,25 @@ function ChatInput({
           </div>
         )}
         {streaming ? (
-          <button
-            type="button"
-            className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
-            onClick={onStop}
-            disabled={stopping}
-          >
-            <Square size={12} /> {stopping ? t.stopping : t.stop}
-          </button>
+          <>
+            <button
+              type="submit"
+              className="btn-ghost shrink-0 p-1.5"
+              aria-label={t.agentQueueSubmit}
+              title={submitMode === "text_only" ? t.agentQueueTextOnly : t.agentQueueSubmit}
+              disabled={submitMode !== "queue"}
+            >
+              <CornerDownLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+              onClick={onStop}
+              disabled={stopping}
+            >
+              <Square size={12} /> {stopping ? t.stopping : t.stop}
+            </button>
+          </>
         ) : (
           <button
             type="submit"

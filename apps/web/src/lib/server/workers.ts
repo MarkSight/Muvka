@@ -71,6 +71,8 @@ import {
   productionOperations,
   projects,
   type providerConfigs,
+  referenceBreakdowns,
+  resolveDataPath,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyBible,
@@ -125,11 +127,13 @@ import type {
   VideoJobParams,
 } from "@muvka/providers";
 import {
+  AppliedModelParameterSchema,
   AssetFeatureCardSchema,
   type AssetMentionCatalogItem,
   AssetStructuredSchema,
   type AssetVisualSourceRef,
   AssetVisualSpecSchema,
+  BreakdownDialogueSchema,
   type CapabilityProfile,
   ChapterEventSchema,
   ChapterOutlineItemSchema,
@@ -156,6 +160,7 @@ import {
   VideoDescSchema,
   type VideoPromptFormat,
   type VoiceProfileQa,
+  computeSnapshotCanonicalHash,
   newId,
   now,
   readAssetVisualSpec,
@@ -172,7 +177,9 @@ import {
   assembleAssetExtractionSources,
 } from "./assetExtractionSources";
 import type { AssetGenerationPlan } from "./assetGenerationPolicy";
+import { assetMentionCatalog } from "./assetMentionCatalog";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
+import { runAudioCandidateEdit } from "./audioEditWorker";
 import { auditOwner } from "./audit/auditOwner";
 import {
   comfyProvidedReferenceImages,
@@ -243,6 +250,10 @@ import {
   completeProductionOperation,
   recordProductionOperationReceipt,
 } from "./dataObjects/productionRunCommands";
+import {
+  recordTranscriptChunk,
+  setBreakdownDialogue,
+} from "./dataObjects/referenceBreakdownCommands";
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
 import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
 import {
@@ -280,6 +291,8 @@ import {
   generationStream,
   generationStreamKey,
 } from "./generationStream";
+import { runImageGridSplit } from "./imageGridSplitWorker";
+import { type ImageRefinementDeps, runImageRefinement } from "./imageRefinementWorker";
 import {
   imageTaskFailure,
   imageTaskRetryBlock,
@@ -294,6 +307,7 @@ import {
   resolveMediaCandidateGateEvidence,
   selectMediaCandidate,
 } from "./mediaCandidates";
+import { runMediaCompatPreview } from "./mediaCompat";
 import { matchesDeclaredMediaType } from "./mediaSignature";
 import {
   buildChapterLengthInstruction,
@@ -334,6 +348,7 @@ import {
   createProductionWorkerServices,
   parseProductionSnapshot,
 } from "./productionWorkerServices";
+import { runProjectArchiveImport } from "./projectArchive/importArchive";
 import { ensureProjectProductionMediaVersions } from "./projectMediaSync";
 import {
   decodePerShotPromptDocument,
@@ -361,6 +376,9 @@ import {
   resolveProviderConfigForOwner,
 } from "./providerConfigResolution";
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
+import { runProviderTrial } from "./providerTrialWorker";
+import { createBreakdownShotAnalyzer } from "./referenceBreakdownVision";
+import { type ReferenceBreakdownDeps, runReferenceBreakdown } from "./referenceBreakdownWorker";
 import { ResourceBudgetError } from "./resourceBudget";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
@@ -373,6 +391,11 @@ import { resolveRosterGender } from "./shotRoster";
 import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
 import { skillSource } from "./skills";
 import { type RecipeInstallerDeps, installBuiltinRecipes } from "./soundLibrary/recipeInstaller";
+import {
+  type SpeechTranscriptionDeps,
+  type SpeechTranscriptionStore,
+  runSpeechTranscription,
+} from "./speechTranscriptionWorker";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
@@ -538,6 +561,36 @@ export function registerWorkers(db: MuvkaDb, taskCenter: TaskCenter): void {
   );
   registerAuditedWorker(taskCenter, "image_flow_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "image_flow", signal, () => controls.releaseSchedulingSlot()),
+  );
+  registerAuditedWorker(taskCenter, "image_refinement", (task, signal, controls) =>
+    runImageRefinement(
+      db,
+      task,
+      signal,
+      () => controls.releaseSchedulingSlot(),
+      imageRefinementDeps(db, task, signal),
+    ),
+  );
+  registerAuditedWorker(taskCenter, "image_grid_split", (task, signal) =>
+    runImageGridSplit(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "reference_breakdown", (task, signal) =>
+    runReferenceBreakdown(db, task, signal, referenceBreakdownDeps(db, taskCenter, task)),
+  );
+  registerAuditedWorker(taskCenter, "speech_transcription", (task, signal) =>
+    runSpeechTranscription(task, signal, speechTranscriptionDeps(db, task)),
+  );
+  registerAuditedWorker(taskCenter, "audio_candidate_edit", (task, signal) =>
+    runAudioCandidateEdit(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "provider_trial", (task, signal) =>
+    runProviderTrial(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "project_archive_import", (task, signal) =>
+    runProjectArchiveImport(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "media_compat_preview", (task, signal) =>
+    runMediaCompatPreview(db, task, signal),
   );
   registerAuditedWorker(taskCenter, "video_generation", (task, signal, controls) =>
     runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
@@ -3227,7 +3280,7 @@ const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 export function resolveJobProvider(
   db: MuvkaDb,
   projectId: string,
-  kind: "image" | "video" | "tts",
+  kind: "image" | "video" | "tts" | "transcription",
   modelRef?: string | null,
 ): ResolvedJobProvider {
   return resolveJobProviderForOwner(db, resolveOwnerIdForProject(db, projectId), kind, modelRef);
@@ -3240,7 +3293,7 @@ export function resolveJobProvider(
 export function resolveJobProviderForOwner(
   db: MuvkaDb,
   ownerId: string | null,
-  kind: "image" | "video" | "tts",
+  kind: "image" | "video" | "tts" | "transcription",
   modelRef?: string | null,
 ): ResolvedJobProvider {
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) =>
@@ -3925,6 +3978,53 @@ async function inlineVendorVideoParams(params: VideoJobParams): Promise<VideoJob
   };
 }
 
+/** 冻结模型参数不可用于本次请求：重跑只会得到同样结果，所以永不重试。 */
+class VideoModelParameterError extends Error {
+  readonly retry = { retry: false as const };
+
+  constructor(readonly code: "model_parameter_invalid" | "model_parameter_condition_unmet") {
+    super(code);
+    this.name = "VideoModelParameterError";
+  }
+}
+
+/** 读任务 payload 里制作页冻结的参数；形状非法属永久失败，空列表与缺省等价。 */
+function readTaskModelParameters(task: TaskRow) {
+  const raw = (task.payload as { modelParameters?: unknown } | null)?.modelParameters;
+  if (raw === undefined) return [];
+  const parsed = AppliedModelParameterSchema.array().max(16).safeParse(raw);
+  if (!parsed.success) throw new VideoModelParameterError("model_parameter_invalid");
+  return parsed.data;
+}
+
+/**
+ * 把冻结参数写进编译快照并重算身份哈希，使参数进入候选的 `generationSnapshotRef` 与派发。
+ * 编译出无原生音轨、而参数声明 `appliesWhen: "native_audio"` 时直接失败，不静默丢弃。
+ */
+function withFrozenModelParameters(
+  compiled: CompiledRequest,
+  applied: ReturnType<typeof readTaskModelParameters>,
+  model: Extract<ModelDef, { kind: "video" }>,
+): CompiledRequest {
+  if (applied.length === 0) return compiled;
+  if (!compiled.snapshot.parameters.generateAudio) {
+    const nativeAudioWireKeys = new Set(
+      (model.parameters ?? [])
+        .filter((spec) => spec.appliesWhen === "native_audio")
+        .map((spec) => spec.wireKey),
+    );
+    if (applied.some((parameter) => nativeAudioWireKeys.has(parameter.wireKey))) {
+      throw new VideoModelParameterError("model_parameter_condition_unmet");
+    }
+  }
+  const snapshot = {
+    ...compiled.snapshot,
+    parameters: { ...compiled.snapshot.parameters, modelParameters: [...applied] },
+  };
+  snapshot.canonicalHash = computeSnapshotCanonicalHash(snapshot);
+  return { ...compiled, snapshot };
+}
+
 /**
  * 走厂商 transport 提交已编译的视频请求：用编译快照里的参数映射出厂商 params，
  * 内联素材后交给 `runVendorVideoJob`。transport 不是厂商视频 transport 时直接抛错——
@@ -3950,6 +4050,9 @@ async function dispatchCompiledVendorVideo(
       resolution: snapshot.parameters.resolution ?? DEFAULT_RESOLUTION,
       aspect: snapshot.parameters.aspectRatio ?? DEFAULT_VIDEO_RATIO,
       generateAudio: snapshot.parameters.generateAudio,
+      ...(snapshot.parameters.modelParameters?.length
+        ? { modelParameters: snapshot.parameters.modelParameters }
+        : {}),
     },
   } satisfies CompiledVideoJobInput);
   const inlinedParams = await inlineVendorVideoParams(params);
@@ -4628,10 +4731,206 @@ function carrierPlanFailureReason(failure: ContinuityCarrierPlanFailure): string
 }
 
 /**
+ * 拉片 worker 的外部能力：识别模型解析与识别任务创建（`worker_internal` 入口）、视觉分析器工厂。
+ * 按任务构造，分析器的用量记到本任务的项目；识别 / 视觉模型都由项目当前配置决定，缺失即不可用。
+ */
+function referenceBreakdownDeps(
+  db: MuvkaDb,
+  taskCenter: TaskCenter,
+  task: TaskRow,
+): ReferenceBreakdownDeps {
+  return {
+    transcription: {
+      resolve: (_db, projectId) => {
+        try {
+          const resolved = resolveJobProvider(db, projectId, "transcription", null);
+          const model = resolved.def.models.find(
+            (candidate) =>
+              candidate.kind === "transcription" && candidate.modelName === resolved.modelName,
+          );
+          if (model?.kind !== "transcription") return null;
+          return {
+            modelRef: `${resolved.def.id}::${resolved.modelName}`,
+            responseShape: model.responseShape,
+          };
+        } catch {
+          return null;
+        }
+      },
+      createTask: ({ projectId, breakdownId, modelRef }) => {
+        assertTaskEntrypoint("speech_transcription", "worker_internal");
+        const created = taskCenter.createOrReuseActive({
+          projectId,
+          type: "speech_transcription",
+          relatedObject: { kind: "reference_breakdown", id: breakdownId },
+          model: modelRef,
+          description: "Dialogue recognition",
+          payload: { desc: { key: "speech_transcription", params: {} } },
+        });
+        return { id: created.task.id };
+      },
+    },
+    vision: {
+      createAnalyzer: ({ modelName, providerId, signal }) =>
+        createBreakdownShotAnalyzer({
+          model: `${providerId}::${modelName}`,
+          call: (request) =>
+            buildRecordingLlmClient(db, task.projectId, `task:${task.type}`).call(request),
+          abortSignal: signal,
+        }),
+    },
+  };
+}
+
+/**
+ * 识别 worker 的外部能力：识别 provider 按任务冻结的模型 ref 解析；块 checkpoint 经拉片命令写库。
+ * `projectId` 隔离取自任务行；台词不再 `pending` 或 taskId 不一致一律视为被取代（`task_superseded`）。
+ */
+function speechTranscriptionDeps(db: MuvkaDb, task: TaskRow): SpeechTranscriptionDeps {
+  const projectId = task.projectId;
+  const store: SpeechTranscriptionStore = {
+    load: (breakdownId) => {
+      const row = db
+        .select()
+        .from(referenceBreakdowns)
+        .where(
+          and(
+            eq(referenceBreakdowns.id, breakdownId),
+            eq(referenceBreakdowns.projectId, projectId),
+          ),
+        )
+        .get();
+      if (!row) return null;
+      const dialogue = BreakdownDialogueSchema.safeParse(row.dialogue);
+      if (!dialogue.success || dialogue.data.state !== "pending") return null;
+      const version = db
+        .select({ dataRef: mediaAssetVersions.dataRef })
+        .from(mediaAssetVersions)
+        .where(eq(mediaAssetVersions.id, row.sourceMediaVersionId))
+        .get();
+      if (!version) return null;
+      const workDir = resolveDataPath(`storage/intermediate/breakdowns/${breakdownId}/speech`);
+      mkdirSync(workDir, { recursive: true });
+      return {
+        sourcePath: resolveDataPath(version.dataRef),
+        workDir,
+        chunks: dialogue.data.chunks,
+      };
+    },
+    recordChunk: (breakdownId, taskId, chunk) => {
+      const result = recordTranscriptChunk(db, {
+        projectId,
+        breakdownId,
+        expectedTranscriptTaskId: taskId,
+        chunk,
+      });
+      if (result.ok) return { ok: true };
+      const code = (result as { details?: { code?: string } }).details?.code;
+      if (code === "task_superseded" || code === "breakdown_not_found") {
+        return { ok: false, code: "task_superseded" };
+      }
+      throw new Error(code ?? "transcript_chunk_write_failed");
+    },
+    attach: (breakdownId, taskId, info) => {
+      const row = db
+        .select({ dialogue: referenceBreakdowns.dialogue })
+        .from(referenceBreakdowns)
+        .where(
+          and(
+            eq(referenceBreakdowns.id, breakdownId),
+            eq(referenceBreakdowns.projectId, projectId),
+          ),
+        )
+        .get();
+      const dialogue = BreakdownDialogueSchema.safeParse(row?.dialogue);
+      if (
+        !dialogue.success ||
+        dialogue.data.state !== "pending" ||
+        dialogue.data.taskId !== taskId
+      ) {
+        return { ok: false, code: "task_superseded" };
+      }
+      const written = setBreakdownDialogue(db, {
+        projectId,
+        breakdownId,
+        dialogue: {
+          state: "recognized",
+          providerName: info.providerName,
+          modelName: info.modelName,
+          chunks: dialogue.data.chunks,
+        },
+      });
+      if (!written.ok) throw new Error("transcript_attach_failed");
+      return { ok: true };
+    },
+  };
+  return {
+    store,
+    resolveProvider: (modelRef) => resolveJobProvider(db, projectId, "transcription", modelRef),
+  };
+}
+
+/**
+ * 精修 worker 的外部能力：provider 解析、计费派发与连续性评估都复用本模块的私有实现，
+ * 精修模块自身不反向 import `workers.ts`。按任务构造，派发时沿用同一次解析出的 provider。
+ */
+function imageRefinementDeps(
+  db: MuvkaDb,
+  task: TaskRow,
+  signal: AbortSignal | undefined,
+): ImageRefinementDeps {
+  let resolved: ResolvedJobProvider | undefined;
+  return {
+    resolveProvider: (model) => {
+      resolved = resolveJobProvider(db, task.projectId, "image", model);
+      const def = resolved.def.models.find(
+        (candidate): candidate is Extract<ModelDef, { kind: "image" }> =>
+          candidate.kind === "image" && candidate.modelName === resolved?.modelName,
+      );
+      if (!def)
+        throw new Error(`Image model ${resolved.modelName} not found on ${resolved.def.id}`);
+      return {
+        providerId: resolved.def.id,
+        modelName: resolved.modelName,
+        referenceLimit: declaredImageReferenceLimit(def),
+        releasesSlotAfterSubmit: shouldReleaseSchedulingSlotAfterProviderSubmission(
+          resolved.def.id,
+        ),
+      };
+    },
+    dispatch: async (input) => {
+      if (!resolved) throw new Error("image_refinement_provider_unresolved");
+      const active = resolved;
+      return billedMediaDispatch(
+        db,
+        task,
+        active,
+        "image",
+        { requestRef: input.requestRef, maxUnits: 1, actualUnits: () => 1 },
+        () =>
+          dispatchJob(db, active, "image", input.intent, input.signal ?? signal, input.onAccepted),
+      );
+    },
+    assessCandidate: async (input) => {
+      await assessGeneratedCandidate(db, {
+        projectId: task.projectId,
+        candidateKind: "media_candidate",
+        candidateId: input.candidateId,
+        mediaKind: "image",
+        mediaPath: input.mediaPath,
+        generationSnapshotRef: input.generationSnapshotRef,
+        inputFingerprint: input.inputFingerprint,
+        subjects: [],
+        wiring: undefined,
+      });
+    },
+  };
+}
+
+/**
  * 一个 worker 驱动四类图片目标——作业相同，只是状态行不同。
  *
- * 输入：`relatedObject` 指目标对象；payload 的 `instruction` 把这次生成变成图生图改写，
- * `promptMode: "regenerate"` 则先走标准服务重写提示词再 dispatch。
+ * 输入：`relatedObject` 指目标对象；payload 的 `promptMode: "regenerate"` 先走标准服务重写提示词再 dispatch。
  * 幂等与重试：`requestRef` 为 `image:${task.id}`，同一次任务的重试不会重复计费；失败把目标置
  * failed 并写一条失败 candidate，取消把目标 reset 回 idle（`target.setState("idle")`）后原样抛出。
  * 选择：带冻结快照的候选先记为未验证，评估通过（或首个图仍在 provisional 期）才选中；
@@ -4687,10 +4986,6 @@ export async function runImageGeneration(
     }
   }
 
-  // 编辑指令把这次生成变成 image-to-image 改写：当前结果作为首张参考，指令折进提示词，
-  // 已存的 prompt 保持不变。
-  const instruction =
-    typeof task.payload.instruction === "string" ? task.payload.instruction.trim() : "";
   let prompt = "";
   let snapshotRef: string | null = null;
   let inputFingerprint: string | null = null;
@@ -4701,7 +4996,6 @@ export async function runImageGeneration(
       projectId: task.projectId,
       targetKind,
       targetId: id,
-      instruction,
       ...(task.payload.assetGenerationPlan
         ? { generationPlan: task.payload.assetGenerationPlan as AssetGenerationPlan }
         : {}),
@@ -5044,31 +5338,6 @@ function imageTarget(
   }
 }
 
-/** 视频提示词与参考素材共用的分镜资产目录：基础资产 + 衍生资产（衍生项的 type 继承基础资产）。 */
-function assetMentionCatalog(db: MuvkaDb, projectId: string): AssetMentionCatalogItem[] {
-  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
-  const baseById = new Map(base.map((row) => [row.id, row]));
-  const derived = db
-    .select()
-    .from(derivedAssets)
-    .where(eq(derivedAssets.projectId, projectId))
-    .all();
-  return [
-    ...base.map((row) => ({
-      assetId: row.id,
-      assetKind: "asset" as const,
-      name: row.name,
-      type: row.type,
-    })),
-    ...derived.map((row) => ({
-      assetId: row.id,
-      assetKind: "derived_asset" as const,
-      name: row.name,
-      type: baseById.get(row.baseAssetId)?.type ?? "character",
-    })),
-  ];
-}
-
 /** 汇总一个分镜挂接的资产引用与可作为参考图的本地路径。产出 `refs`（引用清单，含未出图的项）
  * 与 `material`（只含有可用图片路径的项，`label` 是资产名，供提示词里区分主体）。 */
 function storyboardReferenceMaterial(
@@ -5362,6 +5631,7 @@ export async function runVideoGeneration(
   ]
     .filter(Boolean)
     .join(", ");
+  const frozenModelParameters = readTaskModelParameters(task);
   const compiledShots = pendingShots.map((shot) => {
     const compiled = compileProductionRequest({
       planRef: { planId: continuity.value.manifest.manifestId, revision: 0 },
@@ -5381,6 +5651,11 @@ export async function runVideoGeneration(
       },
     });
     if (!compiled.ok) throw new Error(`${compiled.code}:${compiled.message}`);
+    compiled.value = withFrozenModelParameters(
+      compiled.value,
+      frozenModelParameters,
+      selectedVideoModel,
+    );
     const snapshotRef = JSON.stringify(compiled.value.snapshot);
     const inputFingerprint = videoTrackInputFingerprint({
       prompt: compiled.value.prompt,

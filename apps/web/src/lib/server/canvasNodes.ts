@@ -15,7 +15,7 @@
  * 边界：不鉴权、不查配额、不入队任务；鉴权由路由的 `requireProject` 负责，提示词自动生成
  * 在事务提交后由调用方执行。
  */
-import type { MuvkaDb } from "@muvka/db";
+import type { DbTransaction, MuvkaDb } from "@muvka/db";
 import {
   assets,
   derivedAssets,
@@ -25,7 +25,15 @@ import {
   storyboards,
   videoTracks,
 } from "@muvka/db";
-import { newId, now } from "@muvka/shared";
+import {
+  CANVAS_NOTES_MAX,
+  CANVAS_NOTE_TEXT_MAX,
+  type CanvasNote,
+  CanvasNotesSchema,
+  canvasNotePositionKey,
+  newId,
+  now,
+} from "@muvka/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { deriveAsset } from "./dataObjects/assetCommands";
 import { createStoryboard, linkStoryboardAsset } from "./dataObjects/storyboardCommands";
@@ -279,48 +287,223 @@ export function createConnectedCanvasNode(db: MuvkaDb, input: ConnectedCanvasNod
     }
 
     // 位置与业务行同事务落库：这一步失败会把节点一起回滚，画布不会读到没有位置的节点。
-    const workspace = tx
-      .select()
-      .from(episodeProductionWorkspaces)
-      .where(
-        and(
-          eq(episodeProductionWorkspaces.projectId, input.projectId),
-          eq(episodeProductionWorkspaces.scriptEpisodeId, input.episodeId),
-          // 只有无限画布工作区承载节点位置，其他 kind 的工作区不参与。
-          eq(episodeProductionWorkspaces.kind, "infinite_canvas"),
-        ),
-      )
-      .get();
-    // structured 允许为空；positions 不是对象（旧数据形状）时按空表处理，不抛错。
-    const structured = workspace?.structured ?? {};
-    const positions =
-      structured.positions && typeof structured.positions === "object"
-        ? (structured.positions as Record<string, { x: number; y: number }>)
-        : {};
-    const nextStructured = {
-      ...structured,
-      positions: { ...positions, ...createdPositions },
-    };
-    // 有工作区行就合并 positions，没有就新建一行；两种路径都不动其他节点。
-    if (workspace) {
-      tx.update(episodeProductionWorkspaces)
-        .set({ structured: nextStructured, updatedAt: timestamp })
-        .where(eq(episodeProductionWorkspaces.id, workspace.id))
-        .run();
-    } else {
-      tx.insert(episodeProductionWorkspaces)
-        .values({
-          id: newId("epw"),
-          projectId: input.projectId,
-          scriptEpisodeId: input.episodeId,
-          kind: "infinite_canvas",
-          content: "",
-          structured: nextStructured,
-          updatedAt: timestamp,
-        })
-        .run();
-    }
+    mergeCanvasPositions(tx, {
+      projectId: input.projectId,
+      episodeId: input.episodeId,
+      positions: createdPositions,
+    });
 
     return { nodeId, nodeKind, positions: createdPositions };
+  });
+}
+
+type LayoutStructured = Record<string, unknown>;
+type Position = { x: number; y: number };
+
+/**
+ * 读出分集画布布局行，交给 `update` 改 `structured` 后写回；没有布局行就新建一行。
+ * 必须在调用方的事务内执行：位置、备注与业务行要么一起落库、要么一起回滚。
+ * 只改 `update` 返回的内容，其余键（视口、未知键）原样保留。
+ */
+function updateCanvasLayout(
+  tx: DbTransaction,
+  scope: { projectId: string; episodeId: string },
+  update: (structured: LayoutStructured) => LayoutStructured,
+): void {
+  const timestamp = now();
+  const workspace = tx
+    .select()
+    .from(episodeProductionWorkspaces)
+    .where(
+      and(
+        eq(episodeProductionWorkspaces.projectId, scope.projectId),
+        eq(episodeProductionWorkspaces.scriptEpisodeId, scope.episodeId),
+        // 只有无限画布工作区承载节点位置与备注，其他 kind 的工作区不参与。
+        eq(episodeProductionWorkspaces.kind, "infinite_canvas"),
+      ),
+    )
+    .get();
+  // structured 允许为空；旧数据形状不对时由各调用方的更新函数按空处理，不抛错。
+  const next = update({ ...(workspace?.structured ?? {}) });
+  if (workspace) {
+    tx.update(episodeProductionWorkspaces)
+      .set({ structured: next, updatedAt: timestamp })
+      .where(eq(episodeProductionWorkspaces.id, workspace.id))
+      .run();
+  } else {
+    tx.insert(episodeProductionWorkspaces)
+      .values({
+        id: newId("epw"),
+        projectId: scope.projectId,
+        scriptEpisodeId: scope.episodeId,
+        kind: "infinite_canvas",
+        content: "",
+        structured: next,
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+}
+
+/** `structured.positions` 不是对象（旧数据形状）时按空表处理。 */
+function positionsOf(structured: LayoutStructured): Record<string, Position> {
+  return structured.positions && typeof structured.positions === "object"
+    ? (structured.positions as Record<string, Position>)
+    : {};
+}
+
+/**
+ * 把一批节点位置合并进分集画布布局：已有位置与其他键原样保留，新键覆盖同名键。
+ * 建节点与粘贴导入共用这一条路径，不各写一份「读行 → 合并 → 写回」。
+ */
+export function mergeCanvasPositions(
+  tx: DbTransaction,
+  input: { projectId: string; episodeId: string; positions: Record<string, Position> },
+): void {
+  updateCanvasLayout(tx, input, (structured) => ({
+    ...structured,
+    positions: { ...positionsOf(structured), ...input.positions },
+  }));
+}
+
+/**
+ * 布局 PUT 不得覆盖的服务端专属键：备注由备注命令写入，客户端读到的快照可能落后于服务端，
+ * 整体覆盖会把读取之后新建的备注冲掉。
+ */
+export const SERVER_OWNED_LAYOUT_KEYS = ["notes"] as const;
+
+/**
+ * 合成布局 PUT 的写入内容：以请求体为准，但服务端专属键一律取当前行的值，
+ * 当前行没有该键时丢弃请求体里的同名键。
+ */
+export function mergeServerOwnedLayout(
+  current: LayoutStructured | null | undefined,
+  incoming: LayoutStructured,
+): LayoutStructured {
+  const merged = { ...incoming };
+  for (const key of SERVER_OWNED_LAYOUT_KEYS) {
+    if (current && Object.hasOwn(current, key)) merged[key] = current[key];
+    else delete merged[key];
+  }
+  return merged;
+}
+
+/** 备注命令的领域失败码；路由映射：`not_found` 404、`invalid_input` 400、`notes_limit_reached` 409。 */
+export type CanvasNoteFailure = {
+  ok: false;
+  code: "not_found" | "invalid_input" | "notes_limit_reached";
+};
+
+const noteFailure = (code: CanvasNoteFailure["code"]): CanvasNoteFailure => ({ ok: false, code });
+
+/** 备注文本合法：去空白后非空且不超过上限。 */
+function validNoteText(text: string): boolean {
+  return text.trim().length > 0 && text.length <= CANVAS_NOTE_TEXT_MAX;
+}
+
+/** 读布局里的备注；字段不合法（旧数据或被改坏）按空数组处理，不抛错。 */
+function notesOf(structured: LayoutStructured): CanvasNote[] {
+  const parsed = CanvasNotesSchema.safeParse(structured.notes);
+  return parsed.success ? parsed.data : [];
+}
+
+function episodeInProject(tx: DbTransaction, projectId: string, episodeId: string): boolean {
+  return Boolean(
+    tx
+      .select({ id: scriptEpisodes.id })
+      .from(scriptEpisodes)
+      .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+      .get(),
+  );
+}
+
+/**
+ * 新建一条备注并写入它的位置（`nt:<id>`）。备注只给用户自己看，不进任何 Agent 上下文。
+ * 同事务内校验分集归属、文本与条数上限（每集 500 条）。
+ */
+export function createCanvasNote(
+  db: MuvkaDb,
+  input: { projectId: string; episodeId: string; text: string; position: Position },
+): { ok: true; note: CanvasNote; positions: Record<string, Position> } | CanvasNoteFailure {
+  if (
+    !validNoteText(input.text) ||
+    !Number.isFinite(input.position.x) ||
+    !Number.isFinite(input.position.y)
+  ) {
+    return noteFailure("invalid_input");
+  }
+  return db.transaction((tx) => {
+    if (!episodeInProject(tx, input.projectId, input.episodeId)) return noteFailure("not_found");
+    const timestamp = now();
+    const note: CanvasNote = {
+      id: newId("nt"),
+      text: input.text,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const key = canvasNotePositionKey(note.id);
+    let full = false;
+    updateCanvasLayout(tx, input, (structured) => {
+      const notes = notesOf(structured);
+      if (notes.length >= CANVAS_NOTES_MAX) {
+        full = true;
+        return structured;
+      }
+      return {
+        ...structured,
+        notes: [...notes, note],
+        positions: { ...positionsOf(structured), [key]: input.position },
+      };
+    });
+    if (full) return noteFailure("notes_limit_reached");
+    return { ok: true as const, note, positions: { [key]: input.position } };
+  });
+}
+
+/** 修改备注文本，只动 `text` 与 `updatedAt`。 */
+export function updateCanvasNoteText(
+  db: MuvkaDb,
+  input: { projectId: string; episodeId: string; noteId: string; text: string },
+): { ok: true; note: CanvasNote } | CanvasNoteFailure {
+  if (!validNoteText(input.text)) return noteFailure("invalid_input");
+  return db.transaction((tx) => {
+    if (!episodeInProject(tx, input.projectId, input.episodeId)) return noteFailure("not_found");
+    let updated: CanvasNote | null = null;
+    updateCanvasLayout(tx, input, (structured) => {
+      const notes = notesOf(structured);
+      const current = notes.find((note) => note.id === input.noteId);
+      if (!current) return structured;
+      const next: CanvasNote = { ...current, text: input.text, updatedAt: now() };
+      updated = next;
+      return {
+        ...structured,
+        notes: notes.map((note) => (note.id === input.noteId ? next : note)),
+      };
+    });
+    return updated ? { ok: true as const, note: updated } : noteFailure("not_found");
+  });
+}
+
+/** 删除备注，同时删掉它的位置；布局里其他备注与位置不动。 */
+export function deleteCanvasNote(
+  db: MuvkaDb,
+  input: { projectId: string; episodeId: string; noteId: string },
+): { ok: true } | CanvasNoteFailure {
+  return db.transaction((tx) => {
+    if (!episodeInProject(tx, input.projectId, input.episodeId)) return noteFailure("not_found");
+    let removed = false;
+    updateCanvasLayout(tx, input, (structured) => {
+      const notes = notesOf(structured);
+      if (!notes.some((note) => note.id === input.noteId)) return structured;
+      removed = true;
+      const { [canvasNotePositionKey(input.noteId)]: _gone, ...positions } =
+        positionsOf(structured);
+      return {
+        ...structured,
+        notes: notes.filter((note) => note.id !== input.noteId),
+        positions,
+      };
+    });
+    return removed ? { ok: true as const } : noteFailure("not_found");
   });
 }

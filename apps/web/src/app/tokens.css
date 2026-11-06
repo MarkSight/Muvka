@@ -208,6 +208,9 @@
   --mal-media-control-fg: 20 20 20;
   --mal-media-overlay-fg: 255 255 255;
   --mal-media-overlay-muted: rgb(255 255 255 / 0.4);
+  --mal-media-mask-fill: rgb(255 59 92 / 0.45);
+  --mal-media-annotation: 255 59 92;
+  --mal-media-grid-line: rgb(255 255 255 / 0.9);
   --mal-overlay-lightbox: rgb(0 0 0 / 0.85);
 
   /* Tier-3 §6.2 动效。时长与缓动曲线只在这里定义，组件用 `var(--motion-*)` 消费；

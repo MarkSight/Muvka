@@ -1,6 +1,7 @@
 /** 固定一次生成的输入版本、执行控制和输出规格，供提交与重试复用。 */
 import { z } from "zod";
 import { canonicalJsonStringify } from "./canonicalJson.js";
+import { ModelParameterValuesSchema } from "./modelParameters.js";
 import { defaultStableHash } from "./productionMedia.js";
 
 const NonEmptyTextSchema = z.string().trim().min(1);
@@ -128,6 +129,9 @@ const RecipeCommonShape = {
   inputs: z.array(GenerationRecipeInputSchema).max(32),
   controls: GenerationRecipeControlsSchema,
   selection: GenerationRecipeSelectionSchema,
+  /** 用户显式设置的模型专属参数；只存被改动的键，未设置的由 provider 用自己的默认。 */
+  // 延迟取值：`modelParameters.ts` 反向引用本文件的模式枚举，直接引用会在加载顺序下得到 undefined。
+  modelParameters: z.lazy(() => ModelParameterValuesSchema).optional(),
 };
 
 const ImageGenerationRecipeSchema = z
@@ -244,6 +248,18 @@ export const GenerationRecipeSchema = StructurallyValidGenerationRecipeSchema.su
         message: "generation_extend_source_required",
       });
     }
+    // 自动选择时目标模型未定，参数无从解释；空对象由规范化删除，不在这里拒绝。
+    if (
+      recipe.modelParameters &&
+      Object.keys(recipe.modelParameters).length > 0 &&
+      recipe.selection.policy !== "pinned"
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["modelParameters"],
+        message: "model_parameters_require_pinned_model",
+      });
+    }
     if (recipe.prompt.text.length === 0 && recipe.inputs.length === 0) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -258,9 +274,11 @@ export type GenerationRecipe = z.infer<typeof GenerationRecipeSchema>;
 
 /** 校验并规范输入顺序；保留声明的 ordinal，确保同一配方可稳定序列化。 */
 export function normalizeGenerationRecipe(input: unknown): GenerationRecipe {
-  const recipe = GenerationRecipeSchema.parse(input);
+  const { modelParameters, ...recipe } = GenerationRecipeSchema.parse(input);
   return {
     ...recipe,
+    // 空对象与「未设置」等价：删掉键，旧配方与冻结请求的指纹不变。
+    ...(modelParameters && Object.keys(modelParameters).length > 0 ? { modelParameters } : {}),
     inputs: [...recipe.inputs].sort(
       (left, right) =>
         left.ordinal - right.ordinal ||

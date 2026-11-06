@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { SlotRole } from "../contract.js";
 import { ModelKind } from "../enums.js";
-import { ProviderDefSchema, TEXT_GENERATION_TOKEN_LIMIT, TransportKind } from "../provider.js";
+import {
+  ImageModelDefSchema,
+  MAX_AGENT_ATTACHMENT_TEXT_CHARS,
+  MAX_AGENT_TURN_ATTACHMENT_TEXT_CHARS,
+  ModelDefSchema,
+  ProviderDefSchema,
+  TEXT_GENERATION_TOKEN_LIMIT,
+  TransportKind,
+  VideoModelDefSchema,
+} from "../provider.js";
 import {
   CONNECTION_KINDS,
   CONNECTION_MAX_MODELS,
@@ -158,8 +168,8 @@ describe("regression: 媒体接入路径和鉴权缺失（2026-10-01）", () => 
 });
 
 describe("connection category contract", () => {
-  it("uses the four stable keys and keeps ModelKind in step", () => {
-    expect(CONNECTION_KINDS).toEqual(["text", "image", "video", "tts"]);
+  it("uses the five stable keys and keeps ModelKind in step", () => {
+    expect(CONNECTION_KINDS).toEqual(["text", "image", "video", "tts", "transcription"]);
     for (const kind of CONNECTION_KINDS) expect(ModelKind.parse(kind)).toBe(kind);
   });
 
@@ -642,5 +652,161 @@ describe("connection input advice", () => {
         },
       ),
     ).toEqual([]);
+  });
+});
+
+describe("transcription 连接类别（拉片与语音识别 D-808）", () => {
+  it("只允许 generic_transcription 服务 transcription，其余协议互不越界", () => {
+    expect(CONNECTION_TRANSPORTS_BY_KIND.transcription).toEqual(["generic_transcription"]);
+    expect(transportAllowsKind("generic_transcription", "transcription")).toBe(true);
+    expect(transportAllowsKind("generic_transcription", "tts")).toBe(false);
+    expect(transportAllowsKind("generic_tts", "transcription")).toBe(false);
+    expect(transportAllowsKind("openai_compatible", "transcription")).toBe(false);
+    expect(ModelKind.parse("transcription")).toBe("transcription");
+  });
+
+  it("个人识别模型默认 text 响应形状，路径默认 /audio/transcriptions", () => {
+    const input = PersonalProviderDefinitionInputSchema.parse({
+      name: "自部署识别",
+      capabilities: ["transcription"],
+      transport: "generic_transcription",
+      models: [{ kind: "transcription", modelName: "my-asr" }],
+    });
+    expect(validatePersonalProviderDefinition(input).ok).toBe(true);
+    const def = buildPersonalProviderDefinition(input, "personal_asr");
+    expect(def.endpoints.submitPath).toBe("/audio/transcriptions");
+    expect(def.models[0]).toMatchObject({
+      kind: "transcription",
+      modelName: "my-asr",
+      responseShape: "text",
+    });
+    expect(
+      personalProviderEndpointDefaults("generic_transcription", "transcription"),
+    ).toMatchObject({
+      submitPath: "/audio/transcriptions",
+      pollPath: "",
+    });
+    expect(connectionKindsForDefinition(def)).toEqual(["transcription"]);
+  });
+
+  it("识别模型定义的 responseShape 只接受 segments / text，未声明为 text", () => {
+    const parsed = ModelDefSchema.parse({ kind: "transcription", name: "n", modelName: "m" });
+    expect(parsed).toMatchObject({ kind: "transcription", responseShape: "text", languages: [] });
+    expect(
+      ModelDefSchema.safeParse({
+        kind: "transcription",
+        name: "n",
+        modelName: "m",
+        responseShape: "srt",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("个人定义不接受模型专属参数（模型参数 D-1202）", () => {
+  it("定义里携带 parameters 被拒绝，错误码 personal_model_parameters_unsupported", () => {
+    const input = PersonalProviderDefinitionInputSchema.parse({
+      name: "带参数的视频",
+      capabilities: ["video"],
+      transport: "generic_async_job",
+      models: [
+        {
+          kind: "video",
+          modelName: "my-video",
+          parameters: [{ key: "audioKind", wireKey: "audio_type" }],
+        },
+      ],
+    });
+    const result = validatePersonalProviderDefinition(input);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toContainEqual(
+      expect.objectContaining({
+        code: "personal_model_parameters_unsupported",
+        path: ["models", "0", "parameters"],
+      }),
+    );
+  });
+
+  it("构造出的个人模型 parameters 恒为空数组", () => {
+    const input = PersonalProviderDefinitionInputSchema.parse({
+      name: "视频",
+      capabilities: ["video", "image"],
+      transport: "generic_async_job",
+      models: [
+        { kind: "video", modelName: "v" },
+        { kind: "image", modelName: "i" },
+      ],
+    });
+    const def = buildPersonalProviderDefinition(input, "personal_x");
+    for (const model of def.models) {
+      expect("parameters" in model ? model.parameters : []).toEqual([]);
+    }
+  });
+});
+
+describe("ModelDef 的 parameters / maskEdit 与附件文本预算", () => {
+  const spec = {
+    key: "audioKind",
+    wireKey: "audio_type",
+    labelKey: "generation.modelParams.audioKind",
+    type: "boolean",
+    default: false,
+    evidence: null,
+  };
+
+  it("旧的图片 / 视频定义没有 parameters 时解析为空数组，图片 maskEdit 默认 false", () => {
+    const image = ImageModelDefSchema.parse({ kind: "image", name: "i", modelName: "i" });
+    expect(image.parameters).toEqual([]);
+    expect(image.maskEdit).toBe(false);
+    const video = VideoModelDefSchema.parse({
+      kind: "video",
+      name: "v",
+      modelName: "v",
+      promptFormat: "first_frame",
+    });
+    expect(video.parameters).toEqual([]);
+  });
+
+  it("图片 / 视频接受合法 parameters，非法规格（重复 key）被拒", () => {
+    expect(
+      ImageModelDefSchema.safeParse({
+        kind: "image",
+        name: "i",
+        modelName: "i",
+        parameters: [spec],
+      }).success,
+    ).toBe(true);
+    expect(
+      VideoModelDefSchema.safeParse({
+        kind: "video",
+        name: "v",
+        modelName: "v",
+        promptFormat: "first_frame",
+        parameters: [spec, { ...spec, wireKey: "other_wire" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("文本、TTS 与识别模型声明 parameters 即被拒绝", () => {
+    for (const base of [
+      { kind: "text", name: "t", modelName: "t" },
+      { kind: "tts", name: "t", modelName: "t" },
+      { kind: "transcription", name: "t", modelName: "t" },
+    ]) {
+      expect(ModelDefSchema.safeParse({ ...base, parameters: [] }).success).toBe(false);
+      expect(ModelDefSchema.safeParse(base).success).toBe(true);
+    }
+  });
+
+  it("Agent 附件文本预算常量：单附件 60,000，整轮 150,000", () => {
+    expect(MAX_AGENT_ATTACHMENT_TEXT_CHARS).toBe(60_000);
+    expect(MAX_AGENT_TURN_ATTACHMENT_TEXT_CHARS).toBe(150_000);
+  });
+});
+
+describe("槽位角色", () => {
+  it("新增蒙版编辑的两个角色 edit_source / edit_mask", () => {
+    expect(SlotRole.options).toEqual(expect.arrayContaining(["edit_source", "edit_mask"]));
   });
 });

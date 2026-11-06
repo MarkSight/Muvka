@@ -14,3 +14,22 @@ export function shouldApplyHistorySnapshot(input: {
   if (input.localTurnStartedRevision === null) return true;
   return input.incomingRevision > input.localTurnStartedRevision;
 }
+
+/**
+ * 按轮次标识（`activeTurn.startedAt`）决定要不要接回远端轮次。
+ *
+ * 续跑会在同一会话里连开新一轮，布尔「远端活动」判不出换了一轮，所以按 startedAt 判重：
+ * 本地流开着时见到的远端轮次就是本地自己的，直接记为已处理；本地流结束后出现未处理过的
+ * startedAt 才重连，每个 startedAt 只重连一次（失败不自动重试）。
+ */
+export function nextTurnReconnect(input: {
+  remoteStartedAt: number | null;
+  localStreaming: boolean;
+  handledStartedAt: number | null;
+}): { reconnect: boolean; handledStartedAt: number | null } {
+  const { remoteStartedAt, localStreaming, handledStartedAt } = input;
+  if (remoteStartedAt === null) return { reconnect: false, handledStartedAt };
+  if (localStreaming) return { reconnect: false, handledStartedAt: remoteStartedAt };
+  if (remoteStartedAt === handledStartedAt) return { reconnect: false, handledStartedAt };
+  return { reconnect: true, handledStartedAt: remoteStartedAt };
+}

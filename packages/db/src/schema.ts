@@ -44,6 +44,7 @@ import {
   foreignKey,
   index,
   integer,
+  primaryKey,
   real,
   sqliteTable,
   text,
@@ -143,6 +144,8 @@ export const projects = sqliteTable(
       .$type<Array<"image" | "video" | "audio">>()
       .notNull()
       .default([]),
+    /** 项目包导入 / 克隆的写入状态：importing | ready | failed；既有项目与新建项目恒为 ready。 */
+    importState: text("import_state").notNull().default("ready"),
     /** 创建时刻，epoch ms。 */
     createdAt: integer("created_at").notNull(),
     /** 最近更新时刻，epoch ms。 */
@@ -648,7 +651,49 @@ export const personalProviderDefinitions = sqliteTable(
   ],
 );
 
-// ── 小说、剧本与剧集 ───────────────────────────────────────────────────────────────
+/**
+ * 个人连接的试生成记录：只验连接与模型，不是项目产物。
+ *
+ * 不登记媒体版本，结果文件落 Data Root 的 `provider-trials/<userId>/`；同用户同连接只保留最近 20 条。
+ * `exchanges` 是脱敏后的请求 / 响应交换，整体不超过 64 KiB。
+ */
+export const providerTrials = sqliteTable(
+  "provider_trials",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    providerConfigId: text("provider_config_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    modelName: text("model_name").notNull(),
+    /** image | video | tts。 */
+    kind: text("kind").notNull(),
+    /** queued | running | succeeded | failed | cancelled，是任务五态的镜像，由命令 owner 写。 */
+    state: text("state").notNull(),
+    taskId: text("task_id"),
+    /** 创建时冻结的凭证指纹；worker 执行前核对，变化即拒绝。 */
+    credentialFingerprint: text("credential_fingerprint").notNull(),
+    /** 实际发送的最小参数摘要，不含凭证。 */
+    requestParams: text("request_params", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    exchanges: text("exchanges", { mode: "json" }).notNull().$type<unknown[]>().default([]),
+    /** 因条数上限被省略的中间交换数。 */
+    omittedExchanges: integer("omitted_exchanges").notNull().default(0),
+    /** 结果文件 data ref；null = 无产出。 */
+    resultRef: text("result_ref"),
+    resultMediaType: text("result_media_type"),
+    errorCode: text("error_code"),
+    /** 已脱敏且不超过 512 字符。 */
+    errorDetail: text("error_detail"),
+    createdAt: integer("created_at").notNull(),
+    startedAt: integer("started_at"),
+    finishedAt: integer("finished_at"),
+  },
+  // 查询路径：连接卡片按用户 + 连接取最近试生成。
+  (t) => [index("provider_trials_owner_idx").on(t.userId, t.providerConfigId, t.createdAt)],
+);
+
+// ── 小说、剧本与剧集───────────────────────────────────────────────────────────────
 
 /** 小说：项目的创作源文本；`mode` 区分「从想法生成」与「导入既有文本」。 */
 export const novels = sqliteTable(
@@ -1114,6 +1159,8 @@ export const assets = sqliteTable(
     projectDefaultVisible: integer("project_default_visible", { mode: "boolean" })
       .notNull()
       .default(true),
+    /** 场景光影基准（`LightingSpec` 规范 JSON）；只有场景资产可设，null = 未设置，唯一写者是 `setSceneLightingBaseline`。 */
+    lightingBaseline: text("lighting_baseline"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -1151,6 +1198,8 @@ export const derivedAssets = sqliteTable(
     errorReason: text("error_reason"),
     /** 使用场景说明，进提示词。 */
     usageScenario: text("usage_scenario").notNull().default(""),
+    /** 任意视角衍生的视角规格（`ViewAngleSpec` 规范 JSON）；只有视角衍生行非空。 */
+    viewSpec: text("view_spec"),
     /** 跨资产类型的标签数组（additive，默认空）。 */
     tags: text("tags", { mode: "json" }).notNull().$type<string[]>().default([]),
     createdAt: integer("created_at").notNull(),
@@ -1475,7 +1524,10 @@ export const videoCandidates = sqliteTable(
     remoteJobId: text("remote_job_id"),
     /** 远端返回的原始状态串（provider 口径，不归一）。 */
     remoteState: text("remote_state"),
-    /** 恢复状态：none | pending | blocked | ignored | recovered。 */
+    /**
+     * 恢复状态：none | pending | blocked | ignored | recovered | interrupted | abandoned。
+     * 失败终态（failed / expired）一律用 ignored，不用 recovered；interrupted 停止自动轮询等用户重查。
+     */
     recoveryState: text("recovery_state").notNull().default("none"),
     /** 提交给远端的时刻，epoch ms；null = 未提交。 */
     remoteSubmittedAt: integer("remote_submitted_at"),
@@ -1499,6 +1551,10 @@ export const videoCandidates = sqliteTable(
     sourceTrackId: text("source_track_id"),
     /** 派发时预占的计费幂等引用；恢复时靠它复用同一次计费。 */
     billingReference: text("billing_reference"),
+    /** 连续「查询中断类」失败的起点，epoch ms；健康时为 null。 */
+    recoveryFailingSince: integer("recovery_failing_since"),
+    /** 连续遇到远端结果链接过期的次数；成功入库后清零。 */
+    linkRefreshCount: integer("link_refresh_count").notNull().default(0),
     createdAt: integer("created_at").notNull(),
   },
   // 查询路径：`candidates_track_idx` 按轨列候选；`candidates_state_recover_idx` 供远端恢复扫描（状态 + 下次轮询时间）。
@@ -1547,6 +1603,12 @@ export const mediaCandidates = sqliteTable(
      * （H3 FL2VA/Ref2VA、Seedance 2.5），不需要单独的 TTS/音频生成；
      * 需要独立音轨的老候选为 false 或 NULL。 */
     hasNativeAudio: integer("has_native_audio", { mode: "boolean" }).notNull().default(false),
+    /** 候选血缘：衍生方式（`MediaDerivationKind`）；null = 原生生成 / 上传 / 回填。 */
+    derivationKind: text("derivation_kind"),
+    /** 候选血缘：按 `MediaDerivationParamsSchema` 校验后的规范 JSON；null 当且仅当 `derivationKind` 为 null。 */
+    derivationParams: text("derivation_params"),
+    /** 候选血缘：由产生它的任务决定的幂等键，重启续跑据此不重复登记。 */
+    derivationKey: text("derivation_key"),
     createdAt: integer("created_at").notNull(),
     /** 选中时刻，epoch ms；null = 未选中。 */
     selectedAt: integer("selected_at"),
@@ -1557,10 +1619,181 @@ export const mediaCandidates = sqliteTable(
     index("media_candidates_selected_idx").on(t.projectId, t.selected),
     index("media_candidates_native_audio_idx").on(t.projectId, t.hasNativeAudio),
     index("media_candidates_scope_idx").on(t.scopeId, t.createdAt),
+    // 查询路径：衍生登记按幂等键查重；NULL 不参与唯一约束。
+    uniqueIndex("media_candidates_derivation_key_idx").on(t.projectId, t.derivationKey),
   ],
 );
 
-// ── 交付质量与变体 ────────────────────────────────────────────────────────────────
+/**
+ * 衍生候选的有序来源：来源候选与非候选输入（蒙版、标记合成图、拼接片段）。
+ *
+ * `sourceCandidateId` 刻意不设外键：父候选可被删除，血缘仍由冻结的 `sourceRef` 描述字节。
+ */
+export const mediaCandidateSources = sqliteTable(
+  "media_candidate_sources",
+  {
+    candidateId: text("candidate_id")
+      .notNull()
+      .references(() => mediaCandidates.id, { onDelete: "cascade" }),
+    /** 来源顺序，从 0 起。 */
+    ordinal: integer("ordinal").notNull(),
+    projectId: text("project_id").notNull(),
+    /** 来源角色：base | mask | markup | segment。 */
+    role: text("role").notNull(),
+    /** 来源候选 id；mask / markup 恒为 null。 */
+    sourceCandidateId: text("source_candidate_id"),
+    /** 实际使用字节的 data ref，冻结，不随父候选变化。 */
+    sourceRef: text("source_ref").notNull(),
+    /** 登记时对 `sourceRef` 的内容摘要；读不到为 null。 */
+    sourceSha256: text("source_sha256"),
+  },
+  // 查询路径：候选条上「来自 / 子候选」按来源候选反查。
+  (t) => [
+    primaryKey({ columns: [t.candidateId, t.ordinal] }),
+    index("media_candidate_sources_parent_idx").on(t.projectId, t.sourceCandidateId),
+  ],
+);
+
+// ── 拉片 ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * 拉片报告：引用一个项目范围内的参考视频媒体版本，加创建时冻结的参数。
+ *
+ * 换参数重拉是新建一行；字节只在 Data Root，本表不存参考片。
+ */
+export const referenceBreakdowns = sqliteTable(
+  "reference_breakdowns",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    sourceMediaVersionId: text("source_media_version_id")
+      .notNull()
+      .references(() => mediaAssetVersions.id, { onDelete: "restrict" }),
+    title: text("title").notNull().default(""),
+    /** `BreakdownParams`，创建时冻结。 */
+    params: text("params", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    /** 探测结果 `{ durationMs, width, height, fps, hasAudio }`；null = 尚未探测。 */
+    sourceFacts: text("source_facts", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    /** queued | running | succeeded | failed | cancelled（画面部分）。 */
+    state: text("state").notNull().default("queued"),
+    /** probe | scan | frames | vision | summary | done。 */
+    phase: text("phase").notNull().default("probe"),
+    /** `{ segmentsDone, segmentsTotal, shotsDone, shotsTotal }`，整数。 */
+    progress: text("progress", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    /** 分段扫描断点，重启续跑据此跳过已完成的段。 */
+    scanCheckpoint: text("scan_checkpoint", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    /** 整段节奏摘要；null = 尚未计算。 */
+    rhythm: text("rhythm", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    /** not_requested | unavailable | pending | done | partial。 */
+    visionState: text("vision_state").notNull().default("not_requested"),
+    /** 首次视觉调用前冻结的实际模型 ref。 */
+    visionModelRef: text("vision_model_ref"),
+    /** `BreakdownDialogue`；默认未识别。 */
+    dialogue: text("dialogue", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({ state: "unrecognized", reason: "not_started" }),
+    /** 当前画面任务；迟到终态按它判定是否过期。 */
+    taskId: text("task_id"),
+    /** 稳定诊断码；终态成功时清空。 */
+    failureCode: text("failure_code"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  // 查询路径：列表页按项目倒序；参考片媒体版本的引用计数（GC）。
+  (t) => [
+    index("reference_breakdowns_project_idx").on(t.projectId, t.createdAt),
+    index("reference_breakdowns_source_idx").on(t.sourceMediaVersionId),
+  ],
+);
+
+/** 拉片镜头：半开区间 `[startMs, endMs)`，相对参考片起点。 */
+export const referenceBreakdownShots = sqliteTable(
+  "reference_breakdown_shots",
+  {
+    id: text("id").primaryKey(),
+    breakdownId: text("breakdown_id")
+      .notNull()
+      .references(() => referenceBreakdowns.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    /** 镜头序号，从 0 起。 */
+    ord: integer("ord").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    /** 开启本镜的切点评分（0～1）；首镜为 null。 */
+    cutScore: real("cut_score"),
+    /** 代表帧 data ref（镜头 50% 处）；null = 未抽。 */
+    keyframeRef: text("keyframe_ref"),
+    /** pending | done | failed | skipped_limit | not_requested | unavailable。 */
+    visionState: text("vision_state").notNull().default("pending"),
+    /** 镜头视觉说明加 `promptVersion` / `modelRef`；null = 无。 */
+    vision: text("vision", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    /** `[{ startMs, endMs, text }]`，按与镜头区间重叠分配。 */
+    dialogueLines: text("dialogue_lines", { mode: "json" })
+      .notNull()
+      .$type<unknown[]>()
+      .default([]),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  // 查询路径：报告按镜头序读取（唯一）；按项目清除与授权。
+  (t) => [
+    uniqueIndex("reference_breakdown_shots_ord_unique").on(t.breakdownId, t.ord),
+    index("reference_breakdown_shots_project_idx").on(t.projectId),
+  ],
+);
+
+/**
+ * 「作为参考」的分镜建议值：只存建议，采纳一律经分镜写入 owner。
+ *
+ * 不挂在报告 JSON 上（要按分镜反查、字段级生命周期不同），也不进 `videoDesc`（它是视频提示词的唯一事实来源）。
+ */
+export const storyboardReferenceSuggestions = sqliteTable(
+  "storyboard_reference_suggestions",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    storyboardId: text("storyboard_id")
+      .notNull()
+      .references(() => storyboards.id, { onDelete: "cascade" }),
+    breakdownId: text("breakdown_id")
+      .notNull()
+      .references(() => referenceBreakdowns.id, { onDelete: "cascade" }),
+    shotId: text("shot_id")
+      .notNull()
+      .references(() => referenceBreakdownShots.id, { onDelete: "cascade" }),
+    /** `{ shotSize?, cameraMovement?, durationSec? }`。 */
+    suggested: text("suggested", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    /** 创建时分镜当前值（同三字段），用于展示「当前 → 建议」。 */
+    baseline: text("baseline", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    /** `{ [field]: "pending" | "adopted" | "dismissed" }`，只含 `suggested` 里有的字段。 */
+    fieldStates: text("field_states", { mode: "json" }).notNull().$type<Record<string, string>>(),
+    /** 每个已采纳字段在采纳前一刻的分镜值，撤销用。 */
+    adoptedPrevious: text("adopted_previous", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    /** pending | resolved | superseded。 */
+    state: text("state").notNull().default("pending"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  // 查询路径：一个分镜同时最多一条待处理建议（部分唯一）；按拉片取建议。
+  (t) => [
+    uniqueIndex("storyboard_reference_suggestions_pending_unique")
+      .on(t.storyboardId)
+      .where(sql`${t.state} = 'pending'`),
+    index("storyboard_reference_suggestions_breakdown_idx").on(t.projectId, t.breakdownId),
+  ],
+);
+
+// ── 交付质量与变体────────────────────────────────────────────────────────────────
 
 /**
  * 一次不可变的交付质量评估。候选引用是多态的：同一套门同时保护片段合成、
@@ -2505,7 +2738,45 @@ export const approvalEvents = sqliteTable(
   ],
 );
 
-// ── 技能、场景与用量 ───────────────────────────────────────────────────────────────
+/**
+ * Agent 排队输入：用户在回合进行中发出、尚未交给 Agent 的纯文字原话。
+ *
+ * 不放进 `agent_sessions` 的 JSON 列：回合运行期间整列覆盖写会冲掉入队写入。
+ * 「取出」是单条删除并返回，调用方拿到的行即已不在队列。
+ */
+export const agentQueuedInputs = sqliteTable(
+  "agent_queued_inputs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    /** 会话内单调递增，决定发送顺序。 */
+    seq: integer("seq").notNull(),
+    /** 1～16,000 字符。 */
+    text: text("text").notNull(),
+    /** 1 = 已标为引导。 */
+    steer: integer("steer").notNull().default(0),
+    /** 入队时解析出的认证用户；续跑回合以它为身份，不来自请求体。 */
+    actorId: text("actor_id").notNull(),
+    /** 入队时的模型覆盖（`provider::model`）；null = 默认模型。 */
+    model: text("model"),
+    effort: text("effort"),
+    /** 入队时的界面上下文 JSON；null = 无。 */
+    context: text("context"),
+    createdAt: integer("created_at").notNull(),
+  },
+  // 查询路径：按会话按序取（唯一）。
+  (t) => [
+    uniqueIndex("agent_queued_inputs_session_seq_unique").on(t.sessionId, t.seq),
+    check("agent_queued_inputs_steer_check", sql`${t.steer} IN (0,1)`),
+  ],
+);
+
+// ── 技能、场景与用量───────────────────────────────────────────────────────────────
 
 /** 技能注册表：文件库 + 用户目录的启停与版本登记（name 唯一）。 */
 export const skillRegistry = sqliteTable("skill_registry", {

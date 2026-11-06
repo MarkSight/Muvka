@@ -32,6 +32,8 @@ export interface ProjectSummaryDto {
   videoRatio: string;
   /** 图片质量档位。 */
   imageQuality: string;
+  /** 导入状态：ready 为已就绪，importing 为异步导入中，failed 为导入失败。 */
+  importState: "ready" | "importing" | "failed";
   /** 0 表示未删除；非 0 是删除时间（epoch 毫秒），这类项目归入 `trashedProjects`。 */
   deletedAt: number;
   /** 最近更新时间，epoch 毫秒。 */

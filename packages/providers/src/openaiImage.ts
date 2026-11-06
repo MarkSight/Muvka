@@ -8,9 +8,15 @@
  * 明确 4xx（408 除外）按拒绝处理，仅 429 允许既有任务策略重试；网络中断、5xx、408、
  * 读响应失败和不可用成功响应都返回 `submission_unknown`，查明远端结果前不得重新提交。
  */
-import type { ProviderConfig, ProviderDef } from "@muvka/shared";
+import {
+  type AppliedModelParameter,
+  type ProviderConfig,
+  type ProviderDef,
+  redactSecretValues,
+} from "@muvka/shared";
 import { AsyncJobSubmissionUnknownError } from "./asyncJob.js";
 import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
+import { IMAGE_SYNC_RESERVED_BODY_KEYS, applyModelParameters } from "./modelParameterWire.js";
 
 export interface OpenAiImageRequest {
   model: string;
@@ -75,7 +81,7 @@ function resolve(
     headers,
     fetchImpl,
     signal,
-    redact: (text) => (apiKey ? text.split(apiKey).join("[redacted]") : text),
+    redact: (text) => redactSecretValues(text, [apiKey]),
   };
 }
 
@@ -126,13 +132,22 @@ export async function runOpenAiImage(
   def: ProviderDef,
   config: ProviderConfig,
   request: OpenAiImageRequest,
-  deps: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+  deps: {
+    fetchImpl: typeof fetch;
+    signal?: AbortSignal;
+    /** 已冻结的模型专属参数（D-1205），写入请求体顶层；缺省不出现。 */
+    modelParameters?: readonly AppliedModelParameter[];
+  },
 ): Promise<OpenAiImageResult> {
-  const r = resolve(def, config, deps.fetchImpl ?? fetch, deps.signal);
+  const r = resolve(def, config, deps.fetchImpl, deps.signal);
   const path = def.endpoints.submitPath || "/images/generations";
   // 剥重拼接：Base URL 被粘成完整端点时不再重复 submitPath（2026-10-08 事故）。
   const url = joinProviderUrl(r.baseUrl, path);
-  const body = JSON.stringify(request);
+  const requestBody: Record<string, unknown> = { ...request };
+  applyModelParameters(requestBody, deps.modelParameters, IMAGE_SYNC_RESERVED_BODY_KEYS, {
+    nativeAudio: false,
+  });
+  const body = JSON.stringify(requestBody);
   r.signal?.throwIfAborted();
   const submittedAtMs = Date.now();
   let res: Response;

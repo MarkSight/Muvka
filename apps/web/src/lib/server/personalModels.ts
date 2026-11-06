@@ -38,18 +38,19 @@ const PersonalModelDefault = z
 /** 一条显式默认：哪个 provider 的哪个模型、属于哪一层。 */
 export type PersonalModelDefault = z.infer<typeof PersonalModelDefault>;
 
-/** 一个用户的四条默认（按 kind）；`strict` 拒绝多余字段，避免把脏数据写回。 */
+/** 一个用户的五条默认（按 kind）；`strict` 拒绝多余字段，避免把脏数据写回。 */
 const DefaultsByKind = z
   .object({
     text: PersonalModelDefault.optional(),
     image: PersonalModelDefault.optional(),
     video: PersonalModelDefault.optional(),
     tts: PersonalModelDefault.optional(),
+    transcription: PersonalModelDefault.optional(),
   })
   .strict();
 
 const SETTINGS_PREFIX = "personal_model_defaults:";
-const KINDS = ["text", "image", "video", "tts"] as const;
+const KINDS = ["text", "image", "video", "tts", "transcription"] as const;
 
 /** 一个用户的默认选择整行存一条 settings：投影到该用户的专属 key。 */
 function settingsKey(userId: string): string {

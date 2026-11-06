@@ -174,10 +174,7 @@ export function usePromptEnhancement({
       await commitPrompt(textToCommit);
       const p = lastParams.params;
       writeGenerationBarMemory(projectId, target.kind, {
-        aspect: p.aspect,
-        durationOrCount: p.durationOrCount,
         modelRef: p.modelRef,
-        candidateCount: p.candidateCount,
         enhanceMode: p.enhanceMode,
         negativePromptEnabled: Boolean(p.negativePrompt),
       });

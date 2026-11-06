@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   realpathSync,
   renameSync,
@@ -193,6 +194,16 @@ function normalizeStoredChunk(value: unknown): StoredChunk | null {
   };
 }
 
+/** 去重键：规范化后的数据根相对路径；元数据缺失或引用非法的条目不参与去重。 */
+function canonicalChunkKey(stored: StoredChunk | null): string | null {
+  if (!stored) return null;
+  try {
+    return normalizeStoredRef(stored.path) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 展开某项目下全部会话的 chunk 元数据，按 `createdAt` 降序排好。
  *
@@ -206,6 +217,7 @@ function archiveEntries(db: MuvkaDb, projectId: string): ArchiveEntry[] {
       id: agentSessions.id,
       title: agentSessions.title,
       chunks: agentSessions.chunks,
+      createdAt: agentSessions.createdAt,
       updatedAt: agentSessions.updatedAt,
     })
     .from(agentSessions)
@@ -213,23 +225,46 @@ function archiveEntries(db: MuvkaDb, projectId: string): ArchiveEntry[] {
     .orderBy(desc(agentSessions.updatedAt), desc(agentSessions.id))
     .all();
 
+  // 同项目分支会让多个会话共享同一个归档文件：同一文件只列一次，归属最早创建的会话，
+  // 否则检索与召回会重复命中（D-1009）。
+  const owners = new Map<string, { createdAt: number; id: string }>();
+  for (const session of sessions) {
+    if (!Array.isArray(session.chunks)) continue;
+    for (const raw of session.chunks) {
+      const key = canonicalChunkKey(normalizeStoredChunk(raw));
+      if (!key) continue;
+      const owner = owners.get(key);
+      if (
+        !owner ||
+        session.createdAt < owner.createdAt ||
+        (session.createdAt === owner.createdAt && session.id < owner.id)
+      ) {
+        owners.set(key, { createdAt: session.createdAt, id: session.id });
+      }
+    }
+  }
+
   return sessions
     .filter((session) => isSinglePathSegment(session.id))
     .flatMap((session) => {
       const chunks = Array.isArray(session.chunks) ? session.chunks : [null];
-      return chunks.map((raw, chunkIndex): ArchiveEntry => {
+      return chunks.flatMap((raw, chunkIndex): ArchiveEntry[] => {
         const stored = normalizeStoredChunk(raw);
-        return {
-          source: {
-            chunkId: `${session.id}:${chunkIndex}`,
-            chunkIndex,
-            sessionId: session.id,
-            sessionTitle: redactLocalPaths(session.title),
-            topics: redactLocalPaths(stored?.topics ?? ""),
-            createdAt: stored?.createdAt ?? session.updatedAt,
+        const key = canonicalChunkKey(stored);
+        if (key && owners.get(key)?.id !== session.id) return [];
+        return [
+          {
+            source: {
+              chunkId: `${session.id}:${chunkIndex}`,
+              chunkIndex,
+              sessionId: session.id,
+              sessionTitle: redactLocalPaths(session.title),
+              topics: redactLocalPaths(stored?.topics ?? ""),
+              createdAt: stored?.createdAt ?? session.updatedAt,
+            },
+            stored,
           },
-          stored,
-        };
+        ];
       });
     })
     .sort(
@@ -373,6 +408,11 @@ function scanArchive(
 
 /** 原子写临时文件，验证可读后重命名并返回引用；调用方随后才能移除活动历史。 */
 export function writeAgentArchiveChunk(projectId: string, markdown: string): string {
+  return writeArchiveBytes(projectId, Buffer.from(markdown, "utf8"));
+}
+
+/** 归档写入落地：临时文件 `wx` 写入 → 大小与格式校验 → rename；任何一步失败都不留临时文件。 */
+function writeArchiveBytes(projectId: string, content: Buffer): string {
   if (!isSinglePathSegment(projectId)) throw new ArchiveUnavailableError("invalid_reference");
   const dir = dataPath("projects", projectId, "chunks");
   mkdirSync(dir, { recursive: true });
@@ -382,15 +422,71 @@ export function writeAgentArchiveChunk(projectId: string, markdown: string): str
   const full = join(dir, name);
   const temporary = `${full}.tmp`;
   try {
-    writeFileSync(temporary, markdown, { encoding: "utf8", flag: "wx" });
+    writeFileSync(temporary, content, { flag: "wx" });
     const stored = { path: toDataRef(temporary), topics: "", createdAt: Date.now() };
-    if (statSync(temporary).size !== Buffer.byteLength(markdown, "utf8"))
+    if (statSync(temporary).size !== content.byteLength)
       throw new Error("archive_write_incomplete");
     scanArchive(projectId, stored, () => false);
     renameSync(temporary, full);
     return toDataRef(full);
   } finally {
     rmSync(temporary, { force: true });
+  }
+}
+
+/**
+ * 读出某项目一个归档块的原始字节，供会话复制搬到别的项目（D-1009）。
+ *
+ * 引用必须落在 `projects/<projectId>/chunks/` 内并通过 realpath 复核，与读取路径同一套校验；
+ * 任何不可用（缺失、越界、不是文件）一律返回 null，不抛错。
+ */
+export async function readAgentArchiveChunkForCopy(
+  projectId: string,
+  ref: string,
+): Promise<Buffer | null> {
+  try {
+    const full = resolveArchiveFile(projectId, { path: ref, topics: "", createdAt: 0 });
+    return readFileSync(full);
+  } catch {
+    return null;
+  }
+}
+
+/** 复制块写入失败：`invalid_format` 是内容不是归档格式（该块丢弃），`write_failed` 是磁盘 / 路径问题。 */
+export class AgentArchiveCopyError extends Error {
+  constructor(readonly kind: "invalid_format" | "write_failed") {
+    super(kind);
+  }
+}
+
+/**
+ * 把一个归档块的字节写进目标项目的 chunks 目录并返回新引用。
+ * 复用 {@link writeAgentArchiveChunk} 的落地方式：目标目录 realpath 必须在 Data Root 内，
+ * 临时文件校验归档格式后才 rename。格式不合规抛 `invalid_format`，其余失败抛 `write_failed`。
+ */
+export function copyAgentArchiveChunk(targetProjectId: string, content: Buffer): string {
+  try {
+    return writeArchiveBytes(targetProjectId, content);
+  } catch (error) {
+    if (error instanceof ArchiveUnavailableError && error.reason === "legacy_format") {
+      throw new AgentArchiveCopyError("invalid_format");
+    }
+    throw new AgentArchiveCopyError("write_failed");
+  }
+}
+
+/**
+ * 删除 {@link copyAgentArchiveChunk} 写出的块文件，用于复制准备阶段失败或事务回滚后的清理。
+ * 引用必须在 `projects/<projectId>/chunks/` 内；文件不存在或引用非法时静默忽略。
+ */
+export function removeCopiedAgentArchiveChunk(projectId: string, ref: string): void {
+  try {
+    const normalized = normalizeStoredRef(ref);
+    if (!normalized || !isSinglePathSegment(projectId)) return;
+    if (!normalized.startsWith(`projects/${projectId}/chunks/`)) return;
+    rmSync(resolveDataPath(normalized), { force: true });
+  } catch {
+    // 清理是尽力而为：残留文件只是孤儿，由项目 purge 整体回收。
   }
 }
 

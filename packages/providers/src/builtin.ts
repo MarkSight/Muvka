@@ -13,6 +13,8 @@
  *   - `packages/providers/src/__tests__/builtinPromoModels.test.ts`
  *   - `packages/providers/src/__tests__/videoCapabilities.test.ts`
  * 没有测试或 profile 佐证的能力不要在注释里断言。
+ * 蒙版编辑（`maskEdit`）本目录一律不声明：没有契约测试或部署证据，同步图片传输层的编辑请求
+ * 形态也未实现；该能力只来自用户注册的本地节点图探针（`comfy.ts`）。
  *
  * 被 `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描（D-013）：
  * 注释里不得出现「ASCII 引号包住中文再接等值比较运算符」的片段；同一测试还按
@@ -22,7 +24,11 @@
  * 只服务于旧目录引用（Vidu Q3、LTX 两条已注明）。本地服务（LM Studio、ComfyUI、vLLM-Omni）
  * 的地址随机器变，保留可编辑输入；只有云厂商的官方端点才标记 `fixed`。
  */
-import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@muvka/shared";
+import {
+  type ModelParameterSpec,
+  type ProviderDef,
+  TEXT_GENERATION_TOKEN_LIMIT,
+} from "@muvka/shared";
 
 /** 本地模型的上下文/输出上限，单位 token。远端发现接口只返回模型 id，拿不到真实值，取 128k 兜底。 */
 const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
@@ -72,6 +78,27 @@ const QWEN3_TTS_LANGUAGES = [
   "Spanish",
   "Italian",
 ];
+
+/**
+ * Vidu Q3 的音频子类型参数：仅在请求原生音轨时可发送，写入点是 `vendorVideo.ts` 的
+ * `applyModelParameters`。证据是同名契约测试用例，改名必须同步（守卫测试会核对）。
+ */
+const VIDU_AUDIO_TYPE_PARAMETER: ModelParameterSpec = {
+  key: "audioKind",
+  wireKey: "audio_type",
+  labelKey: "generation.modelParams.audioKind",
+  type: "enum",
+  options: [
+    { value: "dialogue", labelKey: "generation.modelParams.audioKind.dialogue" },
+    { value: "sfx", labelKey: "generation.modelParams.audioKind.sfx" },
+  ],
+  default: "dialogue",
+  appliesWhen: "native_audio",
+  evidence: {
+    kind: "contract_test",
+    ref: "packages/providers/src/__tests__/modelParameterContract.test.ts#Vidu 音频子类型 audio_type 显式直通，缺省绝不出现",
+  },
+};
 
 /** 内置 provider 定义列表，全部是声明式数据。 */
 export const BUILTIN_PROVIDERS = [
@@ -642,6 +669,35 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
+    // 自部署识别服务模板：没有官方端点，地址由用户填写；响应形状未核实，一律 text（D-808）。
+    id: "generic-transcription",
+    version: "1.0",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+    name: "Generic speech recognition API (self-hosted)",
+    description: "Speech-to-text endpoint on your own server",
+    transport: "generic_transcription",
+    inputs: [
+      { ...apiKeyInput, required: false },
+      { ...baseUrlInput("http://127.0.0.1:9000/v1"), required: true },
+    ],
+    endpoints: {
+      baseUrl: "",
+      submitPath: "/audio/transcriptions",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "transcription",
+        name: "Default transcription",
+        modelName: "default",
+        responseShape: "text",
+      },
+    ],
+  },
+  {
     // 自建 Qwen3-TTS-12Hz-1.7B-CustomVoice，由 vLLM-Omni 的 OpenAI 兼容
     // /v1/audio/speech 提供（走 generic_tts 传输）。它只认固定的预设 `voice` id。
     // 本地服务无鉴权，不需要 API key。
@@ -1031,6 +1087,9 @@ export const BUILTIN_PROVIDERS = [
         supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
+        // 首批模型专属参数：迁移原 `VideoJobParams.audioKind`（D-1206）。取值沿用 2026-09-11 设计
+        // 与既有契约测试的「对话 / 音效」两类；官方契约未另行核实的取值不进 options。
+        parameters: [VIDU_AUDIO_TYPE_PARAMETER],
       },
       {
         kind: "video",
@@ -1044,6 +1103,9 @@ export const BUILTIN_PROVIDERS = [
         supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
+        // 首批模型专属参数：迁移原 `VideoJobParams.audioKind`（D-1206）。取值沿用 2026-09-11 设计
+        // 与既有契约测试的「对话 / 音效」两类；官方契约未另行核实的取值不进 options。
+        parameters: [VIDU_AUDIO_TYPE_PARAMETER],
       },
     ],
   },

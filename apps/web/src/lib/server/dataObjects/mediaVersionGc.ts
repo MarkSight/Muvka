@@ -2,7 +2,7 @@
  * 媒体版本的引用计数与延迟回收（GC）owner。
  *
  * 汇总一个 `mediaAssetVersions` 行上的全部引用——生成请求输入、未删除的请求输出、active membership
- * （可见性也算占用）以及按 sha256 命中的 provider 上传缓存——只把零引用且超过保留期的版本交给删除方。
+ * （可见性也算占用）、被拉片报告引用的参考片以及按 sha256 命中的 provider 上传缓存——只把零引用且超过保留期的版本交给删除方。
  * 硬边界：
  *   - 本模块从不自己删文件，一律走注入的 `discard` 回调；默认实现委托 `../storage` 的
  *     `discardStoredFile(dataRef)`（单参数：它在内部按 Data Root 解析 ref）。
@@ -123,6 +123,10 @@ function collectCandidates(
           where a.media_version_id = media_asset_versions.id and a.state = 'active'
         )
         and not exists (
+          select 1 from reference_breakdowns b
+          where b.source_media_version_id = media_asset_versions.id
+        )
+        and not exists (
           select 1 from provider_file_references p
           where p.sha256 = media_asset_versions.sha256
         )
@@ -188,7 +192,7 @@ export function previewGarbageMediaVersions(
  * 回收零引用且过保留期的媒体版本：先交给删除器，成功后才在一个事务里清库。
  *
  * 删除前置检查（`collectCandidates` 已保证）：没有请求输入引用、没有非 `deleted` 的输出引用、
- * 没有 active membership、没有 provider 上传缓存命中，且已过保留期。
+ * 没有 active membership、没有拉片报告引用、没有 provider 上传缓存命中，且已过保留期。
  * 删库顺序：先把状态为 `deleted` 的输出的 `mediaVersionId` 置空（`deleted` 输出按 D-025 不算引用，
  * 但它的 RESTRICT 外键会永久钉住版本行，所以清指针、保留审计行），再删该版本的 membership
  * （否则外键挡住版本行），最后删版本行。

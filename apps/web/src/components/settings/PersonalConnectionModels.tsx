@@ -37,6 +37,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, PlugZap, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
+  ProviderTrialButton,
+  ProviderTrialDialog,
+  ProviderTrialHistory,
+} from "./ProviderTrialPanel";
+import {
   type ConnectionCard,
   type DeclaredConnectionModel,
   isLastEnabledModel,
@@ -297,6 +302,36 @@ export function PersonalConnectionModels({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<ModelEditDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [trialModalTarget, setTrialModalTarget] = useState<{
+    modelName: string;
+    kind: "image" | "video" | "tts";
+  } | null>(null);
+
+  const trialMutation = useMutation({
+    mutationFn: async ({
+      modelName,
+      prompt,
+    }: {
+      modelName: string;
+      kind: "image" | "video" | "tts";
+      prompt?: string;
+    }) => {
+      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      return api(`/api/me/providers/${card.id}/trials`, {
+        method: "POST",
+        json: {
+          modelName,
+          prompt,
+          acknowledgedProviderCharge: true,
+          requestId,
+        },
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["provider-trials", card.id] });
+      setTrialModalTarget(null);
+    },
+  });
 
   // 只有当连接级协议真的能服务这个类别时，模型才可以继承它。多模态连接靠逐模型协议覆盖把别的类别
   // 接出去，所以表单必须给出这个覆盖项——否则纯文本协议会把其它页签全变成死路。
@@ -794,6 +829,16 @@ export function PersonalConnectionModels({
                           className={testing ? "animate-pulse" : ""}
                         />
                       </button>
+                      {(kind === "image" || kind === "video" || kind === "tts") && (
+                        <ProviderTrialButton
+                          dirty={testBlocked}
+                          lastTestOk={card.testOk}
+                          enabled={enabled}
+                          hasActiveTrial={false}
+                          modelName={model.modelName}
+                          onClick={() => setTrialModalTarget({ modelName: model.modelName, kind })}
+                        />
+                      )}
                       <button
                         type="button"
                         className="btn-ghost h-7 w-7 p-0"
@@ -951,6 +996,28 @@ export function PersonalConnectionModels({
             </p>
           )}
         </div>
+      )}
+
+      {(kind === "image" || kind === "video" || kind === "tts") && (
+        <ProviderTrialHistory providerConfigId={card.id} />
+      )}
+
+      {trialModalTarget && (
+        <ProviderTrialDialog
+          open={Boolean(trialModalTarget)}
+          onClose={() => setTrialModalTarget(null)}
+          onConfirm={(prompt) => {
+            trialMutation.mutate({
+              modelName: trialModalTarget.modelName,
+              kind: trialModalTarget.kind,
+              prompt,
+            });
+          }}
+          modelName={trialModalTarget.modelName}
+          kind={trialModalTarget.kind}
+          providerId={card.id}
+          loading={trialMutation.isPending}
+        />
       )}
 
       {error && <p className="text-12 text-status-danger-fg">{error}</p>}

@@ -1,4 +1,4 @@
-import type { MuvkaDb } from "@muvka/db";
+import { type MuvkaDb, mediaCandidateSources, mediaCandidates, storyboards } from "@muvka/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -39,5 +39,64 @@ describe("GET storyboards planFindings", () => {
       expect(body).not.toHaveProperty("planFindings");
     }
     expect(mocks.findings).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET storyboards 候选血缘 derivation（D-701）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db = makeRouteKitDb();
+    mocks.holder.db = db;
+    mocks.currentUserId.mockResolvedValue("usr_1");
+    mocks.findings.mockReturnValue([]);
+    db.insert(storyboards)
+      .values({ id: "sb_1", projectId: "prj_1", order: 0, createdAt: 1, updatedAt: 1 })
+      .run();
+    const candidate = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      mediaKind: "image",
+      filePath: `storage/images/${id}.png`,
+      state: "succeeded",
+      createdAt: 1,
+      ...extra,
+    });
+    db.insert(mediaCandidates)
+      .values([
+        candidate("mcd_native"),
+        candidate("mcd_refined", {
+          derivationKind: "inpaint",
+          derivationParams: "{}",
+          derivationKey: "refine:t1",
+        }),
+      ])
+      .run();
+    db.insert(mediaCandidateSources)
+      .values({
+        candidateId: "mcd_refined",
+        ordinal: 0,
+        projectId: "prj_1",
+        role: "base",
+        sourceCandidateId: "mcd_native",
+        sourceRef: "storage/images/mcd_native.png",
+      })
+      .run();
+  });
+
+  it("衍生候选附 derivation（方式与来源是否仍在），原生候选不带该字段", async () => {
+    const body = await (await GET(new Request("http://x"), ctx)).json();
+    const byId = new Map(
+      (body.mediaCandidates as Array<{ id: string; derivation?: unknown }>).map((row) => [
+        row.id,
+        row,
+      ]),
+    );
+    expect(byId.get("mcd_native")).not.toHaveProperty("derivation");
+    expect(byId.get("mcd_refined")?.derivation).toEqual({
+      kind: "inpaint",
+      sources: [{ role: "base", sourceCandidateId: "mcd_native", sourceExists: true }],
+    });
   });
 });

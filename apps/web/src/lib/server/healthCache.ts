@@ -9,6 +9,7 @@
  */
 import { type ConnectionStatus, checkConnection } from "@muvka/providers";
 import type { ProviderConfig, ProviderDef } from "@muvka/shared";
+import { providerPolicyFetch } from "./outboundPolicy";
 
 interface HealthStatusCacheOptions {
   /** 缓存有效期，毫秒；超过就从上游重新探测。 */
@@ -150,7 +151,13 @@ export function cachedConnectionSnapshot(
       detail: "checking",
     },
     () =>
-      checkConnection(def, config, undefined, Number(process.env.MUVKA_HEALTH_TIMEOUT_MS ?? 2500)),
+      // 探测同样走出站策略：私网 provider 地址仍可达，`proxy-*` 头被剥离，不绕过策略直连。
+      checkConnection(
+        def,
+        config,
+        providerPolicyFetch,
+        Number(process.env.MUVKA_HEALTH_TIMEOUT_MS ?? 2500),
+      ),
   );
 }
 

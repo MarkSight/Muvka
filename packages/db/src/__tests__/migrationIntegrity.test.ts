@@ -165,10 +165,12 @@ describe("migration integrity", () => {
     // 20261012: idx 17 把 projects.narration_voice_id 改名为 narrator_voice_profile_id，删除
     // audio_bindings 与 assets.voice_id，assets 增 voice_profile_id / voice_locked_at。
     // 20261012: idx 18 新建 delivery_compilations / delivery_compilation_members（全片合集）。
-    expect(sqlFiles).toHaveLength(19);
-    expect(journal.entries).toHaveLength(19);
+    // 20261105: idx 19 能力升级三期单条迁移（候选血缘 / 拉片 / Agent 排队 / 试生成等新表新列，
+    // 末尾追加视频候选失败终态 recovered -> ignored 的数据迁移），见 docs/designs/2026-11-05-*.md。
+    expect(sqlFiles).toHaveLength(20);
+    expect(journal.entries).toHaveLength(20);
     expect(journal.entries.map((entry) => entry.idx)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
     ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
@@ -190,6 +192,7 @@ describe("migration integrity", () => {
       journal.entries[16]!.tag,
       journal.entries[17]!.tag,
       journal.entries[18]!.tag,
+      "0019_capability_upgrade_wave",
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -206,6 +209,7 @@ describe("migration integrity", () => {
     expect(journal.entries[16]?.tag).toMatch(/^0016_/);
     expect(journal.entries[17]?.tag).toMatch(/^0017_/);
     expect(journal.entries[18]?.tag).toMatch(/^0018_/);
+    expect(journal.entries[19]?.tag).toMatch(/^0019_/);
   });
 
   it("adds nullable image candidate snapshot fields without rewriting legacy rows", () => {

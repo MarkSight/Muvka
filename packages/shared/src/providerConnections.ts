@@ -24,12 +24,12 @@ import {
 } from "./provider.js";
 
 /** 连接类别的稳定 schema；取值与 `ModelKind` 一致。 */
-export const ConnectionKind = z.enum(["text", "image", "video", "tts"]);
+export const ConnectionKind = z.enum(["text", "image", "video", "tts", "transcription"]);
 /** 连接类别的解析后类型。 */
 export type ConnectionKind = z.infer<typeof ConnectionKind>;
 
 /** 所有连接类别的展示顺序；值与 `ModelKind` 一致。 */
-export const CONNECTION_KINDS = ["text", "image", "video", "tts"] as const;
+export const CONNECTION_KINDS = ["text", "image", "video", "tts", "transcription"] as const;
 
 /** 服务端生成的个人 provider id 前缀（D-006）。 */
 export const PERSONAL_PROVIDER_ID_PREFIX = "personal_";
@@ -61,6 +61,7 @@ export const CONNECTION_TRANSPORTS_BY_KIND: Record<ConnectionKind, readonly Tran
     "dashscope_video",
   ],
   tts: ["generic_tts"],
+  transcription: ["generic_transcription"],
 };
 
 /** 汇总给定类别允许的协议，保留首次出现顺序并去重。 */
@@ -189,6 +190,11 @@ export const ManualConnectionModelSchema = z
     contextWindow: z.number().int().positive().max(CONNECTION_MODEL_TOKEN_MAX).optional(),
     /** 仅文本模型使用：单次响应允许生成的最大 token 数；省略语义同上。 */
     maxOutputTokens: z.number().int().positive().max(CONNECTION_MODEL_TOKEN_MAX).optional(),
+    /**
+     * 个人定义不接受模型专属参数：用户自报的键名没有证据来源。字段只用于让校验器给出
+     * `personal_model_parameters_unsupported`，而不是被严格模式当成未知字段笼统拒绝。
+     */
+    parameters: z.unknown().optional(),
   })
   .strict();
 
@@ -278,7 +284,8 @@ export const UpdatePersonalProviderBodySchema = z
 /** 连接定义校验失败时返回的错误码、消息和字段路径。 */
 type DefinitionValidationError =
   | { code: "invalid_input"; message: string; path: string[] }
-  | { code: "unsupported_transport_kind"; message: string; path: string[] };
+  | { code: "unsupported_transport_kind"; message: string; path: string[] }
+  | { code: "personal_model_parameters_unsupported"; message: string; path: string[] };
 
 /** 构造 `invalid_input` 校验错误；`path` 指向调用方要标记的表单字段。 */
 function invalid(message: string, path: string[]): DefinitionValidationError {
@@ -382,6 +389,13 @@ export function validatePersonalProviderDefinition(
           "kind",
         ]),
       );
+    }
+    if (model.parameters !== undefined) {
+      errors.push({
+        code: "personal_model_parameters_unsupported",
+        message: "Personal connections cannot declare model-specific parameters",
+        path: ["models", String(index), "parameters"],
+      });
     }
     const effective = model.transport ?? input.transport;
     if (!transportAllowsKind(effective, model.kind)) {
@@ -495,6 +509,9 @@ export function buildPersonalProviderDefinition(
         };
       case "tts":
         return { kind: "tts", name, modelName, ...transport };
+      case "transcription":
+        // 个人识别模型一律按 text 声明：分段时间戳只有契约测试或部署证据才可声明。
+        return { kind: "transcription", name, modelName, responseShape: "text", ...transport };
     }
   });
   const defaults = personalProviderEndpointDefaults(input.transport, input.capabilities[0]);
@@ -540,6 +557,8 @@ export function personalProviderEndpointDefaults(
       return { submitPath: "/images/generations", pollPath: "", ...auth };
     case "generic_tts":
       return { submitPath: "/audio/speech", pollPath: "", ...auth };
+    case "generic_transcription":
+      return { submitPath: "/audio/transcriptions", pollPath: "", ...auth };
     case "generic_async_job": {
       const resource = kind === "video" ? "videos" : "images";
       return {

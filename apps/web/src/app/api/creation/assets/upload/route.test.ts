@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -247,5 +249,21 @@ describe("matchesDeclaredMediaType", () => {
     expect(matchesDeclaredMediaType(new Uint8Array(MP4), "video/mp4")).toBe(true);
     expect(matchesDeclaredMediaType(new Uint8Array(MP3), "audio/mpeg")).toBe(true);
     expect(matchesDeclaredMediaType(new Uint8Array([1, 2, 3]), "image/png")).toBe(false);
+  });
+});
+
+describe("upload policy ownership (D-1102)", () => {
+  it("admission constants come from mediaUploadPolicy, with no local copy in the route", () => {
+    const source = readFileSync(join(__dirname, "route.ts"), "utf8");
+    expect(source).toContain('from "@/lib/server/mediaUploadPolicy"');
+    for (const local of [
+      "const MIME_KIND",
+      "const MAX_VIDEO_BYTES",
+      "const MAX_IMAGE_AUDIO_BYTES",
+      "function validFilename",
+      "function storageCategory",
+    ]) {
+      expect(source).not.toContain(local);
+    }
   });
 });

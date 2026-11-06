@@ -13,7 +13,7 @@
  *   - `X-Content-Type-Options`：用户上传的媒体与静态资源被按内容嗅探成 HTML/脚本执行；
  *   - `X-Frame-Options`：第三方页面把界面嵌进 iframe 做点击劫持；
  *   - `Referrer-Policy`：跳转外链时把来源地址（含本地端口与项目路径）带给对方；
- *   - `Permissions-Policy`：页面与内嵌内容都不需要相机、麦克风、定位、支付、USB，全部关闭。
+ *   - `Permissions-Policy`：页面不需要相机、定位、支付、USB，全部关闭；麦克风只对本页开放（语音输入），内嵌内容仍不可用。
  */
 export function securityHeadersConfig() {
   return [
@@ -26,7 +26,7 @@ export function securityHeadersConfig() {
         { key: "Referrer-Policy", value: "no-referrer" },
         {
           key: "Permissions-Policy",
-          value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          value: "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
         },
       ],
     },

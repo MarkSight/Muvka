@@ -143,3 +143,42 @@ describe("D-017 inputContractFromModel 契约派生", () => {
     expect(contract.scalarFields.negative).toBe("");
   });
 });
+
+describe("D-704 maskEdit 派生编辑槽位", () => {
+  const base = { kind: "image", name: "m", modelName: "m", aspectRatios: ["1:1"] } as const;
+
+  it("maskEdit: true 追加 edit_source / edit_mask 两个必填槽位，identity_ref 规则不变", () => {
+    const contract = inputContractFromModel(
+      ImageModelDefSchema.parse({ ...base, modes: ["single_image"], maskEdit: true }),
+    );
+    expect(contract.slots).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: "identity_ref", max: 1, field: "images" }),
+        expect.objectContaining({
+          role: "edit_source",
+          required: true,
+          min: 1,
+          max: 1,
+          field: "image",
+          as: "url",
+        }),
+        expect.objectContaining({
+          role: "edit_mask",
+          required: true,
+          min: 1,
+          max: 1,
+          field: "mask",
+          as: "url",
+        }),
+      ]),
+    );
+    expect(contract.slots).toHaveLength(3);
+  });
+
+  it("未声明 maskEdit 不产出编辑槽位", () => {
+    const contract = inputContractFromModel(
+      ImageModelDefSchema.parse({ ...base, modes: ["multi_reference"] }),
+    );
+    expect(contract.slots.map((s) => s.role)).toEqual(["identity_ref"]);
+  });
+});

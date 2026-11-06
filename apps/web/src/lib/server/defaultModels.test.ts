@@ -10,18 +10,26 @@ import { join } from "node:path";
 import {
   createDb,
   modelBindings,
+  personalProviderDefinitions,
   projects,
   providerConfigs,
   runMigrations,
   users,
 } from "@muvka/db";
-import type { ProviderConfig, ProviderDef } from "@muvka/shared";
+import {
+  PersonalProviderDefinitionInputSchema,
+  type ProviderConfig,
+  type ProviderDef,
+  buildPersonalProviderDefinition,
+} from "@muvka/shared";
 import { describe, expect, it } from "vitest";
 import {
   defaultModelRefForKind,
   repairInvalidDefaultModelBindings,
   resolveDefaultModelRef,
 } from "./defaultModels";
+import { setPersonalModelDefault } from "./personalModels";
+import { resolveJobProviderForOwner } from "./workers";
 
 const defs: ProviderDef[] = [
   {
@@ -299,5 +307,130 @@ describe("regression: 图片/视频生成必须始终解析出可发送的模型
 
   it("video 解析为启用的 ComfyUI 视频模型（非 null，route 不会 409）", () => {
     expect(defaultModelRefForKind(seedLiveConfig(), "p", "video")).toBe("comfyui::comfyui-video");
+  });
+});
+
+describe("语音识别模型沿用全局默认 + 凭证两层解析（D-809）", () => {
+  function setup() {
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+    db.insert(users)
+      .values({ id: "usr_a", name: "A", passwordHash: "h", locale: "en", createdAt: 1 })
+      .run();
+    const definition = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "自部署识别",
+        capabilities: ["transcription"],
+        transport: "generic_transcription",
+        models: [
+          { kind: "transcription", modelName: "asr-a" },
+          { kind: "transcription", modelName: "asr-b" },
+        ],
+      }),
+      "personal_asr",
+    );
+    db.insert(personalProviderDefinitions)
+      .values({
+        id: definition.id,
+        userId: "usr_a",
+        definition,
+        capabilities: ["transcription"],
+        revision: 1,
+        requestId: "req-asr",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_asr",
+        providerId: definition.id,
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { baseUrl: "https://asr.example.test" },
+        enabledModels: [],
+      })
+      .run();
+    return db;
+  }
+
+  it("按 modelRef 选中指定识别模型，否则取第一个启用连接里的识别模型", () => {
+    const db = setup();
+    expect(resolveJobProviderForOwner(db, "usr_a", "transcription").modelName).toBe("asr-a");
+    const pinned = resolveJobProviderForOwner(db, "usr_a", "transcription", "personal_asr::asr-b");
+    expect(pinned).toMatchObject({ modelName: "asr-b" });
+    expect(pinned.def.id).toBe("personal_asr");
+  });
+
+  it("没有启用的识别连接时给出明确错误，不回退到别的模态", () => {
+    const db = setup();
+    db.delete(providerConfigs).run();
+    expect(() => resolveJobProviderForOwner(db, "usr_a", "transcription")).toThrow(
+      /No enabled transcription provider/,
+    );
+  });
+});
+
+describe("识别全局默认绑定与显式个人默认（D-809）", () => {
+  const asrConfig = (enabled: boolean) => ({
+    id: "pcf_generic_asr",
+    providerId: "generic-transcription",
+    enabled,
+    inputValues: { baseUrl: "http://127.0.0.1:9000/v1" },
+    enabledModels: [],
+    concurrency: null,
+    rateLimitPerMin: null,
+    lastTestAt: null,
+    lastTestOk: null,
+  });
+
+  it("transcription 全局默认绑定被当作合法类别：失效绑定会被修复，有效绑定保持不动", () => {
+    const db = makeDb();
+    db.insert(providerConfigs).values(asrConfig(true)).run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_asr",
+        projectId: null,
+        kind: "transcription",
+        slot: "default",
+        providerId: "removed-provider",
+        modelName: "gone",
+      })
+      .run();
+    repairInvalidDefaultModelBindings(db);
+    expect(db.select().from(modelBindings).get()).toMatchObject({
+      kind: "transcription",
+      providerId: "generic-transcription",
+      modelName: "default",
+    });
+
+    // 已经有效的绑定再修复一遍不变。
+    repairInvalidDefaultModelBindings(db);
+    expect(db.select().from(modelBindings).get()).toMatchObject({
+      providerId: "generic-transcription",
+      modelName: "default",
+    });
+  });
+
+  it("显式个人默认指向已停用的连接时不静默回退到别的识别连接", () => {
+    const db = makeDb();
+    db.insert(users).values({ id: "usr_a", name: "a", passwordHash: "x", createdAt: 0 }).run();
+    db.insert(providerConfigs).values(asrConfig(true)).run();
+    setPersonalModelDefault(db, "usr_a", {
+      kind: "transcription",
+      providerId: "generic-transcription",
+      modelName: "default",
+      scope: "system",
+    });
+    expect(resolveJobProviderForOwner(db, "usr_a", "transcription").modelName).toBe("default");
+
+    db.update(providerConfigs).set({ enabled: false }).run();
+    // 另有一条启用的识别连接也不能顶替：显式默认失效就硬失败，用户在设置里自己改。
+    db.insert(providerConfigs)
+      .values({ ...asrConfig(true), id: "pcf_other", providerId: "generic-tts" })
+      .run();
+    expect(() => resolveJobProviderForOwner(db, "usr_a", "transcription")).toThrow(
+      /connection_unavailable|No enabled transcription provider/,
+    );
   });
 });

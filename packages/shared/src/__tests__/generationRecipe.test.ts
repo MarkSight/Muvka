@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  GenerationCapabilityConflictCodeSchema,
+  generationCapabilityConflict,
+} from "../generationCapabilities.js";
+import {
   GenerationRecipeSchema,
   canonicalGenerationRecipe,
   generationRecipeFingerprint,
@@ -143,5 +147,81 @@ describe("generation recipe canonical identity", () => {
     expect(canonicalGenerationRecipe(recipe)).toBe(canonicalGenerationRecipe(reordered));
     expect(generationRecipeFingerprint(recipe)).toBe(generationRecipeFingerprint(reordered));
     expect(generationRecipeFingerprint(recipe, () => "sha256_test")).toBe("sha256_test");
+  });
+});
+
+describe("generation recipe modelParameters", () => {
+  const pinnedVideo = (overrides: Record<string, unknown> = {}) =>
+    video({
+      selection: { policy: "pinned", providerId: "provider_1", modelName: "video-v1" },
+      ...overrides,
+    });
+
+  it("自动选择 + 非空 modelParameters 被拒，钉住模型时允许", () => {
+    const rejected = GenerationRecipeSchema.safeParse(
+      video({ modelParameters: { quality: "hd" } }),
+    );
+    expect(rejected.success).toBe(false);
+    if (!rejected.success) {
+      expect(rejected.error.issues).toContainEqual(
+        expect.objectContaining({
+          path: ["modelParameters"],
+          message: "model_parameters_require_pinned_model",
+        }),
+      );
+    }
+    expect(
+      GenerationRecipeSchema.safeParse(pinnedVideo({ modelParameters: { quality: "hd" } })).success,
+    ).toBe(true);
+  });
+
+  it("空对象被规范化删除，指纹等于无字段配方", () => {
+    const withEmpty = normalizeGenerationRecipe(pinnedVideo({ modelParameters: {} }));
+    expect("modelParameters" in withEmpty).toBe(false);
+    expect(generationRecipeFingerprint(pinnedVideo({ modelParameters: {} }))).toBe(
+      generationRecipeFingerprint(pinnedVideo()),
+    );
+    // 自动选择时空对象也被规范化删除，而不是被拒。
+    expect(GenerationRecipeSchema.safeParse(video({ modelParameters: {} })).success).toBe(true);
+  });
+
+  it("键序不同指纹相同，值不同指纹不同", () => {
+    const a = pinnedVideo({ modelParameters: { quality: "hd", steps: 20 } });
+    const b = pinnedVideo({ modelParameters: { steps: 20, quality: "hd" } });
+    const c = pinnedVideo({ modelParameters: { quality: "hd", steps: 21 } });
+    expect(generationRecipeFingerprint(a)).toBe(generationRecipeFingerprint(b));
+    expect(generationRecipeFingerprint(a)).not.toBe(generationRecipeFingerprint(c));
+    expect(generationRecipeFingerprint(a)).not.toBe(generationRecipeFingerprint(pinnedVideo()));
+  });
+
+  it("存量冻结配方样本的指纹不变", () => {
+    // 2026-11-05 在改动前的实现上对下列两个样本实测；改规范化或字段顺序会让它们变化。
+    expect(generationRecipeFingerprint(video())).toBe("stable_54d6070505e7178b");
+    expect(generationRecipeFingerprint(image())).toBe("stable_e56a946c0a543c9b");
+  });
+});
+
+describe("model parameter capability conflict codes", () => {
+  it("冲突码 schema 含四个 model_parameter_* 码，构造函数带 path 与 messageKey", () => {
+    for (const code of [
+      "model_parameter_unknown",
+      "model_parameter_mode_unsupported",
+      "model_parameter_invalid_value",
+      "model_parameter_condition_unmet",
+    ] as const) {
+      expect(GenerationCapabilityConflictCodeSchema.safeParse(code).success).toBe(true);
+    }
+    expect(
+      generationCapabilityConflict("model_parameter_invalid_value", ["modelParameters", "steps"], {
+        actual: 99,
+        allowed: [1, 50],
+      }),
+    ).toEqual({
+      code: "model_parameter_invalid_value",
+      path: ["modelParameters", "steps"],
+      messageKey: "generation.capability.model_parameter_invalid_value",
+      actual: 99,
+      allowed: [1, 50],
+    });
   });
 });

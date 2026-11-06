@@ -1,12 +1,20 @@
 /**
  * ffmpeg 参数、滤镜图与抽帧的契约测试：二进制探测与缓存、末帧抽取的 EOF 兜底与原子发布、
- * 转场预设的确定性滤镜图、promo 覆盖层安全区、固定 seed 的抽帧初筛。
+ * 转场预设的确定性滤镜图、promo 覆盖层安全区、拉片的场景扫描 / 按时间点抽帧 / 识别块规整参数。
  *
  * 断言对象是 `buildCompositeFfmpegArgs`、`buildAudioGraph` 等构造出的参数数组与 `-filter_complex`
  * 字符串（含那几条 `not.toContain`），不是源码文本。滤镜串的 golden 值取自 `ffmpeg.ts` 的实现约定，
  * 改公式或参数顺序必须同步改这里的期望串；ffmpeg 参数一律走数组、不拼 shell（D-027）。
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,12 +24,16 @@ import {
   buildOverlayFilters,
   buildPromoExportFileName,
   buildPromoHookSwapFfmpegArgs,
+  buildSceneScanArgs,
+  buildTranscriptionChunkArgs,
   clearFfmpegProbeCache,
   detectFfmpeg,
+  extractFramesAt,
   extractLastFrame,
   getPromoOverlaySafeZone,
+  parseSceneMetadata,
   runFfmpeg,
-  sampleFrames,
+  scanSceneScores,
 } from "./ffmpeg";
 
 function getFilterComplex(args: string[]): string {
@@ -518,38 +530,176 @@ describe("三层混音与真峰值上限（D-309）", () => {
   });
 });
 
-describe("视觉门抽帧初筛", () => {
-  it("固定 seed 重放相同的首中末与三帧随机抽样，视觉不可用标 unchecked", async () => {
-    const calls: Array<[string, string[]]> = [];
+describe("拉片场景扫描参数与元数据解析", () => {
+  it("扫描参数含段定位、预筛阈值与元数据文件输出，且不走标准输出", () => {
+    const args = buildSceneScanArgs({
+      sourcePath: "ref.mp4",
+      startMs: 0,
+      durationMs: 3000,
+      prefilter: 0.1,
+      metadataPath: "R:\\work\\scene.txt",
+    });
+    expect(args.slice(args.indexOf("-ss"), args.indexOf("-ss") + 2)).toEqual(["-ss", "0.000"]);
+    expect(args[args.indexOf("-ss") + 2]).toBe("-t");
+    expect(args[args.indexOf("-t") + 1]).toBe("3.000");
+    expect(args.indexOf("-ss")).toBeLessThan(args.indexOf("-i"));
+    const filter = args[args.indexOf("-vf") + 1] ?? "";
+    expect(filter).toContain("scale=-2:240");
+    expect(filter).toContain("gte(scene\\,0.1)");
+    expect(filter).toContain("metadata=mode=print:file='R\\:/work/scene.txt'");
+    expect(args).toContain("-an");
+    expect(args.slice(-3)).toEqual(["-f", "null", "-"]);
+  });
+
+  it("解析元数据样本：加回偏移并丢弃段外候选", () => {
+    const text = [
+      "frame:0    pts:50     pts_time:0.5",
+      "lavfi.scene_score=0.120000",
+      "frame:1    pts:200    pts_time:2.0",
+      "lavfi.scene_score=0.850000",
+      "frame:2    pts:400    pts_time:4.0",
+      "lavfi.scene_score=0.400000",
+    ].join("\n");
+    // 段 [4000, 6000)，扫描从 3000 开始：2.0 s 对应绝对 5000，4.0 s 对应 7000（段外）。
+    expect(parseSceneMetadata(text, 3000, { startMs: 4000, endMs: 6000 })).toEqual([
+      { ptsMs: 5000, score: 0.85 },
+    ]);
+    expect(parseSceneMetadata(text, 0)).toHaveLength(3);
+    expect(parseSceneMetadata("", 0)).toEqual([]);
+  });
+
+  it("scanSceneScores 把 preroll 前移到段首之前并丢弃 preroll 内候选；元数据文件缺失抛 breakdown_scan_failed", async () => {
+    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "scene-scan-"));
+    try {
+      clearFfmpegProbeCache();
+      const seen: string[][] = [];
+      const runCommand = async (command: string, args: string[]) => {
+        if (args[0] === "-version") return { stdout: `${command} version 7.0`, stderr: "" };
+        seen.push(args);
+        const vf = args[args.indexOf("-vf") + 1] ?? "";
+        const file = /file='([^']+)'/.exec(vf)?.[1]?.replace("\\:", ":") ?? "";
+        writeFileSync(
+          file,
+          "frame:0 pts:1 pts_time:0.2\nlavfi.scene_score=0.9\nframe:1 pts:2 pts_time:1.5\nlavfi.scene_score=0.7\n",
+        );
+        return { stdout: "", stderr: "" };
+      };
+      const out = await scanSceneScores({
+        sourcePath: "ref.mp4",
+        startMs: 10_000,
+        endMs: 12_000,
+        prerollMs: 500,
+        prefilter: 0.1,
+        workDir: dir,
+        runCommand,
+      });
+      const args = seen[0] ?? [];
+      expect(args[args.indexOf("-ss") + 1]).toBe("9.500");
+      expect(args[args.indexOf("-t") + 1]).toBe("2.500");
+      // 0.2 s -> 9700（preroll 内，丢弃）；1.5 s -> 11000（保留）。
+      expect(out).toEqual([{ ptsMs: 11_000, score: 0.7 }]);
+
+      await expect(
+        scanSceneScores({
+          sourcePath: "ref.mp4",
+          startMs: 0,
+          endMs: 1000,
+          prerollMs: 0,
+          prefilter: 0.1,
+          workDir: dir,
+          runCommand: async (command: string) => ({ stdout: `${command} version 7.0`, stderr: "" }),
+        }),
+      ).rejects.toMatchObject({ code: "breakdown_scan_failed" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("拉片按时间点抽帧", () => {
+  function makeRunner(options: { failAtSec?: string } = {}) {
+    const calls: string[][] = [];
     const runCommand = async (command: string, args: string[]) => {
-      calls.push([command, args]);
-      return { stdout: "ffmpeg version 7.0", stderr: "" };
+      if (args[0] === "-version") return { stdout: `${command} version 7.0`, stderr: "" };
+      calls.push(args);
+      if (options.failAtSec && args[args.indexOf("-ss") + 1] === options.failAtSec) {
+        throw new Error("decode_failed");
+      }
+      writeFileSync(args[args.length - 1] ?? "", "jpg-bytes");
+      return { stdout: "", stderr: "" };
     };
-    const input = {
-      sourcePath: "promo-output.mp4",
-      outputDirectory: "/tmp/promo-gate-frames",
-      durationSec: 12,
-      seed: "loop-seed-1",
-      runCommand,
-      analyze: async () => {
-        throw new Error("vision_model_unavailable");
-      },
-    };
+    return { calls, runCommand };
+  }
 
-    clearFfmpegProbeCache();
-    const first = await sampleFrames(input);
-    const second = await sampleFrames(input);
+  it("先写 .part 再改名，已存在的帧跳过", async () => {
+    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "frames-at-"));
+    try {
+      clearFfmpegProbeCache();
+      const { calls, runCommand } = makeRunner();
+      const a = join(dir, "a.jpg");
+      const b = join(dir, "b.jpg");
+      writeFileSync(b, "old");
+      await extractFramesAt({
+        sourcePath: "ref.mp4",
+        frames: [
+          { atMs: 1500, outputPath: a },
+          { atMs: 3000, outputPath: b },
+        ],
+        maxLongEdgePx: 640,
+        runCommand,
+      });
+      expect(calls).toHaveLength(1);
+      const args = calls[0] ?? [];
+      expect(args[args.indexOf("-ss") + 1]).toBe("1.500");
+      expect(args.indexOf("-ss")).toBeLessThan(args.indexOf("-i"));
+      expect(args[args.length - 1]).toBe(`${a}.part`);
+      expect(args[args.indexOf("-vf") + 1]).toContain("640");
+      expect(readdirSync(dir).sort()).toEqual(["a.jpg", "b.jpg"]);
+      expect(statSync(a).size).toBeGreaterThan(0);
+      expect(readFileSync(b, "utf8")).toBe("old");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
-    expect(first.framePaths).toHaveLength(6);
-    expect(first.framePaths).toEqual(second.framePaths);
-    expect(first.positionsSec).toEqual(second.positionsSec);
-    expect(first.positionsSec[0]).toBe(0);
-    expect(first.positionsSec[1]).toBe(6);
-    expect(first.positionsSec[2]).toBe(12);
-    expect(first.gate).toBe("unchecked");
-    expect(second.gate).toBe("unchecked");
-    expect(
-      calls.filter(([command, args]) => command === "ffmpeg" && args[0] !== "-version"),
-    ).toHaveLength(12);
+  it("任一帧失败抛 breakdown_frame_failed，已完成的帧保留且不留 .part", async () => {
+    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "frames-at-"));
+    try {
+      clearFfmpegProbeCache();
+      const { runCommand } = makeRunner({ failAtSec: "2.000" });
+      await expect(
+        extractFramesAt({
+          sourcePath: "ref.mp4",
+          frames: [
+            { atMs: 1000, outputPath: join(dir, "ok.jpg") },
+            { atMs: 2000, outputPath: join(dir, "bad.jpg") },
+          ],
+          maxLongEdgePx: 640,
+          concurrency: 1,
+          runCommand,
+        }),
+      ).rejects.toMatchObject({ code: "breakdown_frame_failed" });
+      expect(readdirSync(dir)).toEqual(["ok.jpg"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("识别块规整参数", () => {
+  it("输出 16 kHz 单声道 16-bit PCM wav，只取 [startMs, endMs)", () => {
+    const args = buildTranscriptionChunkArgs({
+      sourcePath: "ref.mp4",
+      startMs: 300_000,
+      endMs: 330_000,
+      outputPath: "chunk.wav.part",
+    });
+    expect(args[args.indexOf("-ss") + 1]).toBe("300.000");
+    expect(args[args.indexOf("-t") + 1]).toBe("30.000");
+    expect(args).toContain("-vn");
+    expect(args[args.indexOf("-ac") + 1]).toBe("1");
+    expect(args[args.indexOf("-ar") + 1]).toBe("16000");
+    expect(args[args.indexOf("-c:a") + 1]).toBe("pcm_s16le");
+    expect(args.slice(-3)).toEqual(["-f", "wav", "chunk.wav.part"]);
   });
 });

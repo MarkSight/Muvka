@@ -1,14 +1,16 @@
 /**
  * 零依赖的 store-only（不压缩）ZIP 写入器：把多个成片作为一次下载交给浏览器。
  *
- * 数据流：归档选择计划（条目名 + 宿主路径）→ `planZipEntries` 清洗去重 →
- * `createZipStream` 边读边写出 → 归档下载路由的响应体。
+ * 数据流：归档选择计划（条目名 + 来源）→ `planZipEntries` 清洗去重 →
+ * `createZipStream` 边读边写出 → 归档下载路由的响应体。条目来源二选一：宿主文件（流式读两遍）或内存字节
+ * （清单、项目切片库这类已在内存里的小条目）。
  * 不压缩是因为载荷本身就是压缩过的媒体容器，deflate 只烧 CPU、收益接近零。
  * 每个条目读两次（一次算 CRC32，一次流式输出），换取与文件大小无关的恒定内存，
  * 因为单集成片可能几百 MB。
- * 路径语义：`ZipFileEntry.name` 是归档条目路径（扁平、无分隔符），`path` 才是宿主文件
- * 系统路径；两者不可互用。
- * 调用方契约：`size` 必须等于文件的真实字节数（写出的是它，不重新 stat），否则归档损坏。
+ * 路径语义：`ZipEntry.name` 是归档条目路径；`planZipEntries` 产出的名字扁平、无分隔符，需要目录层级的调用方
+ * （项目包的 `media/`、`chunks/`）自己拼名字并保证唯一，不经 `planZipEntries`。宿主路径只在
+ * `source.path` 里，两者不可互用。
+ * 调用方契约：`size` 必须等于来源的真实字节数（写出的是它，不重新 stat），否则归档损坏。
  */
 
 import { createReadStream } from "node:fs";
@@ -27,16 +29,24 @@ const U16_MAX = 0xffff;
 /** 只置通用标志位第 11 位：表明条目名是 UTF-8；压缩方式 store、不加密。 */
 const FLAG_UTF8 = 0x0800;
 
-/** 归档条目：`name` 是归档内路径，`path` 是宿主路径，两者不可混用。 */
-export interface ZipFileEntry {
-  /** 归档条目路径：已清洗且去重（由 `planZipEntries` 保证），扁平、不含分隔符。 */
+/** 条目字节来源：宿主文件（流式读取）或内存字节。 */
+export type ZipEntrySource =
+  | {
+      kind: "file";
+      /** 宿主文件系统绝对路径，已由调用方的路径策略校验过。 */
+      path: string;
+    }
+  | { kind: "bytes"; bytes: Uint8Array };
+
+/** 归档条目：`name` 是归档内路径，来源在 `source`，两者不可混用。 */
+export interface ZipEntry {
+  /** 归档条目路径；经 `planZipEntries` 的条目已清洗且去重（扁平、不含分隔符）。 */
   name: string;
-  /** 宿主文件系统绝对路径，已由调用方的路径策略校验过。 */
-  path: string;
-  /** 文件字节数；必须与真实大小一致，写进本地头与中央目录的就是它。 */
+  /** 来源字节数；必须与真实大小一致，写进本地头与中央目录的就是它。 */
   size: number;
-  /** 文件修改时间，单位 ms（epoch）；缺省用写入时刻，1980 年前会钳到下限。 */
+  /** 修改时间，单位 ms（epoch）；缺省用写入时刻，1980 年前会钳到下限。 */
   mtimeMs?: number;
+  source: ZipEntrySource;
 }
 
 /** CRC-32 查表，进程内建一次；建表用的多项式是 IEEE 反转形式。 */
@@ -259,19 +269,24 @@ async function readCrc(path: string): Promise<number> {
  * `offset` 按已写出的字节数累加，中央目录里的偏移必须与最终流中的位置一致，
  * 所以两条记录都用同一份 `records` 快照。
  */
-async function* zipChunks(entries: ZipFileEntry[]): AsyncGenerator<Buffer> {
+async function* zipChunks(entries: ZipEntry[]): AsyncGenerator<Buffer> {
   const records: CentralRecord[] = [];
   let offset = 0;
   for (const entry of entries) {
     const name = Buffer.from(entry.name, "utf8");
     const { time, date } = dosDateTime(entry.mtimeMs);
-    const crc = await readCrc(entry.path);
+    const { source } = entry;
+    const crc = source.kind === "file" ? await readCrc(source.path) : crc32(source.bytes);
     const header = localHeader({ name, crc, size: entry.size, time, date });
     records.push({ name, crc, size: entry.size, offset, time, date });
     yield header;
     offset += header.length;
-    for await (const chunk of createReadStream(entry.path)) {
-      yield chunk as Buffer;
+    if (source.kind === "file") {
+      for await (const chunk of createReadStream(source.path)) {
+        yield chunk as Buffer;
+      }
+    } else {
+      yield Buffer.from(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength);
     }
     offset += entry.size;
   }
@@ -286,6 +301,6 @@ async function* zipChunks(entries: ZipFileEntry[]): AsyncGenerator<Buffer> {
 }
 
 /** 把条目流成 store-only ZIP；全程不缓冲整个文件，也不等在内存里攒出归档。 */
-export function createZipStream(entries: ZipFileEntry[]): ReadableStream<Uint8Array> {
+export function createZipStream(entries: ZipEntry[]): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from(zipChunks(entries))) as ReadableStream<Uint8Array>;
 }

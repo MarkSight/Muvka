@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 /**
  * 任务终态的关联对象副作用：任务进入 `failed` / `cancelled` 时，把相关的资产、分镜、
  * 视频轨、音频、章节与生成尝试推到对应终态。
@@ -21,10 +22,19 @@ import {
   eq,
   generationAttempts,
   inArray,
+  providerTrials,
+  referenceBreakdowns,
+  resolveDataPath,
   tasks,
   videoCandidates,
 } from "@muvka/db";
-import { type TaskType, TaskType as TaskTypeSchema, newId, now } from "@muvka/shared";
+import {
+  BreakdownDialogueSchema,
+  type TaskType,
+  TaskType as TaskTypeSchema,
+  newId,
+  now,
+} from "@muvka/shared";
 import { ACTIVE_GENERATION_STATES, isActiveGenerationState } from "@muvka/shared/enums";
 import type { TaskRow } from "@muvka/tasks";
 import { updateAsset } from "./dataObjects/assetCommands";
@@ -37,6 +47,12 @@ import {
 } from "./dataObjects/generationStateTransitions";
 import { transitionGenerationAttempt } from "./dataObjects/mediaVersionCommands";
 import { updateChapter } from "./dataObjects/narrativeCommands";
+import { markProjectImportState } from "./dataObjects/projectCommands";
+import { discardTrialResultFile, settleTrial } from "./dataObjects/providerTrialCommands";
+import {
+  setBreakdownDialogue,
+  settleBreakdownTask,
+} from "./dataObjects/referenceBreakdownCommands";
 import { cancelDeliveryCompilation, failDeliveryCompilation } from "./deliveryCompilation";
 import { cancelDeliveryTimeline, failDeliveryTimeline } from "./deliveryTimeline";
 import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
@@ -68,7 +84,14 @@ export type TaskTerminalEffect =
   | "chapter_event_fail"
   | "chapter_write_cancel"
   | "chapter_event_cancel"
-  | "creation_cancel";
+  | "creation_cancel"
+  | "breakdown_fail"
+  | "breakdown_cancel"
+  | "transcription_fail"
+  | "transcription_cancel"
+  | "provider_trial_fail"
+  | "provider_trial_cancel"
+  | "project_import_fail";
 
 /** 一个任务类型的两种终态各自对应的效果。 */
 export interface TaskTerminalEffectPolicy {
@@ -126,6 +149,15 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   branch_design_generation: NO_TERMINAL_EFFECTS,
   branch_assembly: NO_TERMINAL_EFFECTS,
   production_operation: NO_TERMINAL_EFFECTS,
+  // 导入与克隆任务失败或取消时，把目标项目壳置为 failed，由用户在项目列表重试或删除（D-1112）。
+  image_refinement: NO_TERMINAL_EFFECTS,
+  image_grid_split: NO_TERMINAL_EFFECTS,
+  reference_breakdown: { failed: "breakdown_fail", cancelled: "breakdown_cancel" },
+  speech_transcription: { failed: "transcription_fail", cancelled: "transcription_cancel" },
+  project_archive_import: { failed: "project_import_fail", cancelled: "project_import_fail" },
+  media_compat_preview: NO_TERMINAL_EFFECTS,
+  provider_trial: { failed: "provider_trial_fail", cancelled: "provider_trial_cancel" },
+  audio_candidate_edit: NO_TERMINAL_EFFECTS,
 } as const satisfies Record<TaskType, TaskTerminalEffectPolicy>;
 
 /**
@@ -232,8 +264,93 @@ export function applyTaskTerminalEffects(db: MuvkaDb, task: TaskRow): void {
     case "chapter_event_cancel":
       settleChapterTask(db, task, context, failureReason);
       return;
+    case "breakdown_fail":
+    case "breakdown_cancel":
+      // 命令按行上的 task_id 找拉片：旧任务迟到、行已删或已成功都是无效果。
+      settleBreakdownTask(
+        db,
+        { id: task.id, errorCode: failureCodeOf(task.failureReason) },
+        task.state === "failed" ? "failed" : "cancelled",
+      );
+      return;
+    case "transcription_fail":
+    case "transcription_cancel":
+      settleTranscription(db, task, id);
+      return;
+    case "provider_trial_fail":
+    case "provider_trial_cancel":
+      settleProviderTrial(db, task, id);
+      return;
+    case "project_import_fail":
+      markProjectImportState(db, id, "failed");
+      return;
     default:
       assertNever(effect);
+  }
+}
+
+/** 任务失败原因以稳定码开头（`code` 或 `code: 说明`）；取不到码时返回 undefined 交给命令兜底。 */
+function failureCodeOf(reason: string | null | undefined): string | undefined {
+  return reason?.match(/^[a-z][a-z0-9_]*/)?.[0];
+}
+
+/**
+ * 识别任务终结：台词仍 `pending` 且 taskId 一致才落 `failed` / `cancelled`（保留已完成块供续识别），
+ * 迟到的旧任务无效果；块 wav 目录无论如何都清掉。
+ */
+function settleTranscription(db: MuvkaDb, task: TaskRow, breakdownId: string): void {
+  if (task.relatedObject?.kind !== "reference_breakdown") return;
+  const row = db
+    .select()
+    .from(referenceBreakdowns)
+    .where(
+      and(
+        eq(referenceBreakdowns.id, breakdownId),
+        eq(referenceBreakdowns.projectId, task.projectId),
+      ),
+    )
+    .get();
+  if (!row) return;
+  const dialogue = BreakdownDialogueSchema.safeParse(row.dialogue);
+  if (!dialogue.success || dialogue.data.state !== "pending" || dialogue.data.taskId !== task.id)
+    return;
+  const failed = task.state === "failed";
+  setBreakdownDialogue(db, {
+    projectId: task.projectId,
+    breakdownId,
+    dialogue: {
+      state: failed ? "failed" : "cancelled",
+      code: failed
+        ? (failureCodeOf(task.failureReason) ?? "transcription_failed")
+        : "transcription_cancelled",
+      chunks: dialogue.data.chunks,
+    },
+  });
+  rmSync(resolveDataPath(`storage/intermediate/breakdowns/${breakdownId}/speech`), {
+    recursive: true,
+    force: true,
+  });
+}
+
+/**
+ * 试生成任务终结：试生成行仍是活动态时落 `failed`（`trial_task_failed`）或 `cancelled`（`trial_interrupted`），
+ * 保留已记录的交换以便排查；行已终态（用户取消路由已结算、或 worker 已写回）、已被删除时无效果。
+ * 终态写回失败的半成品结果文件在这里一并清掉；整个函数不抛错，终态副作用不得影响任务状态迁移。
+ */
+function settleProviderTrial(db: MuvkaDb, task: TaskRow, trialId: string): void {
+  if (task.relatedObject?.kind !== "provider_trial") return;
+  try {
+    const row = db.select().from(providerTrials).where(eq(providerTrials.id, trialId)).get();
+    if (!row) return;
+    const settled = settleTrial(db, trialId, {
+      state: task.state === "failed" ? "failed" : "cancelled",
+      exchanges: row.exchanges,
+      omittedExchanges: row.omittedExchanges,
+      errorCode: task.state === "failed" ? "trial_task_failed" : "trial_interrupted",
+    });
+    if (settled.ok && settled.value.applied) discardTrialResultFile(row.resultRef);
+  } catch {
+    // 试生成是诊断工具：收口失败只留行在活动态，下一次创建同连接试生成时会因 trial_active 被拦下并提示。
   }
 }
 

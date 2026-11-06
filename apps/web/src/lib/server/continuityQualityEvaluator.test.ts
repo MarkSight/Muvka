@@ -1,10 +1,15 @@
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AssetVisualSpecSchema } from "@muvka/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ContinuityFrameObservation,
   type ContinuityQualitySubject,
+  createContinuityVisionAnalyzer,
   evaluateContinuityQuality,
 } from "./continuityQualityEvaluator";
+import { VISION_IMAGE_MAX_BYTES } from "./visionAttachment";
 
 function subject(kind: ContinuityQualitySubject["kind"]): ContinuityQualitySubject {
   if (kind === "character") {
@@ -252,5 +257,28 @@ describe("unavailable and redacted evidence", () => {
       status: "unavailable",
       reasonCode: "vision_model_unavailable",
     });
+  });
+});
+
+describe("vision attachment budget", () => {
+  it("超预算帧按 vision_model_unavailable 收口，不整文件读入也不调用模型", async () => {
+    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "continuity-budget-"));
+    try {
+      const imagePath = join(dir, "huge.png");
+      writeFileSync(imagePath, "");
+      truncateSync(imagePath, VISION_IMAGE_MAX_BYTES + 1);
+      const call = vi.fn();
+      const result = await evaluateContinuityQuality(
+        { ...base, mediaPath: imagePath, subjects: [subject("character")] },
+        { analyzeFrame: createContinuityVisionAnalyzer({ model: "vision-model", call }) },
+      );
+      expect(result).toMatchObject({
+        status: "unavailable",
+        reasonCode: "vision_model_unavailable",
+      });
+      expect(call).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

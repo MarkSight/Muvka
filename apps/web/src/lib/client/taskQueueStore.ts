@@ -22,6 +22,16 @@ import { useRef } from "react";
 
 /** 兜底轮询间隔，单位毫秒。 */
 export const TASK_QUEUE_REFETCH_INTERVAL_MS = 30_000;
+/**
+ * 轮询选项：默认只在页面可见时轮询；调用方（系统通知）在窗口未激活且还有活动任务时传 true，
+ * 让后台页面也保持 30 秒轮询——后台页面的项目事件流 30 秒后会断开，不轮询就看不到任务结束。
+ */
+export function taskQueueRefetchOptions(refetchInBackground: boolean) {
+  return {
+    refetchInterval: TASK_QUEUE_REFETCH_INTERVAL_MS,
+    refetchIntervalInBackground: refetchInBackground,
+  };
+}
 /** 终态集合；与 `isTerminalTaskState` 同一口径。 */
 export const TERMINAL_TASK_STATES: ReadonlySet<TaskState> = new Set([
   "succeeded",
@@ -127,7 +137,7 @@ export function deriveTaskQueue(
  * 清理：上一份快照存在 ref 里，`projectId` 变了就按「没有上一份」处理，不会拿旧项目的状态
  * 比对出新终态；查询缓存随 react-query 的生命周期回收，本 hook 不做额外清理。
  */
-export function useTaskQueue(projectId: string) {
+export function useTaskQueue(projectId: string, options: { refetchInBackground?: boolean } = {}) {
   const previous = useRef<{
     projectId: string;
     snapshot: Map<string, TaskState>;
@@ -135,7 +145,7 @@ export function useTaskQueue(projectId: string) {
   const query = useQuery<{ tasks: TaskRow[] }>({
     queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: TASK_QUEUE_REFETCH_INTERVAL_MS,
+    ...taskQueueRefetchOptions(options.refetchInBackground ?? false),
   });
   const tasks = query.data?.tasks ?? [];
   const previousSnapshot =

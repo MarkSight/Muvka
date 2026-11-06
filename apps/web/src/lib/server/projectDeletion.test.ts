@@ -1,21 +1,26 @@
 // 2026-09-30 回归：docs/fixlog/2026-09-30-audit-project-media-purge.md
 // 与 docs/fixlog/2026-09-30-audit-project-purge-order.md。
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  agentQueuedInputs,
   agentSessions,
   assets,
   createDb,
   directorStyles,
   episodeCharacterBindings,
   mediaAssetVersions,
+  mediaCandidateSources,
   mediaCandidates,
   projects,
+  referenceBreakdownShots,
+  referenceBreakdowns,
   runMigrations,
   scriptEpisodes,
   scriptWorkspaces,
   settings,
+  storyboardReferenceSuggestions,
   storyboards,
   tasks,
   users,
@@ -31,6 +36,7 @@ import {
   writeContinuityGenerationAck,
 } from "./dataObjects/continuityGenerationAckCommands";
 import {
+  collectProjectMediaRefs,
   moveProjectToTrash,
   previewProjectDeletion,
   purgeProject,
@@ -46,7 +52,7 @@ afterEach(() => {
 });
 
 function makeDb() {
-  const root = mkdtempSync(join(tmpdir(), "project-deletion-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "project-deletion-")));
   process.env.MUVKA_DATA_DIR = root;
   for (const dir of ["images", "videos", "audio"]) {
     mkdirSync(join(root, "storage", dir), { recursive: true });
@@ -250,6 +256,19 @@ describe("project deletion owner", () => {
     expect(db.select().from(projects).where(eq(projects.id, "prj_1")).get()?.deletedAt).toBe(0);
   });
 
+  it("purge 收尾删除 imports/<projectId>/ 暂存目录，不动其他项目的暂存", () => {
+    const { db, root } = makeDb();
+    seedProject(db, root);
+    writeDataFile(root, "imports/prj_1/archive.zip", "staged");
+    writeDataFile(root, "imports/prj_2/archive.zip", "other");
+
+    const result = purgeProject(db, new TaskCenter(db), "prj_1", []);
+
+    expect(existsSync(join(root, "imports", "prj_1"))).toBe(false);
+    expect(existsSync(join(root, "imports", "prj_2", "archive.zip"))).toBe(true);
+    expect(result.failedFiles).toEqual([]);
+  });
+
   it("purges project rows and deletes only selected media plus conversation chunks", () => {
     const { db, root } = makeDb();
     seedProject(db, root);
@@ -283,4 +302,244 @@ it("regression: 清除项目同时删除确认记忆且保留其他项目（2026
       .all()
       .map((row) => row.key),
   ).toEqual([continuityGenerationAckKey("prj_10", "asset", "asset")]);
+});
+
+it("清除项目同时清掉排队输入且保留其他项目的排队（D-1002）", () => {
+  const { db, root } = makeDb();
+  seedProject(db, root);
+  db.insert(projects)
+    .values({ id: "prj_2", userId: "usr_1", name: "Other", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(agentSessions)
+    .values({
+      id: "ses_2",
+      projectId: "prj_2",
+      systemPrompt: "",
+      messages: [],
+      chunks: [],
+      model: "",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  const queued = (id: string, projectId: string, sessionId: string) => ({
+    id,
+    projectId,
+    sessionId,
+    seq: 1,
+    text: "排队原话",
+    actorId: "usr_1",
+    createdAt: 1,
+  });
+  db.insert(agentQueuedInputs)
+    .values([queued("aqi_1", "prj_1", "ses_1"), queued("aqi_2", "prj_2", "ses_2")])
+    .run();
+  purgeProject(db, new TaskCenter(db), "prj_1", []);
+  expect(
+    db
+      .select()
+      .from(agentQueuedInputs)
+      .all()
+      .map((row) => row.id),
+  ).toEqual(["aqi_2"]);
+});
+
+describe("D-701 血缘来源与项目清除", () => {
+  function seedDerived(db: ReturnType<typeof createDb>, root: string) {
+    seedProject(db, root);
+    writeDataFile(root, "storage/images/child.png", "child-bytes");
+    writeDataFile(root, "storage/images/mask-1.png", "mask-bytes");
+    writeDataFile(root, "storage/images/markup-1.png", "markup-bytes");
+    db.insert(mediaCandidates)
+      .values({
+        id: "mcd_child",
+        projectId: "prj_1",
+        targetKind: "asset",
+        targetId: "ast_1",
+        mediaKind: "image",
+        filePath: "storage/images/child.png",
+        state: "succeeded",
+        derivationKind: "inpaint",
+        derivationKey: "refine:task_1",
+        createdAt: 2,
+      })
+      .run();
+    db.insert(mediaCandidateSources)
+      .values([
+        {
+          candidateId: "mcd_child",
+          ordinal: 0,
+          projectId: "prj_1",
+          role: "base",
+          sourceCandidateId: "mcd_1",
+          sourceRef: "storage/images/shared.png",
+        },
+        {
+          candidateId: "mcd_child",
+          ordinal: 1,
+          projectId: "prj_1",
+          role: "mask",
+          sourceCandidateId: null,
+          sourceRef: "storage/images/mask-1.png",
+        },
+        {
+          candidateId: "mcd_child",
+          ordinal: 2,
+          projectId: "prj_1",
+          role: "markup",
+          sourceCandidateId: null,
+          sourceRef: "storage/images/markup-1.png",
+        },
+      ])
+      .run();
+  }
+
+  it("收集 mask / markup 的 source_ref 为图片引用", () => {
+    const { db, root } = makeDb();
+    seedDerived(db, root);
+    const paths = collectProjectMediaRefs(db, "prj_1").map((ref) => `${ref.kind}:${ref.path}`);
+    expect(paths).toContain("image:storage/images/mask-1.png");
+    expect(paths).toContain("image:storage/images/markup-1.png");
+  });
+
+  it("purge 删除蒙版与标记字节并清空来源行", () => {
+    const { db, root } = makeDb();
+    seedDerived(db, root);
+    purgeProject(db, new TaskCenter(db), "prj_1", ["image"]);
+    expect(existsSync(join(root, "storage", "images", "mask-1.png"))).toBe(false);
+    expect(existsSync(join(root, "storage", "images", "markup-1.png"))).toBe(false);
+    expect(db.select().from(mediaCandidateSources).all()).toHaveLength(0);
+  });
+
+  it("删子候选级联删来源行；删父候选不影响子候选的来源行", () => {
+    const { db, root } = makeDb();
+    seedDerived(db, root);
+    db.delete(mediaCandidates).where(eq(mediaCandidates.id, "mcd_1")).run();
+    expect(db.select().from(mediaCandidateSources).all()).toHaveLength(3);
+    db.delete(mediaCandidates).where(eq(mediaCandidates.id, "mcd_child")).run();
+    expect(db.select().from(mediaCandidateSources).all()).toHaveLength(0);
+  });
+});
+
+describe("D-801 拉片与项目清除", () => {
+  function seedBreakdown(db: ReturnType<typeof createDb>, root: string) {
+    seedProject(db, root);
+    writeDataFile(root, "storage/intermediate/breakdowns/rbd_1/shot-0.jpg", "frame-bytes");
+    db.insert(mediaAssetVersions)
+      .values({
+        id: "ver_ref",
+        ownerUserId: "usr_1",
+        dataRef: "storage/videos/clip.mp4",
+        sha256: "ref",
+        byteLength: 1,
+        mediaKind: "video",
+        mediaType: "video/mp4",
+        createdAt: 1,
+      })
+      .run();
+    db.insert(referenceBreakdowns)
+      .values({
+        id: "rbd_1",
+        projectId: "prj_1",
+        sourceMediaVersionId: "ver_ref",
+        params: {},
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(referenceBreakdownShots)
+      .values({
+        id: "rbs_1",
+        breakdownId: "rbd_1",
+        projectId: "prj_1",
+        ord: 0,
+        startMs: 0,
+        endMs: 1000,
+        keyframeRef: "storage/intermediate/breakdowns/rbd_1/shot-0.jpg",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardReferenceSuggestions)
+      .values({
+        id: "rsg_1",
+        projectId: "prj_1",
+        storyboardId: "sb_1",
+        breakdownId: "rbd_1",
+        shotId: "rbs_1",
+        suggested: { durationSec: 1 },
+        baseline: { durationSec: 3 },
+        fieldStates: { durationSec: "pending" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  it("收集每镜代表帧为图片引用", () => {
+    const { db, root } = makeDb();
+    seedBreakdown(db, root);
+    const paths = collectProjectMediaRefs(db, "prj_1").map((ref) => `${ref.kind}:${ref.path}`);
+    expect(paths).toContain("image:storage/intermediate/breakdowns/rbd_1/shot-0.jpg");
+  });
+
+  it("purge 删除拉片三表行，并按图片范围删除代表帧", () => {
+    const { db, root } = makeDb();
+    seedBreakdown(db, root);
+    purgeProject(db, new TaskCenter(db), "prj_1", ["image"]);
+    expect(db.select().from(referenceBreakdowns).all()).toHaveLength(0);
+    expect(db.select().from(referenceBreakdownShots).all()).toHaveLength(0);
+    expect(db.select().from(storyboardReferenceSuggestions).all()).toHaveLength(0);
+    expect(
+      existsSync(join(root, "storage", "intermediate", "breakdowns", "rbd_1", "shot-0.jpg")),
+    ).toBe(false);
+    expect(existsSync(join(root, "storage", "videos", "clip.mp4"))).toBe(true);
+  });
+
+  it("不选图片范围时代表帧字节保留，行仍被清除", () => {
+    const { db, root } = makeDb();
+    seedBreakdown(db, root);
+    purgeProject(db, new TaskCenter(db), "prj_1", []);
+    expect(db.select().from(referenceBreakdowns).all()).toHaveLength(0);
+    expect(
+      existsSync(join(root, "storage", "intermediate", "breakdowns", "rbd_1", "shot-0.jpg")),
+    ).toBe(true);
+  });
+});
+
+describe("D-1108 media ref columns derive from the data map", () => {
+  function seedSheet(db: ReturnType<typeof createDb>, root: string) {
+    seedProject(db, root);
+    writeDataFile(root, "storage/images/sheet.png", "sheet-bytes");
+    db.update(assets)
+      .set({ sheetKind: "character_sheet", sheetConfirmedImagePath: "storage/images/sheet.png" })
+      .where(eq(assets.id, "ast_1"))
+      .run();
+  }
+
+  it("collects assets.sheetConfirmedImagePath (missed before)", () => {
+    const { db, root } = makeDb();
+    seedSheet(db, root);
+    const paths = collectProjectMediaRefs(db, "prj_1").map((ref) => `${ref.kind}:${ref.path}`);
+    expect(paths).toContain("image:storage/images/sheet.png");
+  });
+
+  it("before/after deletion list: only the confirmed sheet is added, order unchanged", () => {
+    const { db, root } = makeDb();
+    seedSheet(db, root);
+    const paths = collectProjectMediaRefs(db, "prj_1").map((ref) => `${ref.kind}:${ref.path}`);
+    expect(paths).toEqual([
+      "image:storage/images/shared.png",
+      "image:storage/images/sheet.png",
+      "audio:storage/audio/line.wav",
+      "video:storage/videos/clip.mp4",
+    ]);
+  });
+
+  it("purge deletes the confirmed sheet bytes", () => {
+    const { db, root } = makeDb();
+    seedSheet(db, root);
+    purgeProject(db, new TaskCenter(db), "prj_1", ["image"]);
+    expect(existsSync(join(root, "storage", "images", "sheet.png"))).toBe(false);
+  });
 });

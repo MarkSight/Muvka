@@ -42,7 +42,6 @@ vi.mock("@/lib/i18n/provider", () => ({
       totalChapters: "Total chapters",
       generateBible: "Generate story bible",
       saveNovelSetup: "Save setup",
-      importNovel: "Import novel",
       pasteNovel: "Paste novel text",
       novelSetupSaveFailed: "Could not save novel setup",
       retry: "Retry",

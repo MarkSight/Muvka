@@ -39,6 +39,18 @@ export interface CommandPaletteRecentItem {
   route: string;
 }
 
+/** 缺省值用模块常量：默认参数每次渲染都新建数组，会让下面依赖它们的 memo 与键盘监听反复重建。 */
+const NO_RECENT_ITEMS: CommandPaletteRecentItem[] = [];
+const NO_COMMANDS: CommandPaletteCommand[] = [];
+
+/** 面板里的一条命令：选中后执行 `run` 而不是跳转（如打开项目级对话框）。 */
+export interface CommandPaletteCommand {
+  id: string;
+  title: string;
+  subtitle?: string;
+  run: () => void;
+}
+
 /**
  * 命令面板主体：开关由 `open` 控制，打开时清空查询、重置选中项并把焦点交给输入框。
  *
@@ -49,14 +61,17 @@ export function CommandPalette({
   projectId,
   open,
   onOpenChange,
-  recentItems = [],
+  recentItems = NO_RECENT_ITEMS,
   onNavigate,
+  commands = NO_COMMANDS,
 }: {
   projectId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   recentItems?: CommandPaletteRecentItem[];
   onNavigate?: (item: WorkflowSearchItem | CommandPaletteRecentItem) => void;
+  /** 命令：无查询时排在快捷入口之前；有查询时按标题包含匹配，排在搜索结果之前。 */
+  commands?: CommandPaletteCommand[];
 }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -107,13 +122,30 @@ export function CommandPalette({
     [t],
   );
 
-  // 三种列表来源，按优先级取一个：有查询串看搜索结果，否则优先调用方给的最近目标，最后才是内置快捷入口。
-  const displayItems =
-    query.trim().length < MIN_QUERY_LENGTH
-      ? recentItems.length > 0
-        ? recentItems
-        : defaultShortcuts
-      : items;
+  // 命令行：无查询时全部列出；有查询时按标题包含匹配（不区分大小写）。
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleCommands = useMemo(
+    () =>
+      normalizedQuery.length < MIN_QUERY_LENGTH
+        ? commands
+        : commands.filter((command) => command.title.toLowerCase().includes(normalizedQuery)),
+    [commands, normalizedQuery],
+  );
+  // 三种列表来源，按优先级取一个：有查询串看搜索结果，否则优先调用方给的最近目标，最后才是内置快捷入口；
+  // 命令永远排在最前。
+  const displayItems = useMemo<
+    Array<WorkflowSearchItem | CommandPaletteRecentItem | CommandPaletteCommand>
+  >(
+    () => [
+      ...visibleCommands,
+      ...(normalizedQuery.length < MIN_QUERY_LENGTH
+        ? recentItems.length > 0
+          ? recentItems
+          : defaultShortcuts
+        : items),
+    ],
+    [visibleCommands, normalizedQuery, recentItems, defaultShortcuts, items],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -188,7 +220,12 @@ export function CommandPalette({
   }, [open, displayItems, selectedIndex, onOpenChange]);
 
   /** 选中项落在当前项目里；模板里的项目 ID 只出现在 `/p/:projectId/` 前缀，替换时编码一次。 */
-  function navigate(item: WorkflowSearchItem | CommandPaletteRecentItem) {
+  function navigate(item: WorkflowSearchItem | CommandPaletteRecentItem | CommandPaletteCommand) {
+    if ("run" in item) {
+      onOpenChange(false);
+      item.run();
+      return;
+    }
     onNavigate?.(item);
     router.push(item.route.replace("/p/:projectId/", `/p/${encodeURIComponent(projectId)}/`));
     onOpenChange(false);
@@ -197,7 +234,7 @@ export function CommandPalette({
   if (!open) return null;
 
   // 跨分组连续计数：上下键在 group 之间也能接着走，鼠标悬停用同一个序号改高亮。
-  let flatIndex = 0;
+  let flatIndex = visibleCommands.length;
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--mal-overlay-modal)] p-6 pt-[12vh]"
@@ -260,31 +297,42 @@ export function CommandPalette({
                 </p>
               )}
             </>
-          ) : !items.length ? (
+          ) : !items.length && !visibleCommands.length ? (
             <p className="px-3 py-8 text-center text-13 text-fg-subtle">
               {text("workflowGuideCommandPaletteEmpty", "No results. Try another search term.")}
             </p>
           ) : (
-            groups.map((group) => (
-              <section key={group.kind} className="mb-2 last:mb-0">
-                <h2 className="px-3 pb-1 pt-2 text-11 font-medium uppercase tracking-wider text-fg-subtle">
-                  {text(groupLabelKey(group.kind), group.kind)}
-                  {group.truncated ? " · …" : ""}
-                </h2>
-                {group.items.map((item) => {
-                  const index = flatIndex++;
-                  return (
-                    <SearchResultButton
-                      key={item.id}
-                      item={item}
-                      selected={index === selectedIndex}
-                      onClick={() => navigate(item)}
-                      onMouseEnter={() => setSelectedIndex(index)}
-                    />
-                  );
-                })}
-              </section>
-            ))
+            <>
+              {visibleCommands.map((command, index) => (
+                <SearchResultButton
+                  key={command.id}
+                  item={command}
+                  selected={index === selectedIndex}
+                  onClick={() => navigate(command)}
+                  onMouseEnter={() => setSelectedIndex(index)}
+                />
+              ))}
+              {groups.map((group) => (
+                <section key={group.kind} className="mb-2 last:mb-0">
+                  <h2 className="px-3 pb-1 pt-2 text-11 font-medium uppercase tracking-wider text-fg-subtle">
+                    {text(groupLabelKey(group.kind), group.kind)}
+                    {group.truncated ? " · …" : ""}
+                  </h2>
+                  {group.items.map((item) => {
+                    const index = flatIndex++;
+                    return (
+                      <SearchResultButton
+                        key={item.id}
+                        item={item}
+                        selected={index === selectedIndex}
+                        onClick={() => navigate(item)}
+                        onMouseEnter={() => setSelectedIndex(index)}
+                      />
+                    );
+                  })}
+                </section>
+              ))}
+            </>
           )}
         </div>
         <div className="flex items-center gap-3 border-t border-line px-4 py-2 text-10 text-fg-subtle">
@@ -325,7 +373,7 @@ function SearchResultButton({
   onClick,
   onMouseEnter,
 }: {
-  item: WorkflowSearchItem | CommandPaletteRecentItem;
+  item: WorkflowSearchItem | CommandPaletteRecentItem | CommandPaletteCommand;
   selected: boolean;
   onClick: () => void;
   onMouseEnter: () => void;

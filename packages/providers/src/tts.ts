@@ -157,7 +157,7 @@ function buildSpeechBody(input: TtsSynthesizeInput, caps: SpeechCaps): Record<st
 export function createTtsTransport(
   def: ProviderDef,
   config: ProviderConfig,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): TtsTransport {
   const baseUrl = providerBaseUrl(def, config);
   if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);

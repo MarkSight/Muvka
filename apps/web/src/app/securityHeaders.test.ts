@@ -20,6 +20,12 @@ describe("web security headers", () => {
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(headers["X-Frame-Options"]).toBe("DENY");
     expect(headers["Referrer-Policy"]).toBe("no-referrer");
-    expect(headers["Permissions-Policy"]).toContain("camera=()");
+    // 麦克风只对本页开放（语音输入），摄像头等其余能力保持关闭。
+    const policy = headers["Permissions-Policy"] ?? "";
+    expect(policy).toContain("microphone=(self)");
+    expect(policy).toContain("camera=()");
+    expect(policy).toContain("geolocation=()");
+    expect(policy).toContain("payment=()");
+    expect(policy).toContain("usb=()");
   });
 });

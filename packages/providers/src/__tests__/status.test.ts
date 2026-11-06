@@ -588,6 +588,63 @@ describe("probeProviderModel", () => {
     expect(unreachable.httpStatus).toBeNull();
   });
 
+  it("redacts the credential from a transport error detail (2026-11-05 regression)", async () => {
+    const secret = "sk-live-0123456789abcdef";
+    const failing = fakeFetch(
+      new Error(
+        `connect failed: https://user:pw@ark.example.test/models?api_key=${secret} token ${secret}`,
+      ),
+    );
+    const probe = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test", apiKey: `Bearer ${secret}` } }),
+      "m",
+      failing,
+    );
+    expect(probe.code).toBe("model_probe_unreachable");
+    expect(probe.detail).not.toContain(secret);
+    expect(probe.detail).not.toContain("user:pw");
+    expect(probe.detail).toContain("[redacted]");
+
+    const status = await checkConnection(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test", apiKey: secret } }),
+      failing,
+    );
+    expect(status.state).toBe("disconnected");
+    expect(status.detail).not.toContain(secret);
+    expect(status.detail).toContain("[redacted]");
+  });
+
+  it("redacts every password-typed input, not only apiKey", async () => {
+    const def = {
+      ...openaiDef,
+      inputs: [
+        ...openaiDef.inputs,
+        {
+          key: "orgSecret",
+          label: "Org",
+          type: "password" as const,
+          required: false,
+          placeholder: "",
+          fixed: false,
+        },
+      ],
+    } as ProviderDef;
+    const status = await checkConnection(
+      def,
+      config({
+        inputValues: {
+          baseUrl: "https://ark.example.test",
+          apiKey: "key-aaaa-1111",
+          orgSecret: "org-bbbb-2222",
+        },
+      }),
+      fakeFetch(new Error("failed org-bbbb-2222 and key-aaaa-1111")),
+    );
+    expect(status.detail).toBe("failed [redacted] and [redacted]");
+  });
+
   it("never reports success without a base URL", async () => {
     let called = false;
     const result = await probeProviderModel(
@@ -813,5 +870,45 @@ describe("checkConnection probe self-heal", () => {
 
     expect(requestedUrl).toBe("https://ark.test/api/v3/models");
     expect(status.state).toBe("connected");
+  });
+});
+
+describe("checkConnection generic_transcription", () => {
+  const def = BUILTIN_PROVIDERS.find((p) => p.id === "generic-transcription") as ProviderDef;
+  const cfg = (inputValues: Record<string, string>) => config({ providerId: def.id, inputValues });
+
+  it("pings the model listing derived from the transcription address", async () => {
+    let requestedUrl = "";
+    const status = await checkConnection(
+      def,
+      cfg({ baseUrl: "http://127.0.0.1:9000", apiKey: "k" }),
+      (async (url: string) => {
+        requestedUrl = url;
+        return { ok: true, status: 200 } as Response;
+      }) as typeof fetch,
+    );
+    expect(requestedUrl).toBe("http://127.0.0.1:9000/v1/models");
+    expect(status.state).toBe("connected");
+  });
+
+  it("marks a server without a model listing as unverified instead of unavailable", async () => {
+    const status = await checkConnection(
+      def,
+      cfg({ baseUrl: "http://127.0.0.1:9000" }),
+      fakeFetch(404),
+    );
+    expect(status.state).toBe("unknown");
+    expect(status.detail).toContain("model listing unavailable");
+  });
+
+  it("still reports a rejected credential and a missing base URL as disconnected", async () => {
+    const rejected = await checkConnection(
+      def,
+      cfg({ baseUrl: "http://127.0.0.1:9000", apiKey: "bad" }),
+      fakeFetch(401),
+    );
+    expect(rejected.state).toBe("disconnected");
+    const missing = await checkConnection(def, cfg({}), fakeFetch(200));
+    expect(missing).toMatchObject({ state: "disconnected", detail: "no base URL" });
   });
 });

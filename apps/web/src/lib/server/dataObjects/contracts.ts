@@ -57,6 +57,8 @@ export interface DomainSuccess<T> {
   version?: number;
   /** true 表示命中了已有数据、本次没有实际写入。 */
   reused?: boolean;
+  /** 结构化补充信息；写入边界规范化资产引用后残留的问题放在 `mentionIssues`。 */
+  details?: unknown;
 }
 
 /** 失败结果；不抛异常，靠 `ok: false` 与 `code` 传递。 */
@@ -94,12 +96,12 @@ export function createOperationContext(input: OperationContext): OperationContex
 
 /**
  * 构造成功结果；`changes` 经 `collectProjectChanges` 按身份去重。
- * `version`/`reused` 只在显式给出时才写入对象，避免多出 `undefined` 键影响结果的相等比较。
+ * `version`/`reused`/`details` 只在显式给出时才写入对象，避免多出 `undefined` 键影响结果的相等比较。
  */
 export function domainSuccess<T>(
   value: T,
   changes: ProjectChange[] = [],
-  metadata: { version?: number; reused?: boolean } = {},
+  metadata: { version?: number; reused?: boolean; details?: unknown } = {},
 ): DomainSuccess<T> {
   return {
     ok: true,
@@ -107,6 +109,7 @@ export function domainSuccess<T>(
     changes: collectProjectChanges(changes),
     ...(metadata.version === undefined ? {} : { version: metadata.version }),
     ...(metadata.reused === undefined ? {} : { reused: metadata.reused }),
+    ...(metadata.details === undefined ? {} : { details: metadata.details }),
   };
 }
 

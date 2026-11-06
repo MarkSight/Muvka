@@ -92,6 +92,12 @@ export interface ComfyWorkflowMapping {
   seedPaths: string[];
   /** 输出文件所在的 Save/Create 节点。 */
   outputNodeId?: string;
+  /**
+   * 蒙版编辑的两个注入点，只在「编辑原图加载节点 + 颜色通道蒙版加载节点」同时存在时出现；
+   * 编辑原图的加载节点因此不再计入 `imagePaths`。
+   */
+  editSourcePath?: string;
+  editMaskPath?: string;
   /** 图上存在 ReferenceLatent 梯子时出现，此时参考图可 0..N 张。 */
   referenceChain?: ComfyReferenceChain;
   /**
@@ -285,6 +291,10 @@ function stableJson(value: unknown): string {
  * 兜底目标：在提交用的副本上改写 `length` 可以绕开该链，同时不动用户自己的 workflow 文件。
  */
 const LTX_DURATION_NODE_TYPES = new Set(["EmptyLTXVLatentVideo", "EmptyLTXVLatentVideoAudio"]);
+
+const EDIT_SOURCE_TITLE_RE = /edit[\s_-]?source|源图/i;
+/** 红 / 绿 / 蓝通道蒙版加载节点才算编辑蒙版。 */
+const EDIT_MASK_COLOR_CHANNELS = new Set(["red", "green", "blue"]);
 
 /** 节点的展示标题；没有标题时返回空串（后面的正则匹配都按空串处理）。 */
 function title(node: ComfyNode): string {
@@ -533,6 +543,8 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     .sort((a, b) => Number(a) - Number(b));
 
   const imagePaths: string[] = [];
+  const editSourcePaths: string[] = [];
+  const editMaskPaths: string[] = [];
   const audioPaths: string[] = [];
   const clipPositive: string[] = [];
   const clipNegative: string[] = [];
@@ -553,8 +565,15 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     if (!node) continue;
     const cls = node.class_type;
 
-    if (cls === "LoadImage") imagePaths.push(`${id}.inputs.image`);
-    else if (/LoadAudio/i.test(cls)) audioPaths.push(`${id}.inputs.audio`);
+    if (cls === "LoadImage") {
+      imagePaths.push(`${id}.inputs.image`);
+      if (EDIT_SOURCE_TITLE_RE.test(title(node))) editSourcePaths.push(`${id}.inputs.image`);
+    } else if (cls === "LoadImageMask") {
+      // 透明度通道的蒙版语义与「白 = 编辑」约定不同，不识别（fail-closed）。
+      if (EDIT_MASK_COLOR_CHANNELS.has(String(node.inputs.channel))) {
+        editMaskPaths.push(`${id}.inputs.image`);
+      }
+    } else if (/LoadAudio/i.test(cls)) audioPaths.push(`${id}.inputs.audio`);
     else if (cls === "CLIPTextEncode") {
       (NEGATIVE_RE.test(title(node)) ? clipNegative : clipPositive).push(`${id}.inputs.text`);
     } else if (cls === QWEN_IMAGE_TEXT_ENCODE) {
@@ -651,9 +670,12 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
       }
     }
   }
-  const genericImagePaths = h3
-    ? imagePaths.filter((p) => !h3LoaderIds.has(p.split(".")[0] ?? ""))
-    : imagePaths;
+  const editSourcePath = editSourcePaths[0];
+  const editMaskPath = editMaskPaths[0];
+  const hasEditPair = editSourcePath !== undefined && editMaskPath !== undefined;
+  const genericImagePaths = (
+    h3 ? imagePaths.filter((p) => !h3LoaderIds.has(p.split(".")[0] ?? "")) : imagePaths
+  ).filter((p) => !(hasEditPair && p === editSourcePath));
   const genericAudioPaths = h3
     ? audioPaths.filter((p) => !h3LoaderIds.has(p.split(".")[0] ?? ""))
     : audioPaths;
@@ -709,6 +731,7 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths: genericImagePaths,
     ...(imageSlots ? { imageSlots } : {}),
+    ...(hasEditPair ? { editSourcePath, editMaskPath } : {}),
     audioPaths: genericAudioPaths,
     promptPath: h3?.promptPath ?? clipPositive[0] ?? qwenPromptPath,
     promptStage: h3 ? "h3_rewrite" : "creative_instruction",
@@ -1135,6 +1158,13 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
               field: "audio",
               as: "url_array",
             },
+          ]
+        : []),
+      // ── 蒙版编辑：两个槽位同时存在才产出，字段名与 `inputContractFromModel` 一致 ──
+      ...(mapping.editSourcePath && mapping.editMaskPath
+        ? [
+            { role: "edit_source", required: true, min: 1, max: 1, field: "image", as: "url" },
+            { role: "edit_mask", required: true, min: 1, max: 1, field: "mask", as: "url" },
           ]
         : []),
       // ── 经典的 LoadImage / LoadAudio workflow ──

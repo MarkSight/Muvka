@@ -6,6 +6,7 @@
  * 边界：转写内容和标题怎么算由 `agentConversations` 决定，本文件只钳制分页参数。
  */
 
+import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import {
   createAgentConversation,
   getActiveAgentSessionId,
@@ -20,7 +21,7 @@ import { NextResponse } from "next/server";
  * 鉴权与隔离：`requireProject`，只按项目过滤。
  * 输入：query 只有 `offset`、`limit` 两个裸数字，没有 schema；`limit` 钳在 1～100，缺省 5。
  * 成功：`{activeSessionId, conversations, hasMore}`，按最后消息时间倒序；`activeSessionId` 为
- * null 表示项目还没有会话。
+ * null 表示项目还没有会话；每项合并进程内注册表的 `active`（该会话此刻有轮次在跑，通知用）。
  * 错误：项目不可见 404 `not_found`。
  * 副作用：无。注意 `hasMore` 只表示本页取满（可能还有下一页），不是精确计数。
  */
@@ -32,7 +33,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const url = new URL(req.url);
   const offset = Number(url.searchParams.get("offset") ?? 0);
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 5)));
-  const conversations = listAgentConversations(projectId, offset, limit);
+  const conversations = listAgentConversations(projectId, offset, limit).map((conversation) => ({
+    ...conversation,
+    active: agentTurnRegistry.snapshot(projectId, conversation.id) !== null,
+  }));
   return NextResponse.json({
     activeSessionId: getActiveAgentSessionId(projectId),
     conversations,

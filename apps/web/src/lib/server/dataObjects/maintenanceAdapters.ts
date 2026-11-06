@@ -12,6 +12,7 @@
  */
 import type { MuvkaDb } from "@muvka/db";
 import { projects } from "@muvka/db";
+import { migrateAssetMentionIds } from "../assetMentionMigration";
 import { reconcileProjectAssets } from "../assetReconcile";
 import { recoverLegacyAssetMediaFromSessionSnapshots } from "../legacyAssetMediaRecovery";
 import { ensureMediaCandidatesBackfilled } from "../mediaCandidates";
@@ -95,6 +96,22 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
     action: "append immutable metering observations",
     settlement: "records are never updated; project purge may delete the project partition",
   },
+  {
+    id: "asset_mention_ids",
+    path: "apps/web/src/lib/server/assetMentionMigration.ts",
+    trigger: "startup_once",
+    tables: [
+      "assets",
+      "derivedAssets",
+      "storyboards",
+      "videoTracks",
+      "scriptWorkspaces",
+      "scriptEpisodes",
+      "episodeProductionWorkspaces",
+    ],
+    action: "rewrite asset mention tokens that name exactly one project asset to id tokens",
+    settlement: "idempotent once every remaining name token is unknown or ambiguous",
+  },
 ];
 
 /**
@@ -109,6 +126,8 @@ export function runStartupDataRepairs(db: MuvkaDb): void {
   ensureStoryboardRowsRepaired(db);
   ensureMediaCandidatesBackfilled(db);
   repairSelectedVideoTrackStates(db);
+  // 引用格式迁移放在分镜去重之后：分镜合并后的关联资产才是同名消歧的依据。
+  migrateAssetMentionIds(db);
   for (const project of db.select({ id: projects.id }).from(projects).all())
     reconcileProjectAssets(db, project.id);
 }

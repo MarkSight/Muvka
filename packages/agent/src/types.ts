@@ -48,6 +48,19 @@ export interface AgentMessage {
   topics?: string;
   /** 缓存断点标记；构造载荷时才落到 provider 请求上。 */
   cacheMarker?: boolean;
+  /**
+   * 所属回合 id。回合首条用户消息与回合内引导带它，编辑 / 分支据此定位切点；
+   * 本字段上线前的旧历史没有它，视为无锚点（D-1007）。
+   */
+  turnId?: string;
+  /** 回合内引导的队列条目 id；有它的用户消息不是回合首条（D-1001）。 */
+  steerId?: string;
+}
+
+/** 宿主从排队队列取出、要注入回合尾部的一条用户引导。 */
+export interface SteeringInput {
+  id: string;
+  text: string;
 }
 
 /** 支持视觉的文本模型可接受的内容块，与具体 provider 无关。 */
@@ -128,6 +141,8 @@ export const INTERNAL_FIELDS = [
   "topics",
   "cacheMarker",
   "toolError",
+  "turnId",
+  "steerId",
 ] as const;
 
 /**

@@ -21,7 +21,7 @@ import { COMFYUI_LOCAL_GENERATION_PROFILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@
 import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import { TaskCenter } from "@muvka/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hydrateProviderConfig } from "../secrets";
+import { hydrateProviderConfig, readNetworkSecret } from "../secrets";
 import { creationGenerationTaskInput } from "../taskSubmission";
 import { applyTaskTerminalEffects } from "../taskTerminalEffects";
 import { runCreationGeneration } from "../workers";
@@ -35,6 +35,7 @@ import {
   deleteProviderConfig,
   ensureComfyWorkflowFile,
   failComfyWorkflowFile,
+  saveOutboundNetworkSettings,
   upsertGlobalModelBinding,
   upsertProviderConfig,
 } from "./systemConfigCommands";
@@ -351,6 +352,156 @@ function imageRecipe() {
     selection: { policy: "auto" },
   } as const;
 }
+
+describe("saveOutboundNetworkSettings (D-901)", () => {
+  const custom = { scheme: "http" as const, host: "proxy.test", port: 3128, username: "alice" };
+  const base = {
+    mode: "custom" as const,
+    bypass: ["internal.test"],
+    remoteMedia: "proxy" as const,
+  };
+
+  function storedRow(db: ReturnType<typeof makeDb>) {
+    const row = db.$client
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get("outbound_network") as { value: string } | undefined;
+    return row ? { raw: row.value, parsed: JSON.parse(row.value) } : null;
+  }
+
+  it("saving a custom proxy stores only a secret ref in settings and the password in the secret store", () => {
+    const db = makeDb();
+    const result = saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 0, custom: { ...custom, password: "hunter2-secret" } },
+      "u1",
+    );
+    expect(result.ok).toBe(true);
+    const row = storedRow(db)!;
+    expect(row.raw).not.toContain("hunter2-secret");
+    expect(row.parsed.custom.passwordRef).toBe("secret://network/outbound-proxy%2Fpassword/1");
+    expect(row.parsed).toMatchObject({ revision: 1, updatedBy: "u1", mode: "custom" });
+    expect(readNetworkSecret(row.parsed.custom.passwordRef)).toBe("hunter2-secret");
+    if (!result.ok) return;
+    expect(JSON.stringify(result.value)).not.toContain("hunter2-secret");
+    expect(result.value.settings.custom).toMatchObject({ passwordSet: true, password: "•••" });
+    expect(result.value.settings.revision).toBe(1);
+  });
+
+  it("a stale expectedRevision returns version_conflict with the current revision", () => {
+    const db = makeDb();
+    saveOutboundNetworkSettings(db, { ...base, expectedRevision: 0, custom }, "u1");
+    const stale = saveOutboundNetworkSettings(db, { ...base, expectedRevision: 0, custom }, "u1");
+    expect(stale).toMatchObject({
+      ok: false,
+      code: "version_conflict",
+      retryable: true,
+      details: { currentRevision: 1 },
+    });
+  });
+
+  it("masked or empty password keeps the saved one, clearPassword removes it", () => {
+    const db = makeDb();
+    saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 0, custom: { ...custom, password: "first-pass" } },
+      "u1",
+    );
+    const keepMask = saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 1, custom: { ...custom, password: "•••" } },
+      "u1",
+    );
+    expect(keepMask.ok && keepMask.value.settings.custom?.passwordSet).toBe(true);
+    const keepEmpty = saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 2, custom: { ...custom, password: "" } },
+      "u1",
+    );
+    expect(keepEmpty.ok && keepEmpty.value.settings.custom?.passwordSet).toBe(true);
+    const ref = storedRow(db)!.parsed.custom.passwordRef;
+    expect(readNetworkSecret(ref)).toBe("first-pass");
+
+    const cleared = saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 3, custom, clearPassword: true },
+      "u1",
+    );
+    expect(cleared.ok && cleared.value.settings.custom).toMatchObject({
+      passwordSet: false,
+      password: "",
+    });
+    expect(storedRow(db)!.parsed.custom.passwordRef).toBeNull();
+    expect(readNetworkSecret(ref)).toBeNull();
+  });
+
+  it("a new password replaces the old ref and prunes it", () => {
+    const db = makeDb();
+    saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 0, custom: { ...custom, password: "old-pass" } },
+      "u1",
+    );
+    const oldRef = storedRow(db)!.parsed.custom.passwordRef;
+    saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 1, custom: { ...custom, password: "new-pass" } },
+      "u1",
+    );
+    const newRef = storedRow(db)!.parsed.custom.passwordRef;
+    expect(newRef).not.toBe(oldRef);
+    expect(readNetworkSecret(oldRef)).toBeNull();
+    expect(readNetworkSecret(newRef)).toBe("new-pass");
+  });
+
+  it("switching to direct keeps the custom fields for later", () => {
+    const db = makeDb();
+    saveOutboundNetworkSettings(
+      db,
+      { ...base, expectedRevision: 0, custom: { ...custom, password: "kept-pass" } },
+      "u1",
+    );
+    const direct = saveOutboundNetworkSettings(
+      db,
+      { ...base, mode: "direct", expectedRevision: 1, custom: null },
+      "u1",
+    );
+    expect(direct.ok && direct.value.settings).toMatchObject({
+      mode: "direct",
+      custom: { host: "proxy.test", passwordSet: true },
+    });
+    expect(readNetworkSecret(storedRow(db)!.parsed.custom.passwordRef)).toBe("kept-pass");
+  });
+
+  it("rejects invalid input with per-field details and writes nothing", () => {
+    const db = makeDb();
+    const bad = saveOutboundNetworkSettings(
+      db,
+      {
+        ...base,
+        expectedRevision: 0,
+        custom: { ...custom, username: "a:b" },
+        bypass: ["ok.test", "bad host"],
+      },
+      "u1",
+    );
+    expect(bad).toMatchObject({ ok: false, code: "invalid_input", retryable: false });
+    expect(JSON.stringify(bad)).toContain("bypass");
+    expect(storedRow(db)).toBeNull();
+  });
+
+  it("a damaged row is overwritten by a save with expectedRevision 0", () => {
+    const db = makeDb();
+    db.$client
+      .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+      .run("outbound_network", "{broken");
+    const result = saveOutboundNetworkSettings(
+      db,
+      { ...base, mode: "direct", expectedRevision: 0, custom: null },
+      "u1",
+    );
+    expect(result.ok && result.value.settings.revision).toBe(1);
+  });
+});
 
 describe("D-004 冻结工作流身份绑定", () => {
   it("内容寻址 id：同 kind/name/json 重导入复用同一行，不产生孤儿引用；内容不同则新 id", () => {

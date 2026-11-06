@@ -44,7 +44,7 @@ const GROUP_DOT_CLASSES: Record<StateGroup, string> = {
 };
 
 /** 状态字符串到视觉组的映射；未登记的状态落回 `neutral`，不会因为新状态出现而报错。 */
-const STATE_GROUPS: Record<string, StateGroup> = {
+export const STATE_GROUPS: Record<string, StateGroup> = {
   idle: "neutral",
   // 任务自己的 `pending` 表示已受理、在等调度位，不只是空闲，所以与 `queued` 同组；
   // 仍是中性，因为还没有可见的运行产物。
@@ -64,6 +64,8 @@ const STATE_GROUPS: Record<string, StateGroup> = {
   abandoned_pending: "neutral",
   expired: "neutral",
   ignored: "neutral",
+  // 远端查询中断窗口超时后暂停自动轮询，待用户重查或放弃，按中性状态呈现（D-1115 / D-1116）。
+  interrupted: "neutral",
   // 共享 `TaskState` 之外的宣发批量与对账状态。
   completed: "success",
   completed_with_failures: "warning",

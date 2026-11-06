@@ -219,19 +219,9 @@ describe("prompt injection policy", () => {
       targetKind: "derived_asset",
       targetId: "drv_1",
     });
-    const editIntent = compileImageGenerationIntent(db, {
-      projectId: "prj_1",
-      targetKind: "derived_asset",
-      targetId: "drv_1",
-      instruction: "make the rain coat darker",
-    });
 
     expect(generateIntent.material).toEqual([
       { role: "identity_ref", value: "storage/images/lead-main.png", label: "Lead" },
-    ]);
-    expect(editIntent.material.map((item) => item.value)).toEqual([
-      "storage/images/old-rain-coat.png",
-      "storage/images/lead-main.png",
     ]);
   });
 

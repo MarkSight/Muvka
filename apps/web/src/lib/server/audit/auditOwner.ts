@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { dataPath } from "@muvka/db";
-import { newId, now } from "@muvka/shared";
+import { newId, now, redactSecretValues } from "@muvka/shared";
 import Database from "better-sqlite3";
 
 /** 一次审计的归属类型：`chat_turn` = 对话回合，`task` = 后台任务。 */
@@ -742,6 +742,95 @@ function sanitizeAuditValue(
     );
   }
   return value;
+}
+
+/** 长度超过它的纯 base64 串视为内联媒体，不原样保留（字符数）。 */
+const INLINE_BASE64_MIN_CHARS = 256;
+const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
+
+/** 把 `data:` URL 或超长 base64 串折叠成体积摘要；不是内联媒体返回 null。 */
+function foldInlineMedia(text: string): Record<string, unknown> | null {
+  const dataUrl = /^data:([^;,]*)((?:;[^;,]*)*),/i.exec(text);
+  if (dataUrl) {
+    const payload = text.slice(dataUrl[0].length);
+    const isBase64 = /;base64/i.test(dataUrl[2] ?? "");
+    return {
+      inlineMedia: true,
+      mediaType: dataUrl[1] || "application/octet-stream",
+      bytes: isBase64 ? base64ByteLength(payload) : Buffer.byteLength(payload),
+    };
+  }
+  if (text.length > INLINE_BASE64_MIN_CHARS && BASE64_BODY.test(text)) {
+    return {
+      inlineMedia: true,
+      mediaType: "application/octet-stream",
+      bytes: base64ByteLength(text),
+    };
+  }
+  return null;
+}
+
+function base64ByteLength(payload: string): number {
+  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
+  return Math.floor((payload.length * 3) / 4) - padding;
+}
+
+/** 按字节上限截断字符串，不在多字节字符中间切断；返回值带 `[truncated]` 尾标。 */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const cut = Buffer.from(text).subarray(0, maxBytes).toString("utf8").replace(/�+$/, "");
+  return `${cut}…[truncated]`;
+}
+
+function sanitizeExchangeValue(
+  value: unknown,
+  secrets: readonly string[],
+  key = "",
+  depth = 0,
+): unknown {
+  if (SECRET_FIELD.test(key)) return "[redacted]";
+  if (depth >= 8) return "[depth-limited]";
+  if (typeof value === "string") {
+    const folded = foldInlineMedia(value);
+    if (folded) return folded;
+    // 先脱敏再截断：秘密值跨过截断边界时不会留下可识别的前半段
+    return truncateUtf8(redactSecretValues(value, secrets), MAX_AUDIT_STRING_BYTES);
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map((item) => sanitizeExchangeValue(item, secrets, key, depth + 1));
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: sanitizeExchangeValue(value.message, secrets, "error", depth + 1),
+    };
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .slice(0, 100)
+        .map(([childKey, child]) => [
+          childKey,
+          sanitizeExchangeValue(child, secrets, childKey, depth + 1),
+        ]),
+    );
+  }
+  return value;
+}
+
+/**
+ * 供应商请求 / 响应交换的脱敏出口（试生成界面展示用）。
+ *
+ * 与 `sanitizeAuditValue` 共用字段名规则、深度 8、每层 100 项、字符串 2048 bytes 的边界，
+ * 差别有两处：不做内容摘要——测试台要让用户看清自己的测试提示词与供应商返回的错误原文，
+ * 这些数据只存在用户本人的试生成行里，不进审计库也不进日志；另外对所有字符串做值级脱敏
+ * （`secrets` 是已解密的凭证值），并把 `data:` URL 与超长 base64 折叠成 `{ inlineMedia, mediaType, bytes }`。
+ */
+export function sanitizeProviderExchange(
+  value: unknown,
+  opts: { secrets: readonly string[] },
+): unknown {
+  return sanitizeExchangeValue(value, opts.secrets);
 }
 
 /**
