@@ -93,7 +93,7 @@ describe("outbound URL policy", () => {
           },
           fetchImpl,
         }),
-      ).rejects.toMatchObject({ code: "url_forbidden" });
+      ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     },
   );
@@ -193,6 +193,27 @@ describe("outbound URL policy", () => {
         fetchImpl,
         lookupFn: publicLookup,
       }),
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("同源跳转每一跳重新校验：第二次解析落到私网仍然拒绝", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/b" } }));
+    let hop = 0;
+    const shiftingLookup = async () => {
+      hop += 1;
+      return hop === 1
+        ? [{ address: "93.184.216.34", family: 4 }]
+        : [{ address: "10.0.0.5", family: 4 }];
+    };
+    await expect(
+      fetchWithOutboundPolicy("https://media.example.com/a", {
+        purpose: "remote_media",
+        fetchImpl,
+        lookupFn: shiftingLookup,
+      }),
     ).rejects.toMatchObject({ code: "url_forbidden" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
@@ -250,37 +271,18 @@ describe("outbound request header hygiene (D-906)", () => {
     "User-Agent": "muvka",
   };
 
-  it("remote media cross-origin redirects drop authorization, cookie and custom headers", async () => {
+  it("拒绝 remote media 跨源重定向，请求头与后续请求一律不外发", async () => {
     const fetchImpl = redirectingFetch("https://cdn.other.test/x");
-    await fetchWithOutboundPolicy("https://media.example.test/a", {
-      purpose: "remote_media",
-      init: { headers: callerHeaders },
-      fetchImpl,
-      lookupFn: publicLookup,
-    });
-    const second = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
-    expect([...second.keys()].sort()).toEqual(["accept", "range", "user-agent"]);
-    // 第一跳仍带完整请求头
-    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
-      "Bearer secret",
-    );
-  });
-
-  it("keeps the narrowed headers for later hops once an origin change happened", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(null, { status: 302, headers: { location: "https://cdn.other.test/x" } }),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/y" } }))
-      .mockResolvedValueOnce(new Response("ok"));
-    await fetchWithOutboundPolicy("https://media.example.test/a", {
-      purpose: "remote_media",
-      init: { headers: callerHeaders },
-      fetchImpl,
-      lookupFn: publicLookup,
-    });
-    expect(new Headers(fetchImpl.mock.calls[2]?.[1]?.headers).has("authorization")).toBe(false);
+    await expect(
+      fetchWithOutboundPolicy("https://media.example.test/a", {
+        purpose: "remote_media",
+        init: { headers: callerHeaders },
+        fetchImpl,
+        lookupFn: publicLookup,
+      }),
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
+    // 第二跳目标零请求：请求头、URL、请求体都不离开原源
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("same-origin redirects keep caller headers", async () => {

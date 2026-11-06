@@ -39,7 +39,13 @@ export type OutboundPurpose = "provider" | "remote_media";
 
 /** 出站策略拒绝时抛的错误；`code` 稳定，调用方按 code 分类而不是读 message。 */
 export class OutboundPolicyError extends Error {
-  constructor(readonly code: "url_invalid" | "url_forbidden" | "redirect_limit") {
+  constructor(
+    readonly code:
+      | "url_invalid"
+      | "url_forbidden"
+      | "redirect_cross_origin_blocked"
+      | "redirect_limit",
+  ) {
     super(code);
   }
 }
@@ -111,25 +117,21 @@ export function classifyProxyFailure(error: unknown): OutboundProxyError | null 
   return null;
 }
 
-/** 重定向跨源后 `remote_media` 请求头只保留这些（其余如 authorization、cookie、自定义头全部丢弃）。 */
-const CROSS_ORIGIN_HEADER_ALLOWLIST = new Set(["accept", "accept-language", "user-agent", "range"]);
-
 /**
- * 每一跳派发前的请求头卫生：剥离调用方的 `proxy-*` 头（防伪造代理认证，也避免代理客户端拒绝）；
- * `narrow` 为真时只保留白名单。没有任何改动时原样返回调用方的对象，不改变其形状。
+ * 每一跳派发前的请求头卫生：剥离调用方的 `proxy-*` 头（防伪造代理认证，也避免代理客户端拒绝）。
+ * 没有任何改动时原样返回调用方的对象，不改变其形状。
  */
-function sanitizeOutboundHeaders(
-  headers: HeadersInit | undefined,
-  narrow: boolean,
-): HeadersInit | undefined {
+function sanitizeOutboundHeaders(headers: HeadersInit | undefined): HeadersInit | undefined {
   if (!headers) return headers;
   const source = new Headers(headers);
-  let changed = narrow;
+  let changed = false;
   const kept: Record<string, string> = {};
   for (const [key, value] of source.entries()) {
-    const drop = key.startsWith("proxy-") || (narrow && !CROSS_ORIGIN_HEADER_ALLOWLIST.has(key));
-    if (drop) changed = true;
-    else kept[key] = value;
+    if (key.startsWith("proxy-")) {
+      changed = true;
+      continue;
+    }
+    kept[key] = value;
   }
   return changed ? kept : headers;
 }
@@ -242,7 +244,8 @@ export async function resolveSafeOutboundTarget(
  * 超时：`timeoutMs` 缺省 30s，显式传 null 表示调用方的 signal 已经拥有整段截止时间（AI SDK 的
  * 模型调用就是这种情况，它的 signal 是空闲窗口而非固定计时器，不能被这里的默认值替换）。
  * 若同时给了调用方 signal 与超时，用 `AbortSignal.any` 合并。
- * 重定向：每次跳转都重新做地址校验；`provider` 用途只允许同源跳转，防止凭证被带到别的源。
+ * 重定向：任何用途跨源跳转（含 https→http 降级）一律拒绝（`redirect_cross_origin_blocked`），
+ * URL、请求头与请求体绝不发给另一源；同源跳转每一跳重新做地址校验并重新选路。
  * 跳转响应体会主动取消，避免连接悬着。
  */
 export async function fetchWithOutboundPolicy(
@@ -275,8 +278,6 @@ export async function fetchWithOutboundPolicy(
       : callerSignal
     : timeout;
   let current = raw;
-  // 一旦发生跨源跳转，`remote_media` 后续各跳的请求头保持收窄，不再恢复
-  let narrowHeaders = false;
 
   for (let redirect = 0; redirect <= maxRedirects; redirect++) {
     const target = await resolveSafeOutboundTarget(
@@ -300,7 +301,7 @@ export async function fetchWithOutboundPolicy(
           : "not_needed",
     });
     if (route.kind === "blocked") throw new OutboundProxyError(route.code);
-    const headers = sanitizeOutboundHeaders(options.init?.headers, narrowHeaders);
+    const headers = sanitizeOutboundHeaders(options.init?.headers);
     const init = {
       ...options.init,
       ...(headers === undefined ? {} : { headers }),
@@ -321,11 +322,10 @@ export async function fetchWithOutboundPolicy(
     if (!location) return response;
     await response.body?.cancel().catch(() => {});
     const next = new URL(location, url);
-    // provider 请求带凭证和提示词，重定向只能在同源内复用这些值。
-    if (options.purpose === "provider" && next.origin !== url.origin) {
-      throw new OutboundPolicyError("url_forbidden");
+    // 任何用途（含白名单私有源）跨源跳转一律拒绝：URL、请求头与请求体绝不发给另一源（INV-2）。
+    if (next.origin !== url.origin) {
+      throw new OutboundPolicyError("redirect_cross_origin_blocked");
     }
-    if (options.purpose === "remote_media" && next.origin !== url.origin) narrowHeaders = true;
     current = next.toString();
   }
   throw new OutboundPolicyError("redirect_limit");

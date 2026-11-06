@@ -1249,6 +1249,12 @@ const en = {
     "The saved proxy password is missing. Enter the proxy password again in Settings.",
   diagnosticCode_outbound_network_config_invalid:
     "The network proxy settings are damaged. Save the network settings again in Settings.",
+  diagnosticCode_url_invalid: "The link format is invalid, so the request cannot be sent.",
+  diagnosticCode_url_forbidden:
+    "The link was refused by the request policy (embedded credentials or a private address).",
+  diagnosticCode_redirect_cross_origin_blocked:
+    "The redirect of this request was refused: cross-origin redirects and redirects carrying a request body are not followed. Retry with the final download address.",
+  diagnosticCode_redirect_limit: "Too many redirects were returned. Retry with the final address.",
   diagnosticCode_export_candidate_not_exportable:
     "The selected result is not ready for export. Select a completed delivery result and try again.",
   diagnosticCode_billing_request_active:
@@ -5662,6 +5668,11 @@ const zh: Dict = {
     "读不到此设备的系统代理设置，请重试，或在设置里改用自定义代理",
   diagnosticCode_proxy_credentials_missing: "已保存的代理密码丢失，请在设置里重新填写代理密码",
   diagnosticCode_outbound_network_config_invalid: "网络代理设置已损坏，请在设置里重新保存网络设置",
+  diagnosticCode_url_invalid: "链接格式不合法，无法发送请求",
+  diagnosticCode_url_forbidden: "链接被请求策略拒绝（链接里内嵌了账号密码，或指向私网地址）",
+  diagnosticCode_redirect_cross_origin_blocked:
+    "这次请求的重定向被拒绝：跨源跳转和带请求体的跳转不跟随，请改用最终下载地址后重试",
+  diagnosticCode_redirect_limit: "重定向次数超过上限，请改用最终地址",
   diagnosticCode_export_candidate_not_exportable: "所选结果无法导出，请选择已完成的交付结果后重试",
   diagnosticCode_billing_request_active: "这次生成仍在进行，请等待完成或取消任务后再核对账单",
   diagnosticCode_provider_error_auth:
@@ -9556,6 +9567,13 @@ const ja: Dict = {
     "保存済みのプロキシパスワードが見つかりません。設定でプロキシのパスワードを入力し直してください。",
   diagnosticCode_outbound_network_config_invalid:
     "ネットワークプロキシの設定が壊れています。設定でネットワーク設定を保存し直してください。",
+  diagnosticCode_url_invalid: "リンクの形式が正しくないため、リクエストを送れません。",
+  diagnosticCode_url_forbidden:
+    "リンクはリクエストポリシーに拒否されました（資格情報の埋め込みまたはプライベートアドレス）。",
+  diagnosticCode_redirect_cross_origin_blocked:
+    "このリクエストのリダイレクトは拒否されました：クロスオリジンやリクエストボディ付きのリダイレクトは追従しません。最終的なダウンロードアドレスを使って再試行してください。",
+  diagnosticCode_redirect_limit:
+    "リダイレクトが上限回数を超えました。最終的なアドレスを使って再試行してください。",
   diagnosticCode_export_candidate_not_exportable:
     "選択した結果は書き出せません。完成済みの納品結果を選んでから再試行してください。",
   diagnosticCode_billing_request_active:

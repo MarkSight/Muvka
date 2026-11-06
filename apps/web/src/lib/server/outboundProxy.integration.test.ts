@@ -222,7 +222,7 @@ describe("outbound proxy transport (D-905 / D-906)", () => {
         outboundConfig: proxyConfig(endpoint(proxy.port)),
         lookupFn: publicLookup,
       }),
-    ).rejects.toMatchObject({ code: "url_forbidden" });
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
     expect(proxy.log.map((entry) => entry.target)).toEqual(["http://media.example.com:8081/a"]);
   });
 
@@ -344,7 +344,7 @@ describe("outbound proxy transport (D-905 / D-906)", () => {
         outboundConfig: proxyConfig(endpoint(proxy.port)),
         lookupFn: publicLookup,
       }),
-    ).rejects.toMatchObject({ code: "url_forbidden" });
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
     expect(proxy.log).toHaveLength(1);
   });
 

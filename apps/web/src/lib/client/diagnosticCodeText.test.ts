@@ -90,6 +90,10 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
       "visual_gate_confirmation_required",
       "unverifiable_attributes",
       "preserve_identity",
+      "url_invalid",
+      "url_forbidden",
+      "redirect_cross_origin_blocked",
+      "redirect_limit",
     ]) {
       expect(DIAGNOSTIC_CODES).toContain(code);
     }
@@ -111,6 +115,16 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
       expect(diagnosticCodeText(code, DICTIONARIES.zh), code).not.toBe(en);
       expect(diagnosticCodeText(code, DICTIONARIES.ja), code).not.toBe(en);
     }
+  });
+
+  it("出站跨源重定向拒绝码三语都给可行动指引（D-1507）", () => {
+    expect(DIAGNOSTIC_CODES).toContain("redirect_cross_origin_blocked");
+    const en = diagnosticCodeText("redirect_cross_origin_blocked", DICTIONARIES.en);
+    const zh = diagnosticCodeText("redirect_cross_origin_blocked", DICTIONARIES.zh);
+    const ja = diagnosticCodeText("redirect_cross_origin_blocked", DICTIONARIES.ja);
+    expect(en).toMatch(/final download address/);
+    expect(zh).toMatch(/最终下载地址/);
+    expect(ja).toMatch(/ダウンロードアドレス/);
   });
 
   it("码带 :后缀（如 :chunkId）时按码本身翻译，后缀不进文案", () => {
