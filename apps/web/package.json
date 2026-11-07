@@ -1,6 +1,6 @@
 {
   "name": "@muvka/web",
-  "version": "0.2.148",
+  "version": "0.2.149",
   "private": true,
   "scripts": {
     "dev": "node ../../scripts/next-serve.mjs dev",
