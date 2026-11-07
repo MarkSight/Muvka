@@ -68,3 +68,4 @@ playwright-report/
 
 # 本地工具状态目录（历史 MarkArtLand 本地数据，不入库）
 .markartland/
+.next-diag/

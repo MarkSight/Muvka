@@ -46,6 +46,14 @@ describe("window inactivity", () => {
     vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
     expect(isWindowInactive()).toBe(false);
   });
+
+  it("桌面壳主进程报告不可见时按未激活处理（Electron 最小化信号不翻转的兜底）", () => {
+    vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
+    window.dispatchEvent(new CustomEvent("muvka:window-visibility", { detail: { active: false } }));
+    expect(isWindowInactive()).toBe(true);
+    window.dispatchEvent(new CustomEvent("muvka:window-visibility", { detail: { active: true } }));
+    expect(isWindowInactive()).toBe(false);
+  });
 });
 
 describe("notification preference", () => {

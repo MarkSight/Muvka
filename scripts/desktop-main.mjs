@@ -32,6 +32,32 @@ app.setName("Muvka");
 // 桌面 profile 放在 data root 下，与浏览器壳共用同一份数据；data root 的判定只由 runtime-host 负责。
 app.setPath("userData", join(layout.dataRoot, "desktop-profile"));
 if (process.platform === "win32") app.setAppUserModelId("land.muvka.app");
+// 开发态 Electron 没有带 AUMId 的开始菜单快捷方式，Windows 会静默丢弃 toast（打包版由便携包
+// 归因）。这里幂等写一个仅用于通知归因的快捷方式：目标同启动命令，失败不影响启动
+// （toast 回到今天的静默不可见，已登记 launcher 规则「已知限制」）。
+if (process.platform === "win32" && !app.isPackaged && !smokePath) {
+  try {
+    shell.writeShortcutLink(
+      join(
+        app.getPath("appData"),
+        "Microsoft",
+        "Windows",
+        "Start Menu",
+        "Programs",
+        "Muvka (dev toast attribution).lnk",
+      ),
+      "create",
+      {
+        target: process.execPath,
+        args: `"${join(root, "scripts", "desktop-main.mjs")}"`,
+        description: "Muvka development notification attribution",
+        appUserModelId: "land.muvka.app",
+      },
+    );
+  } catch {
+    // 快捷方式写不进去只影响 toast 显示，不做任何恢复动作（不下载、不修复）。
+  }
+}
 let window;
 let backend;
 let origin;
@@ -103,6 +129,28 @@ async function openWorkspace() {
     else if (decision === "external")
       shell.openExternal(url).catch((error) => console.error(error.message));
   };
+  // Electron(Windows) 在窗口最小化 / 被遮挡时页面的 visibilityState 与 hasFocus 都不翻转
+  // （2026-11-06 桌面冒烟实证，enable-features 也救不回），通知的 isWindowInactive 两个信号
+  // 永远不成立。主进程知道真实窗口状态，经 executeJavaScript 派发自定义事件同步给页面
+  // （与 smoke 模式同一机制，不新增 preload / IPC 通道）；浏览器壳没有这些事件，走原信号。
+  const syncWindowVisibility = (active) => {
+    if (!window || window.isDestroyed()) return;
+    void window.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent("muvka:window-visibility", { detail: { active: ${active ? "true" : "false"} } }))`,
+      )
+      .catch(() => {});
+  };
+  for (const [event, active] of [
+    ["minimize", false],
+    ["restore", true],
+    ["blur", false],
+    ["focus", true],
+    ["hide", false],
+    ["show", true],
+  ]) {
+    window.on(event, () => syncWindowVisibility(active));
+  }
   window.webContents.setWindowOpenHandler(({ url }) => {
     navigate(url);
     return { action: "deny" };

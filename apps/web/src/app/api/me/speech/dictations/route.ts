@@ -105,10 +105,12 @@ export async function POST(req: Request) {
     await normalizeAudioChunk({ sourcePath: inputPath, chunk, outputPath: wavPath, signal });
 
     // 只有模型声明了该语言才发送；没声明（或不在声明里）就忽略，不报错。
+    // 模型可以完全不声明 languages（如内置 generic-transcription 的默认模型），
+    // 这里必须回退空数组，否则带语言提示的请求会抛 TypeError 变成裸 500（2026-11-06 桌面冒烟实证）。
     const declared = resolved.def.models.find(
       (model) => model.kind === "transcription" && model.modelName === resolved.modelName,
     );
-    const languages = declared?.kind === "transcription" ? declared.languages : [];
+    const languages = declared?.kind === "transcription" ? (declared.languages ?? []) : [];
     const language =
       typeof languageHint === "string" && languages.includes(languageHint)
         ? languageHint
@@ -136,6 +138,8 @@ export async function POST(req: Request) {
         502,
       );
     }
+    // 未分类异常目前只会变成裸 500；不落栈就无法定位生产环境里的管线失败（2026-11-06 桌面冒烟实证）。
+    console.error("[dictations] unclassified failure:", error);
     return fail("dictation_failed", 500);
   } finally {
     clearTimeout(timer);

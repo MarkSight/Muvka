@@ -170,6 +170,21 @@ describe("POST /api/me/speech/dictations", () => {
     expect(mocks.transcribeChunk.mock.calls[0]?.[0].language).toBeUndefined();
   });
 
+  it("模型缺 languages 字段时带语言提示不抛错：按无声明处理", async () => {
+    // 回归（2026-11-06 桌面冒烟）：generic-transcription 的内置模型未声明 languages，
+    // 路由对 `declared.languages` 直接 .includes() 抛 TypeError → 裸 500。
+    mocks.resolveProvider.mockReturnValue({
+      ...resolved,
+      def: {
+        ...resolved.def,
+        models: [{ kind: "transcription", name: "T", modelName: "asr-1", responseShape: "text" }],
+      },
+    });
+    const response = await POST(request({ audio: WEBM, language: "en" }));
+    expect(response.status).toBe(200);
+    expect(mocks.transcribeChunk.mock.calls[0]?.[0].language).toBeUndefined();
+  });
+
   it("无识别模型 409 transcription_provider_missing 且不写任何文件", async () => {
     mocks.resolveProvider.mockImplementation(() => {
       throw new Error("No enabled transcription provider");

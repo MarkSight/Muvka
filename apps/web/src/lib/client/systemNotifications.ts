@@ -87,9 +87,23 @@ function notificationApi(): typeof Notification | null {
   return typeof Notification === "undefined" ? null : Notification;
 }
 
-/** 窗口未激活：页面隐藏，或窗口失去焦点。没有 `document`（SSR）时按激活处理。 */
+/**
+ * 桌面壳主进程同步的窗口状态（`muvka:window-visibility`，desktop-main 经 executeJavaScript 派发）：
+ * Electron(Windows) 最小化 / 被遮挡时页面的 visibilityState 与 hasFocus 都不翻转（2026-11-06 桌面
+ * 冒烟实证），该事件是桌面壳里唯一可靠的窗口状态来源；浏览器壳没有这个事件，保持原信号。
+ * 只在桌面壳里会收到，模块级记存最后一次状态即可（事件本身就是全量状态，不依赖顺序）。
+ */
+let desktopWindowActive = true;
+if (typeof window !== "undefined") {
+  window.addEventListener("muvka:window-visibility", (event) => {
+    desktopWindowActive = (event as CustomEvent<{ active: boolean }>).detail.active;
+  });
+}
+
+/** 窗口未激活：页面隐藏、窗口失去焦点，或桌面壳主进程报告窗口不可见。没有 `document`（SSR）时按激活处理。 */
 export function isWindowInactive(): boolean {
   if (typeof document === "undefined") return false;
+  if (!desktopWindowActive) return true;
   return document.visibilityState === "hidden" || !document.hasFocus();
 }
 
