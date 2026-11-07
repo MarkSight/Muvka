@@ -15,7 +15,7 @@ vi.mock("@/lib/server/outboundPolicy", { spy: true });
 
 const { BUILTIN_PROVIDERS } = await import("@muvka/providers");
 const outbound = await import("@/lib/server/outboundPolicy");
-const { OutboundProxyError } = outbound;
+const { OutboundProxyError, OutboundPolicyError } = outbound;
 const fetchSpy = vi.mocked(outbound.fetchWithOutboundPolicy);
 const realFetch = fetchSpy.getMockImplementation() as typeof outbound.fetchWithOutboundPolicy;
 const { createDb, runMigrations, providerConfigs } = await import("@muvka/db");
@@ -213,6 +213,13 @@ describe("test targets and execution", () => {
         ...(code === "proxy_tunnel_refused" ? { httpStatus: 403 } : {}),
       });
     }
+  });
+
+  it("maps the unified redirect refusal to policy_rejected（D-1506）", async () => {
+    seedSystemConnection("https://llm.example.com/v1");
+    fetchSpy.mockRejectedValueOnce(new OutboundPolicyError("redirect_cross_origin_blocked"));
+    const body = await (await post({ draft: draft() })).json();
+    expect(body.results[0]).toMatchObject({ outcome: "policy_rejected" });
   });
 
   it("results contain origins and codes only, never bodies, usernames or passwords", async () => {

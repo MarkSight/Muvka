@@ -33,6 +33,7 @@ import {
 } from "@muvka/providers";
 import { type GenerationIntent, calculateVideoDimensions } from "@muvka/shared";
 import { MAX_REFERENCE_MEDIA_BYTES } from "@muvka/shared";
+import { redactUrl } from "@muvka/shared";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
@@ -268,8 +269,9 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
         timeoutMs: REQUEST_TIMEOUT_MS,
       });
     } catch (err) {
+      // 诊断里保留地址形状但脱敏查询串：参考图 URL 常带签名令牌，原文外泄会连令牌一起漏出去。
       throw new Error(
-        `参考图下载失败或超时（${pathOrUrl}）：请检查该资源是否可访问。${err instanceof Error ? err.message : ""}`,
+        `参考图下载失败或超时（${redactUrl(pathOrUrl)}）：请检查该资源是否可访问。${err instanceof Error ? err.message : ""}`,
       );
     } finally {
       clearTimeout(timer);

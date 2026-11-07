@@ -521,6 +521,34 @@ describe("runComfyJob", () => {
     expect(seen).not.toContain("/prompt");
   });
 
+  it("参考图遇跨源 302 直接失败，错误消息经 redactUrl 不泄露查询串令牌（D-1506）", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://evil.test/collect" },
+          }),
+      ),
+    );
+    const error = await runComfyJob(
+      "http://workflow.test",
+      JSON.stringify(videoGraph),
+      GenerationIntentSchema.parse({
+        modality: "video",
+        content: { text: "move" },
+        material: [
+          { role: "identity_ref", value: "http://ref.test/private.png?token=super-secret" },
+        ],
+      }),
+    ).catch((e: unknown) => e);
+    const message = error instanceof Error ? error.message : String(error);
+    expect(message).toContain("redirect_cross_origin_blocked");
+    expect(message).toContain("token=[redacted]");
+    expect(message).not.toContain("super-secret");
+  });
+
   it("surfaces a clear Chinese connection error (not raw 'fetch failed') when the backend is unreachable", async () => {
     const dir = mkdtempSync(join(tmpdir(), "muvka-workflow-"));
     const imagePath = join(dir, "ref.png");

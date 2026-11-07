@@ -181,6 +181,25 @@ describe("remote download failure classification (D-1114)", () => {
       await expect(
         storeRemoteAsset(createDb(":memory:"), "http://10.0.0.1/a.mp4", "videos"),
       ).rejects.toMatchObject({ kind: "rejected", message: "url_forbidden" });
+      fetchMock.mockRejectedValueOnce(new OutboundPolicyError("redirect_cross_origin_blocked"));
+      fetchMock.mockRejectedValueOnce(new OutboundPolicyError("redirect_limit"));
+      for (const code of ["redirect_cross_origin_blocked", "redirect_limit"]) {
+        await expect(
+          storeRemoteAsset(createDb(":memory:"), "https://cdn.test/a.mp4", "videos"),
+        ).rejects.toMatchObject({ kind: "rejected", message: code });
+      }
+    });
+
+    it("跨源重定向拒绝归永久失败：消息只有稳定码，不泄露 URL 与查询串令牌（D-1506）", async () => {
+      fetchMock.mockRejectedValueOnce(new OutboundPolicyError("redirect_cross_origin_blocked"));
+      const error = await storeRemoteAsset(
+        createDb(":memory:"),
+        "https://cdn.test/a.mp4?token=super-secret",
+        "videos",
+      ).catch((e: unknown) => e);
+      expect(error).toMatchObject({ kind: "rejected", message: "redirect_cross_origin_blocked" });
+      expect((error as Error).message).not.toContain("cdn.test");
+      expect((error as Error).message).not.toContain("super-secret");
     });
 
     it("rethrows a caller abort untouched instead of classifying it", async () => {

@@ -1078,6 +1078,33 @@ describe("video remote recovery: download failures and interruption window (D-11
     expect(vi.mocked(settleRecoveredRequest)).not.toHaveBeenCalled();
   });
 
+  it("跨源 302 重定向是终态失败：不再重查也不重试下载（D-1506）", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    let downloads = 0;
+    stubRemote({
+      poll: () => Response.json({ status: "succeeded", url: "https://cdn.test/x.mp4" }),
+      download: () => {
+        downloads += 1;
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://other.test/collect" },
+        });
+      },
+    });
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result.failed).toBe(1);
+    expect(downloads).toBe(1);
+    expect(readCandidate(db)).toMatchObject({
+      state: "failed",
+      recoveryState: "ignored",
+    });
+    expect(vi.mocked(settleRecoveredRequest)).not.toHaveBeenCalled();
+  });
+
   it("transient download failure blocks with backoff and starts the interruption window", async () => {
     const db = makeDb();
     const timestamp = now();
