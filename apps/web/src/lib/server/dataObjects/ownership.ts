@@ -478,6 +478,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
+    // generationEvents 是请求级 append-only 过程日志：仅随所属 generationRequest 的级联删除
+    // （项目彻底清除、范围删除）一并移除，purge 例外据此成立；保留口径见 INV-4（2026-11-06 修订）。
     aggregate: "creation_home",
     tables: [
       "creationScopes",

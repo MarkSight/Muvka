@@ -182,7 +182,7 @@ it("完整工作流可彻底清除且其他项目与审批事件保留", () => {
   expect(counts(db, "other")).toEqual(before);
   db.$client.close();
 });
-it("无工作流时生成事件级联删除（现状，保留策略待用户裁决），审批事件保留", () => {
+it("无工作流时生成事件级联删除（现状：随项目彻底清除级联删除，INV-4 已修订），审批事件保留", () => {
   const db = fixture(false);
   expect(purgeProject(db, new TaskCenter(db), "target", [])).toMatchObject({ ok: true });
   expect(counts(db, "target")).toEqual({
