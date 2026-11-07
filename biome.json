@@ -9,6 +9,7 @@
       ".next-dev",
       ".next-preview",
       ".next-verify",
+      ".next-diag",
       "packages/providers/comfy-workflows",
       ".turbo",
       "out",
