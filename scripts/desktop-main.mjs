@@ -116,7 +116,7 @@ async function openWorkspace() {
     if (decideNavigation(url, origin) !== "app") event.preventDefault();
   });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-  // 只放行本窗口 origin 的系统通知与纯音频采集（语音输入），摄像头等其余权限一律拒绝；
+  // 只放行本窗口 origin 的系统通知与纯音频采集（语音输入），摄像头等其余权限一律不批；
   // 请求与查询两个处理器共用 decidePermission，origin 未就绪时 fail-closed。
   window.webContents.session.setPermissionRequestHandler(
     (_contents, permission, callback, details) =>

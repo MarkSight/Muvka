@@ -64,3 +64,6 @@ playwright-report/
 # 本地持久目录：只入库说明文件（各子目录用途见 localfile/README.md）
 /localfile/*
 !/localfile/README.md
+
+# 本地工具状态目录（历史 MarkArtLand 本地数据，不入库）
+.markartland/
