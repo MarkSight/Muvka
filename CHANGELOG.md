@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-07
+
+### Changed
+
+- 出站请求重定向 fail-closed 收敛：所有用途跨源重定向（含 https→http 降级）一律拒绝并抛统一码 `redirect_cross_origin_blocked`，同源重定向仅 GET / HEAD 允许且每跳重新校验，带请求体或非幂等方法不跟随任何重定向；依赖跨源 302 跳转的素材下载会失败，请改用最终下载地址。`allowedPrivateOrigins` 仅限已配置的 provider / ComfyUI 源（源码断言锁定），出站代理路径无法固定 DNS 为明文例外。设计见 [出站跨源重定向收敛](docs/designs/2026-11-06-出站跨源重定向收敛.md)。
+
 ## 2026-11-06
 
 ### New
