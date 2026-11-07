@@ -38,6 +38,7 @@ import {
 import { ModelPicker } from "@/components/settings/ModelPicker";
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
+import { openSettings } from "@/lib/client/openSettings";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useFeedback } from "@/lib/feedback/useFeedback";
@@ -333,7 +334,7 @@ export function ImageRefineDialog({
   onClose: () => void;
   /** 入队成功后通知宿主（宿主可据此刷新自己的查询）。 */
   onQueued?: () => void;
-  /** 空态「去设置」的动作；设置是账户菜单里的模态，由宿主决定怎么打开。 */
+  /** 空态「去设置」的动作；缺省通过 openSettings 通道直跳 API 连接分区（D-1405）。 */
   onOpenSettings?: () => void;
 }) {
   const { t } = useI18n();
@@ -528,11 +529,13 @@ export function ImageRefineDialog({
           {view.kind === "no_capable_model" && (
             <div data-testid="refine-empty" className="space-y-2">
               <p className="text-13 text-fg-muted">{t.refineNoCapableModel}</p>
-              {onOpenSettings && (
-                <button type="button" className="btn btn-outline btn-sm" onClick={onOpenSettings}>
-                  {t.refineGoToSettings}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={onOpenSettings ?? (() => openSettings("connections"))}
+              >
+                {t.refineGoToSettings}
+              </button>
             </div>
           )}
           {view.kind !== "loading" && (

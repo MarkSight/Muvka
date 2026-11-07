@@ -41,6 +41,9 @@ import {
   modelBindings,
   novelMemory,
   novels,
+  operationCommandReceipts,
+  operationEdges,
+  operationNodeRevisions,
   productionWorkspaces,
   projectSoundChoices,
   projects,
@@ -65,6 +68,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
   voiceProfiles,
+  workflowDefinitions,
   worldbuilding,
 } from "@muvka/db";
 import { now } from "@muvka/shared";
@@ -314,6 +318,12 @@ function collectProjectAuxiliaryFileRefs(db: MuvkaDb, projectId: string): string
  * 反过来会留下悬挂引用。`settings` 里只删该项目的活动会话键，不动全局配置。
  */
 function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
+  db.delete(operationEdges).where(eq(operationEdges.projectId, projectId)).run();
+  db.delete(operationNodeRevisions).where(eq(operationNodeRevisions.projectId, projectId)).run();
+  db.delete(operationCommandReceipts)
+    .where(eq(operationCommandReceipts.projectId, projectId))
+    .run();
+  db.delete(workflowDefinitions).where(eq(workflowDefinitions.projectId, projectId)).run();
   // 合集成员以 restrict 外键引用时间线、输出候选、门禁运行与剧集，必须先于它们；成员先于合集。
   db.delete(deliveryCompilationMembers)
     .where(eq(deliveryCompilationMembers.projectId, projectId))

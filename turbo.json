@@ -24,25 +24,32 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/skills#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/shared#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/db#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/agent#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/providers#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "@muvka/tasks#test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CALLIOPE_TEMP_ROOT"]
     },
     "dev": {
       "cache": false,

@@ -23,6 +23,7 @@ import {
   acknowledgeEpisodeContinuity,
   submitWithContinuityConfirmation,
 } from "@/lib/client/continuityConfirm";
+import { openSettings } from "@/lib/client/openSettings";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import type { TaskSubmissionFailure } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
@@ -368,9 +369,18 @@ export function VisualContinuityItemCard({
         </p>
       )}
       {summary.visionHint && (
-        <p className="text-12 text-status-awaiting-fg" data-vision-hint="true">
-          {visualContinuityText(t, "visionHint")}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-12 text-status-awaiting-fg" data-vision-hint="true">
+            {visualContinuityText(t, "visionHint")}
+          </p>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs shrink-0"
+            onClick={() => openSettings("services")}
+          >
+            {t.refineGoToSettings}
+          </button>
+        </div>
       )}
       {adoptCandidate && (
         <div>

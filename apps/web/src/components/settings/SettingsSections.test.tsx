@@ -306,4 +306,26 @@ describe("Account & Plan placeholders (E2E F-037)", () => {
       expect(group).toHaveAttribute("aria-disabled", "true");
     });
   });
+
+  describe("initialSection and safe fallback (D-1404)", () => {
+    it("renders into specified initialSection when provided", () => {
+      mocks.queryState.data = {
+        user: { id: "usr_1", name: "U", locale: "zh", role: "admin", preview: false },
+      };
+      render(<SettingsModal open onClose={() => {}} initialSection="general" />);
+      expect(
+        screen.getByRole("heading", { name: DICTIONARIES.zh.generalSection }),
+      ).toBeInTheDocument();
+    });
+
+    it("falls back to default connections tab if requested section is not permitted for user", () => {
+      mocks.queryState.data = {
+        user: { id: "usr_1", name: "U", locale: "zh", role: "user", preview: false },
+      };
+      render(<SettingsModal open onClose={() => {}} initialSection="services" />);
+      expect(
+        screen.queryByRole("heading", { name: DICTIONARIES.zh.modelServices }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

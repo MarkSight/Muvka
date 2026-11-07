@@ -7,6 +7,7 @@ dist/
 .next-verify/
 .next-diag/
 .next-preview/
+.next-diag/
 .turbo/
 out/
 coverage/

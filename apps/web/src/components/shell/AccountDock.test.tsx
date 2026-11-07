@@ -9,10 +9,11 @@ import { GeneralSection } from "@/components/settings/GeneralSection";
  * 组件读到 undefined。
  */
 import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { getOpenSettingsSubscriberCount, openSettings } from "@/lib/client/openSettings";
 import { AccountDock } from "./AccountDock";
 
 // ── 提升到 mock 工厂可用的 helper ──────────────────────────────────────────────────
@@ -61,9 +62,15 @@ vi.mock("@/components/AdminPreview", () => ({
 }));
 
 vi.mock("@/components/settings/SettingsModal", () => ({
-  SettingsModal: ({ open }: { open: boolean }) =>
+  SettingsModal: ({
+    open,
+    initialSection,
+  }: {
+    open: boolean;
+    initialSection?: string;
+  }) =>
     open ? (
-      <div data-testid="settings-modal">
+      <div data-testid="settings-modal" data-initial-section={initialSection}>
         <GeneralSection />
       </div>
     ) : null,
@@ -391,6 +398,50 @@ describe("AccountDock", () => {
 
       fireEvent.click(screen.getByRole("menuitem", { name: /settings/i }));
       expect(screen.getByTestId("settings-modal")).toBeInTheDocument();
+    });
+  });
+
+  describe("channel: openSettings (D-1403)", () => {
+    it("opens SettingsModal at specified section when openSettings is called", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      render(<AccountDock />);
+
+      expect(screen.queryByTestId("settings-modal")).not.toBeInTheDocument();
+
+      act(() => {
+        openSettings("general");
+      });
+
+      const modal = screen.getByTestId("settings-modal");
+      expect(modal).toBeInTheDocument();
+      expect(modal).toHaveAttribute("data-initial-section", "general");
+    });
+
+    it("falls back to default undefined initialSection on unknown section", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      render(<AccountDock />);
+
+      act(() => {
+        openSettings("unknown_test_section" as any);
+      });
+
+      const modal = screen.getByTestId("settings-modal");
+      expect(modal).toBeInTheDocument();
+      expect(modal).not.toHaveAttribute("data-initial-section");
+    });
+
+    it("unsubscribes when unmounted and does not leak listeners", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      const initialCount = getOpenSettingsSubscriberCount();
+      const view = render(<AccountDock />);
+      expect(getOpenSettingsSubscriberCount()).toBe(initialCount + 1);
+
+      view.unmount();
+      expect(getOpenSettingsSubscriberCount()).toBe(initialCount);
+
+      expect(() => {
+        openSettings("general");
+      }).not.toThrow();
     });
   });
 });

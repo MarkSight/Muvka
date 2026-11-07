@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import { subscribeOpenSettings } from "@/lib/client/openSettings";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -94,6 +95,45 @@ describe("ImageRefineDialog", () => {
     fireEvent.click(await ui.findByRole("button", { name: "Go to Settings" }));
     expect(ui.onOpenSettings).toHaveBeenCalled();
     expect(ui.getByTestId("refine-empty").textContent).toContain("No model");
+  });
+
+  it("无可用模式且未传 onOpenSettings 时点击去设置调用 openSettings 通道", async () => {
+    const listener = vi.fn();
+    const unsub = subscribeOpenSettings(listener);
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (String(path).startsWith(OPTIONS_PATH)) {
+        return options({
+          gridSplit: { available: false },
+          source: { ready: true, reason: null, width: 640, height: 480 },
+          capabilities: {
+            modelRef: null,
+            referenceLimit: 0,
+            modes: {
+              inpaint: { available: false, reason: "model_not_configured" },
+              mark_edit: { available: false, reason: "model_not_configured" },
+              view_relight: { available: false, reason: "model_not_configured" },
+            },
+          },
+        });
+      }
+      return { taskId: "t1" };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = render(
+      <I18nProvider>
+        <QueryClientProvider client={client}>
+          <ImageRefineDialog
+            projectId="p1"
+            candidateId="c1"
+            imageSrc="/img.png"
+            onClose={() => {}}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(await ui.findByRole("button", { name: "Go to Settings" }));
+    expect(listener).toHaveBeenCalledWith("connections");
+    unsub();
   });
 
   it("来源不可用时所有模式禁用并给来源原因文案", async () => {

@@ -17,6 +17,7 @@
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
+import { type SettingsSection, subscribeOpenSettings } from "@/lib/client/openSettings";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut, Settings } from "lucide-react";
@@ -30,8 +31,17 @@ export function AccountDock({ projectId }: { projectId?: string }) {
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [initialSection, setInitialSection] = useState<SettingsSection | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+
+  // 外部通过 openSettings 通道请求打开设置到指定分区（D-1403）；卸载时注销防泄漏。
+  useEffect(() => {
+    return subscribeOpenSettings((section) => {
+      setInitialSection(section);
+      setSettingsOpen(true);
+    });
+  }, []);
 
   const user = userData?.user ?? null;
 
@@ -156,6 +166,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-13 text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
                 role="menuitem"
                 onClick={() => {
+                  setInitialSection(undefined);
                   setSettingsOpen(true);
                   setMenuOpen(false);
                 }}
@@ -181,7 +192,11 @@ export function AccountDock({ projectId }: { projectId?: string }) {
       <SettingsModal
         projectId={projectId}
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setInitialSection(undefined);
+        }}
+        initialSection={initialSection}
       />
     </div>
   );

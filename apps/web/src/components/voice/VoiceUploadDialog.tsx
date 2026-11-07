@@ -12,6 +12,7 @@
  * 格式 / 大小 / 时长由服务端核验，失败码（`voice_sample_too_short` 等）以白话显示，对话框保持打开。
  */
 import { FormDialog } from "@/components/FormDialog";
+import { openSettings } from "@/lib/client/openSettings";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { actionFailureText, submitAction, useServerAction } from "@/lib/client/serverActions";
 import { ttsModelRef, useTtsModels } from "@/lib/client/voiceLibrary";
@@ -106,7 +107,18 @@ export function VoiceUploadDialog({
           ))}
         </select>
       </label>
-      {models.length === 0 && <p className="text-12 text-status-warning-fg">{t.voiceModelNone}</p>}
+      {models.length === 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-12 text-status-warning-fg">{t.voiceModelNone}</p>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs shrink-0"
+            onClick={() => openSettings("connections")}
+          >
+            {t.refineGoToSettings}
+          </button>
+        </div>
+      )}
       <fieldset className="space-y-1">
         <label className="flex items-center gap-2 text-13 text-fg">
           <input

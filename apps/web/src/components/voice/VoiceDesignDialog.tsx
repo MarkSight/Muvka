@@ -11,6 +11,7 @@
  * 状态：提交中禁用按钮；没有任何 TTS 模型时给去设置的提示并禁用提交。
  */
 import { FormDialog } from "@/components/FormDialog";
+import { openSettings } from "@/lib/client/openSettings";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { actionFailureText, submitAction, useServerAction } from "@/lib/client/serverActions";
 import { ttsModelRef, useTtsModels } from "@/lib/client/voiceLibrary";
@@ -77,7 +78,18 @@ export function VoiceDesignDialog({
           ))}
         </select>
       </label>
-      {models.length === 0 && <p className="text-12 text-status-warning-fg">{t.voiceModelNone}</p>}
+      {models.length === 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-12 text-status-warning-fg">{t.voiceModelNone}</p>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs shrink-0"
+            onClick={() => openSettings("connections")}
+          >
+            {t.refineGoToSettings}
+          </button>
+        </div>
+      )}
       <label className="block space-y-1 text-13 text-fg-muted">
         {t.voiceDesignDescriptionLabel}
         <textarea

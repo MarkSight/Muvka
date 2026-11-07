@@ -1,3 +1,4 @@
+import { subscribeOpenSettings } from "@/lib/client/openSettings";
 /**
  * 音色设计 / 上传 / 选用对话框、旁白音色设置与制作页「角色音色」清单（D-410）。
  *
@@ -58,13 +59,19 @@ afterEach(() => {
 });
 
 describe("VoiceDesignDialog", () => {
-  it("没有 TTS 模型：提示去设置，提交禁用", async () => {
+  it("没有 TTS 模型：提示去设置，提交禁用，且可点击去设置按钮打开设置", async () => {
+    const listener = vi.fn();
+    const unsub = subscribeOpenSettings(listener);
     stubFetch([catalog([])]);
     renderWithClient(<VoiceDesignDialog projectId="prj_1" asset={ASSET} onClose={() => {}} />);
     expect(await screen.findByText(t.voiceModelNone)).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: t.voiceDesignSubmit }) as HTMLButtonElement).disabled,
     ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: t.refineGoToSettings }));
+    expect(listener).toHaveBeenCalledWith("connections");
+    unsub();
   });
 
   it("提交：显式带上模型、描述与候选数，成功后通知并关闭", async () => {
@@ -182,6 +189,18 @@ describe("VoiceUploadDialog", () => {
     name: "Qwen3 Base",
     voiceModes: ["reference_clone"],
   };
+
+  it("没有可用的克隆模型时提示去设置，且点击去设置按钮打开设置", async () => {
+    const listener = vi.fn();
+    const unsub = subscribeOpenSettings(listener);
+    stubFetch([catalog([])]);
+    renderWithClient(<VoiceUploadDialog projectId="prj_1" asset={ASSET} onClose={() => {}} />);
+    expect(await screen.findByText(t.voiceModelNone)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: t.refineGoToSettings }));
+    expect(listener).toHaveBeenCalledWith("connections");
+    unsub();
+  });
 
   it("缺授权声明或转写时提交禁用，并说明原因", async () => {
     stubFetch([catalog([tts])]);

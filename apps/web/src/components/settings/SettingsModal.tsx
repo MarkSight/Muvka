@@ -20,6 +20,7 @@
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
+import type { SettingsSection } from "@/lib/client/openSettings";
 import { isLocalEdition } from "@/lib/deployment";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { commerceText } from "@/lib/i18n/commerce";
@@ -63,19 +64,7 @@ import { SkillRoutesSection } from "./SkillRoutesSection";
 import { UsageSection } from "./UsageSection";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
 
-type Section =
-  | "general"
-  | "project"
-  | "persona"
-  | "memory"
-  | "connections"
-  | "services"
-  | "scenarios"
-  | "skillRoutes"
-  | "storage"
-  | "commerce"
-  | "account"
-  | "usage";
+type Section = SettingsSection;
 
 /**
  * 统一设置入口：弹窗加左侧页签导航。
@@ -91,14 +80,29 @@ export function SettingsModal({
   projectId,
   open,
   onClose,
+  initialSection,
 }: {
   projectId?: string;
   open: boolean;
   onClose: () => void;
+  initialSection?: SettingsSection;
 }) {
   const { t, locale } = useI18n();
   const dialogRef = useModalDialog(open, onClose);
-  const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
+  const [section, setSection] = useState<Section>(
+    initialSection ?? (projectId ? "project" : "connections"),
+  );
+
+  // 外部通过通道或 props 指定的 initialSection 在打开或变化时同步（D-1404）。
+  useEffect(() => {
+    if (open) {
+      if (initialSection) {
+        setSection(initialSection);
+      } else {
+        setSection(projectId ? "project" : "connections");
+      }
+    }
+  }, [open, initialSection, projectId]);
   // 管理员判定读共享身份 owner（完整 DTO），不用弹窗本地的 `["me"]` 查询，也不把返回收窄成
   // `{id,name,locale,role}`。
   const me = useCurrentUser();
