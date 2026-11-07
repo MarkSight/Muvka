@@ -178,6 +178,20 @@ const basic = (username: string, password: string) =>
   `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
 
 describe("outbound proxy transport (D-905 / D-906)", () => {
+  it("本机预检先于选路且与代理配置无关：主机名解析到私网的目标被拒绝，代理零连接（D-1504）", async () => {
+    const proxy = await startProxy();
+    await expect(
+      fetchWithOutboundPolicy("http://intranet.example.com/a", {
+        purpose: "remote_media",
+        outboundConfig: proxyConfig(endpoint(proxy.port)),
+        lookupFn: async () => [{ address: "10.0.0.5", family: 4 }],
+      }),
+    ).rejects.toMatchObject({ code: "url_forbidden" });
+    // 预检在选路之前完成：代理测试服务器连一次都没被碰。
+    expect(proxy.connections).toBe(0);
+    expect(proxy.log).toEqual([]);
+  });
+
   it("rejected remote media URLs open no connection to the proxy", async () => {
     const proxy = await startProxy();
     for (const url of [

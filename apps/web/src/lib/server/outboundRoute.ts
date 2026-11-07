@@ -234,6 +234,10 @@ export function decideOutboundRoute(input: {
   }
   const endpoint = url.protocol === "https:" ? config.https : config.http;
   if (!endpoint) return direct("no_proxy_for_scheme", false);
+  // 经代理的跳由代理按主机名自行解析，本机无法把连接固定到已验证的 IP——这是 INV-2 的明文例外
+  // （2026-11-06 出站跨源重定向收敛，设计 D-1504）。本机预检仍先于选路执行且与代理配置无关：
+  // 解析到非公网地址的目标在 `resolveSafeOutboundTarget` 与上面 `resolved_private` 分支就已被拒绝，
+  // 走不到这里；代理侧解析与本机预检的分歧是已声明的残余风险，不得在文档或界面里宣称代理模式下仍有完整固定。
   return { kind: "proxy", endpoint };
 }
 
