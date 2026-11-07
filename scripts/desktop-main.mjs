@@ -132,7 +132,7 @@ async function openWorkspace() {
   // Electron(Windows) 在窗口最小化 / 被遮挡时页面的 visibilityState 与 hasFocus 都不翻转
   // （2026-11-06 桌面冒烟实证，enable-features 也救不回），通知的 isWindowInactive 两个信号
   // 永远不成立。主进程知道真实窗口状态，经 executeJavaScript 派发自定义事件同步给页面
-  // （与 smoke 模式同一机制，不新增 preload / IPC 通道）；浏览器壳没有这些事件，走原信号。
+  // （与 smoke 模式同一机制，不新增预加载脚本与 IPC 通道）；浏览器壳没有这些事件，走原信号。
   const syncWindowVisibility = (active) => {
     if (!window || window.isDestroyed()) return;
     void window.webContents

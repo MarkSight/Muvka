@@ -1,6 +1,6 @@
 {
   "name": "@muvka/providers",
-  "version": "0.2.144",
+  "version": "0.2.145",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
