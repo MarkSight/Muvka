@@ -158,6 +158,95 @@ test("packages never default a fetch parameter to the global fetch", () => {
   }
 });
 
+test("allowedPrivateOrigins 只能来自已配置源（INV-2 白名单例外，D-1505）", () => {
+  // 去掉注释再扫：说明文字里提到白名单不算构造。
+  const stripComments = (source) =>
+    source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // 白名单构造的唯二合法形态：providerBaseUrl(...).origin（已配置 provider 源站），
+  // 或者既有白名单形参 / 聚合变量的透传。请求参数、任务输入、响应内容、重定向 Location 一律非法。
+  const offenders = (source) =>
+    source
+      .split("\n")
+      .filter(
+        (line) =>
+          /allowedPrivateOrigins\s*\.\s*push\(/.test(line) ||
+          /allowedPrivateOrigins\b\s*(?::\s*[^=;]*)?=(?![=>])/.test(line),
+      )
+      .filter((line) => !/providerBaseUrl\(|:\s*string\[\]\s*=\s*\[\]\s*[;,)]?\s*$/.test(line));
+
+  // 合成样本自证扫描有效：右侧不是 providerBaseUrl 的构造必须被判红（红证）。
+  assert.deepEqual(
+    offenders(stripComments("const allowedPrivateOrigins = [new URL(request.url).origin];")),
+    ["const allowedPrivateOrigins = [new URL(request.url).origin];"],
+    "扫描器必须抓到来自请求参数的白名单构造",
+  );
+  assert.deepEqual(
+    offenders(
+      stripComments("const allowedPrivateOrigins: string[] = [new URL(request.url).origin];"),
+    ),
+    ["const allowedPrivateOrigins: string[] = [new URL(request.url).origin];"],
+    "带注解的非空构造同样必须被判红",
+  );
+  assert.deepEqual(
+    offenders(
+      stripComments(
+        "allowedPrivateOrigins.push(new URL(providerBaseUrl(def, providerConfig, modelDef)).origin);",
+      ),
+    ),
+    [],
+    "扫描器必须放行 providerBaseUrl 构造",
+  );
+
+  // 白名单命名构造点全集（当前仅 videoRemoteRecovery.ts:1655 一处 push；无其它赋值）。
+  const roots = ["apps/web/src/lib/server", "apps/web/src/app/api"];
+  for (const root of roots) {
+    for (const file of sourceFiles(root)) {
+      const bad = offenders(stripComments(read(file)));
+      assert.deepEqual(
+        bad,
+        [],
+        `${file} 的 allowedPrivateOrigins 构造只能来自 providerBaseUrl(...)（已配置的 provider / ComfyUI 源）；发现请求参数、任务输入、响应内容或重定向 Location 来源时停下报告，不得顺手修`,
+      );
+    }
+  }
+
+  // 位置参数形态（workers.ts / productionWorkerServices.ts 的 storeRemoteAsset 第五参）：
+  // 每个调用窗内必须是 providerBaseUrl(...) 数组或既有白名单形参的透传，不接受其它表达式。
+  for (const file of [
+    "apps/web/src/lib/server/workers.ts",
+    "apps/web/src/lib/server/productionWorkerServices.ts",
+  ]) {
+    const source = stripComments(read(file));
+    for (const window of storeRemoteAssetWindows(source)) {
+      assert.match(
+        window,
+        /providerBaseUrl\(|\ballowed(Private)?Origins\b/,
+        `${file} 的 storeRemoteAsset 白名单实参只能来自 providerBaseUrl(...) 或既有白名单形参：${window.slice(0, 120)}`,
+      );
+    }
+  }
+});
+
+/** 抽出每个 storeRemoteAsset( 调用的完整括号窗（按括号配对）。 */
+function storeRemoteAssetWindows(source) {
+  const windows = [];
+  let at = source.indexOf("storeRemoteAsset(");
+  while (at >= 0) {
+    let depth = 0;
+    let end = at;
+    for (; end < source.length; end++) {
+      if (source[end] === "(") depth += 1;
+      else if (source[end] === ")") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    windows.push(source.slice(at, end + 1));
+    at = source.indexOf("storeRemoteAsset(", end);
+  }
+  return windows;
+}
+
 function existsDir(path) {
   try {
     return statSync(path).isDirectory();

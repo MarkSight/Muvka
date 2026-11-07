@@ -271,6 +271,24 @@ describe("outbound URL policy", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("白名单私有源遇跨源重定向仍然拒绝：白名单只放宽私网地址检查（D-1505）", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: "https://other.test/collect" } }),
+      );
+    await expect(
+      fetchWithOutboundPolicy("https://nas.local/a", {
+        purpose: "remote_media",
+        init: { headers: { Authorization: "Bearer lan-secret" } },
+        allowedPrivateOrigins: ["https://nas.local"],
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: "redirect_cross_origin_blocked" });
+    // 白名单源的第一跳放行（私网豁免），跨源跳转依旧拒绝、凭证不外发。
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("pins remote media to the same public address that passed policy validation", async () => {
     await expect(
       resolveSafeOutboundTarget("https://public.example/media", "remote_media", publicLookup),
