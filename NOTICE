@@ -30,9 +30,7 @@ They are not changed by the Muvka license.
    zod-to-json-schema            ISC
 
    Each package's license text is shipped with the package in node_modules and in the
-   production bundle. Transitive dependencies are covered by their own licenses; at the
-   time of writing no installed package is licensed under GPL, AGPL, SSPL or a
-   non-commercial license.
+   production bundle. Transitive dependencies are covered by their own licenses.
 
    Notes on specific components:
    - sharp / @img/sharp-*: Apache-2.0, with prebuilt libvips binaries licensed under
