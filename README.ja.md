@@ -126,7 +126,7 @@ UI は英語（既定）、簡体字中国語、日本語で提供していま�
 - [アーキテクチャ](docs/ARCHITECTURE.md)
 - [開発とリリースのワークフロー](docs/DEVELOPMENT.md)
 - [プロジェクトシステムのメモ](docs/PROJECT_SYSTEM.md)
-- [コントリビューションガイド](CONTRIBUTING.md) · [セキュリティポリシー](SECURITY.md) · [行動規範](CODE_OF_CONDUCT.md)
+- [コントリビューションガイド](CONTRIBUTING.md) · [ガバナンス（中英）](GOVERNANCE.md) · [セキュリティポリシー](SECURITY.md) · [行動規範](CODE_OF_CONDUCT.md)
 
 ## ステータス
 
@@ -138,7 +138,7 @@ Muvka は活発に開発中です。現在はローカルの制作ワークフ�
 Muvka は**ソース公開（source-available）**のソフトウェアで、OSI 承認のオープンソースではありません。
 [Muvka Source-Available License](LICENSE)（[PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) に追加条項を加えたもの）で提供されます。
 
-- **無料**：個人、学生、教育者、非営利団体、および従業員・外注の合計が 100 人未満かつ年間売上が 100 万米ドル未満（インフレ調整あり、詳細はライセンス参照）の企業・スタジオ。
+- **無料**：個人、学生、教育者、非営利団体、および従業員・外注の合計が 8 人以下かつ年間売上が 10 万米ドル以下の企業・スタジオ。
 - **商用ライセンスが必要**：それ以上の規模のスタジオ・企業。
 - **成果物はあなたのもの**：Muvka で作った脚本、絵コンテ、画像、動画の権利はあなたに帰属します。
 

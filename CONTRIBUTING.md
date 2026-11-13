@@ -5,7 +5,7 @@ welcome. This page is the shortest path from "I want to help" to a merged pull r
 
 By contributing you agree to the [Contributor License Agreement](CLA.md) and that your contribution is
 licensed under the repository [LICENSE](LICENSE). You keep the copyright in what you write. Please also
-read the [Code of Conduct](CODE_OF_CONDUCT.md).
+read the [Code of Conduct](CODE_OF_CONDUCT.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Ways to help
 
@@ -57,6 +57,31 @@ A map of the code is in [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md)
 6. If you add or change user-visible text, add it for all three languages.
 7. Open a pull request against `main` and fill in the template.
 
+## Pull request rules
+
+The full rules, including who approves what, are in [GOVERNANCE.md](GOVERNANCE.md). In short:
+
+- **Open an issue first** for features, behavior changes, new dependencies, schema or provider changes. Typos,
+  translation fixes and small bug fixes can go straight to a pull request.
+- **One logical change per pull request**, with a title of the form `type: summary` (`feat`, `fix`, `docs`,
+  `i18n`, `refactor`, `test`, `perf`, `build`, `chore`). Use a branch name such as `fix/short-description`.
+  Open a draft pull request if it is not ready for review.
+- **There is no hosted CI.** Run the checks above locally and paste the results in the pull request;
+  maintainers re-run them before merging.
+- **Disclose AI assistance** and state the source and license of anything you did not write yourself.
+  Prompts and skill files must be written for Muvka, not copied from other projects.
+- **Keep your branch rebased on `main`** without merge commits, and answer every blocking review comment.
+- Commit messages are short and imperative; the pull request title becomes the squash-merge commit message.
+
+## Review and approval
+
+- A maintainer reviews your pull request, usually within 7 days. Ordinary changes need **one maintainer
+  approval**. Changes to protected areas (license and legal files, security-sensitive code, database schema,
+  the credit ledger, provider capability claims, governance files) need the lead maintainer's approval.
+- Nobody approves their own pull request. Maintainers merge with **squash merge**; nobody pushes to `main`.
+- A pull request with no activity from the author for 30 days after review comments is closed and can be
+  reopened.
+
 ## Ground rules
 
 - **Do not commit secrets or personal data.** Provider keys belong in the data directory's secrets file,
@@ -71,7 +96,6 @@ A map of the code is in [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md)
   comments in new code are accepted too.
 - Tests must not call paid services; use mock endpoints and a temporary data directory.
 
-## Review
+## Reviewing is a conversation
 
-A maintainer will review your pull request. Expect questions rather than commands; we would rather
-discuss a design than reject it silently. Pull requests are squash-merged.
+Expect questions rather than commands; we would rather discuss a design than reject it silently.

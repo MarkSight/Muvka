@@ -1,0 +1,172 @@
+# Governance
+
+How decisions are made in Muvka, who can approve and merge changes, and what a pull request has to satisfy
+before it is merged. The day-to-day contributor steps are in [CONTRIBUTING.md](CONTRIBUTING.md); this
+document is the authority on **roles, review and approval**.
+
+中文版见本文件后半部分。
+
+## 1. Roles
+
+| Role | Who | Can do |
+| --- | --- | --- |
+| **Contributor** | Anyone who opens an issue or pull request | Propose changes, comment, review informally |
+| **Reviewer** | A contributor the maintainers have invited to review an area | Review and give a recommendation; cannot merge |
+| **Maintainer** | Listed in [`.github/CODEOWNERS`](.github/CODEOWNERS) | Review, approve, merge, triage, release |
+| **Lead maintainer / licensor** | MarkSight | Everything above, final decision on direction, **the only role that can change the license, the CLA, the trademark policy or grant commercial licenses** |
+
+Maintainers are added by the lead maintainer after a sustained record of good contributions and reviews.
+Inactive maintainers (no activity for 6 months) are moved to emeritus.
+
+## 2. How decisions are made
+
+- **Small changes** (bug fixes, docs, translations, tests): a maintainer approves the pull request.
+- **Larger or behavior-changing work** starts as an issue. Discuss the problem and the approach there; a
+  maintainer labels it `accepted` when it is something the project wants. Pull requests for non-trivial work
+  without an accepted issue may be closed without review.
+- **Consensus first.** Maintainers try to reach agreement in the issue or pull request. If they cannot, the
+  lead maintainer decides and writes down why.
+- **Product direction** follows the principles in
+  [docs/product-rules/core-product-principles.md](docs/product-rules/core-product-principles.md): continuity
+  first, structure where it matters, human control stays central, local-first.
+
+## 3. Pull request requirements
+
+A pull request can be merged only when **all** of these hold:
+
+1. **Scope and linkage.** One logical change per pull request. It links an accepted issue, unless it is a typo,
+   a translation fix, a small bug fix or a dependency-free documentation change.
+2. **Title.** `type: summary` in the imperative mood, where `type` is one of `feat`, `fix`, `docs`, `i18n`,
+   `refactor`, `test`, `perf`, `build`, `chore`. The title becomes the squash-merge commit message.
+3. **Checks run and reported.** There is no hosted CI. The author runs the checks locally and pastes the
+   result in the pull request: the tests of the packages touched, `pnpm lint`, and `pnpm typecheck`.
+   Behavior changes also report `TURBO_FORCE=true pnpm validate`. A maintainer re-runs the relevant checks
+   before merging.
+4. **Tests.** A bug fix has a test that fails without the fix; a feature has tests for each new branch of
+   behavior. Do not weaken or delete an existing test to make a change pass; explain any changed expectation.
+5. **UI changes** include Dark and Light screenshots and use semantic design tokens
+   ([docs/design-rules/DESIGN.md](docs/design-rules/DESIGN.md)). New user-visible text exists in English,
+   简体中文 and 日本語 and uses the glossary terms.
+6. **Provenance.** The author states where any non-original code, prompt or text came from and under which
+   license. Content copied from other projects is not accepted unless its license is compatible and it is
+   recorded in [NOTICE](NOTICE). Prompts and skill files must be written for Muvka, not pasted from elsewhere.
+7. **AI-assisted work is welcome and must be disclosed** in the pull request description. The author remains
+   fully responsible for correctness, licensing and for having read every line.
+8. **No secrets or personal data** in code, tests, fixtures, logs or screenshots.
+9. **CLA.** The author has ticked the CLA box in the template (see [CLA.md](CLA.md)).
+10. **Up to date and clean.** The branch is rebased on `main`, has no merge commits, and every review
+    conversation is resolved.
+
+## 4. Review and approval
+
+- **Who reviews.** Maintainers review pull requests; the area owners in
+  [`.github/CODEOWNERS`](.github/CODEOWNERS) are requested automatically. Anyone may leave comments.
+- **Approvals needed.**
+  - Ordinary changes: **1 maintainer approval**.
+  - **Protected areas** need approval from the lead maintainer, and a second approval when another
+    maintainer exists: license and legal files (`LICENSE`, `NOTICE`, `CLA.md`, `TRADEMARKS.md`,
+    `LICENSING.md`), security-sensitive code (authentication, request security, outbound network policy,
+    secrets handling, the runtime host), database schema and migrations (`packages/db`, frozen once
+    committed), the credit ledger and anything that spends money, provider capability claims, this file and
+    `CONTRIBUTING.md`.
+  - **Dependency changes** (adding, upgrading or removing a package) need an issue first and a maintainer
+    approval that names the license and the reason.
+- **No self-approval.** An author never approves their own pull request. While there is only one maintainer,
+  the lead maintainer's own pull requests are posted, wait **48 hours** for comments, and then are merged
+  after the author re-reads the diff; protected-area changes by the lead maintainer wait **7 days**.
+- **Review etiquette.** Mark comments as *blocking* or *nit*. Reviewers explain why, propose an alternative
+  and are kind; authors respond to every blocking comment (fix it, or explain why not). New commits after an
+  approval that change behavior need a fresh approval.
+- **Response times.** Maintainers aim to give a first response within **7 days**. A pull request with no
+  author activity for **30 days** after review comments is closed; it can be reopened.
+- **Disagreement.** Discuss it in the pull request. If it remains unresolved, the lead maintainer decides.
+
+## 5. Merging
+
+- Only maintainers merge. The merge method is **squash merge**; the pull request title is the commit message
+  and carries no tool attribution lines.
+- Merge only after the requirements in section 3 and the approvals in section 4 are met.
+- Never push directly to `main`, never force-push `main`, and never rewrite published history.
+- Merged branches are deleted. Reverts are ordinary pull requests with a link to the problem they fix.
+
+Recommended repository settings for `main`: require a pull request, require one approving review and review
+from code owners, dismiss stale approvals on new commits, require resolved conversations, require linear
+history, and block force pushes and deletion.
+
+## 6. Security and conduct
+
+- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); fixes may be developed
+  privately and merged before disclosure.
+- All participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## 7. Changing these rules
+
+Changes to this document go through the same pull request process and need the lead maintainer's approval.
+
+---
+
+# 治理与协作规则（中文）
+
+本文说明 Muvka 的决策方式、谁能审批与合并，以及一个 PR 合并前必须满足什么。贡献者的日常步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)，
+**角色、评审与审批以本文为准**。
+
+## 一、角色
+
+| 角色 | 谁 | 权限 |
+| --- | --- | --- |
+| **贡献者** | 提 issue 或 PR 的任何人 | 提议、评论、非正式评审 |
+| **评审者** | 被维护者邀请评审某个领域的贡献者 | 评审并给出建议，不能合并 |
+| **维护者** | 列在 [`.github/CODEOWNERS`](.github/CODEOWNERS) 中 | 评审、批准、合并、分流、发版 |
+| **首席维护者 / 许可方** | MarkSight | 以上全部，对方向有最终决定权，**只有该角色能修改许可证、CLA、商标政策或授予商业授权** |
+
+维护者由首席维护者在长期稳定的贡献与评审之后增补；连续 6 个月无活动的维护者转为荣誉维护者。
+
+## 二、如何决策
+
+- **小改动**（修 bug、文档、翻译、测试）：一位维护者批准即可。
+- **较大或改变行为的工作**先开 issue，在其中讨论问题与方案；维护者认可后打 `accepted` 标签。没有 accepted issue 的非小型 PR 可能被直接关闭。
+- **先求共识**；无法达成时由首席维护者决定并写明理由。
+- **产品方向**遵循 [核心产品原则](docs/product-rules/core-product-principles.md)：连贯优先、关键处结构化、人保持最终判断、本地优先。
+
+## 三、PR 合并前必须满足
+
+1. **范围与关联**：一个 PR 只做一件事，并关联已被接受的 issue；错别字、翻译修正、小 bug、纯文档且不引入依赖的改动除外。
+2. **标题**：`type: 摘要`，祈使语气，`type` 取 `feat` / `fix` / `docs` / `i18n` / `refactor` / `test` / `perf` / `build` / `chore`；标题即 squash 合并后的提交信息。
+3. **检查已运行并写明结果**：本仓库没有托管 CI，作者在本机运行并把结果贴进 PR——所涉包的测试、`pnpm lint`、`pnpm typecheck`；改变行为的 PR 还要贴 `TURBO_FORCE=true pnpm validate`。合并前维护者会重跑相关检查。
+4. **测试**：修 bug 要有「没有修复就失败」的测试；新功能要覆盖每个新分支。不得为了通过而弱化或删除既有测试，期望值变化必须说明。
+5. **界面改动**附 Dark / Light 截图，使用语义设计 token；新增文案需有英文、简体中文、日文三语并使用术语表。
+6. **来源声明**：说明任何非原创代码、提示词或文本的来源与许可证。从其他项目复制的内容，除非许可证兼容并登记在 [NOTICE](NOTICE)，否则不接受；提示词与技能文件必须为 Muvka 自己撰写，不得照搬。
+7. **欢迎使用 AI 辅助，但必须在 PR 描述里披露**；作者仍对正确性、许可证负全责，并通读每一行。
+8. **不得包含密钥或个人信息**（代码、测试、夹具、日志、截图）。
+9. **CLA**：已勾选模板里的协议选项（见 [CLA.md](CLA.md)）。
+10. **分支整洁**：基于最新 `main` 变基，无 merge commit，所有评审对话已解决。
+
+## 四、评审与审批
+
+- **谁评审**：维护者评审；[`CODEOWNERS`](.github/CODEOWNERS) 中的领域负责人会被自动请求评审；任何人都可评论。
+- **所需批准**：
+  - 普通改动：**1 位维护者批准**。
+  - **受保护区域**需要首席维护者批准，存在其他维护者时再加 1 位批准：许可证与法务文件（`LICENSE`、`NOTICE`、`CLA.md`、`TRADEMARKS.md`、`LICENSING.md`）、
+    安全相关代码（认证、请求安全、出站网络策略、密钥处理、运行时宿主）、数据库 schema 与迁移（`packages/db`，入库即冻结）、积分账本及一切会产生费用的路径、
+    provider 能力声明、本文件与 `CONTRIBUTING.md`。
+  - **依赖变更**（增、升、删包）须先开 issue，并由维护者在批准时写明许可证与理由。
+- **不得自批**：作者不能批准自己的 PR。只有一位维护者时，首席维护者自己的 PR 需公示 **48 小时**等待评论，作者重读 diff 后合并；受保护区域的改动公示 **7 天**。
+- **评审礼仪**：评论标注 *blocking*（必须处理）或 *nit*（可选）；评审者说明理由并给出替代方案；作者对每条 blocking 评论回应（修改或说明不改的原因）。批准之后改变行为的新提交需要重新批准。
+- **响应时间**：维护者力争 **7 天**内首次回复；评审意见发出后作者 **30 天**无活动，PR 将被关闭，可随时重开。
+- **分歧**：先在 PR 中讨论；仍无法解决时由首席维护者决定。
+
+## 五、合并
+
+- 只有维护者合并，方式为 **squash merge**；PR 标题即提交信息，不带任何工具署名行。
+- 满足第三节与第四节后才可合并。
+- 不得直推 `main`、不得 force-push `main`、不得改写已发布历史；已合并分支删除；回滚也走普通 PR 并关联问题。
+
+`main` 的推荐仓库设置：必须经 PR、至少 1 个批准且需代码所有者评审、新提交使旧批准失效、必须解决所有对话、要求线性历史、禁止 force-push 与删除。
+
+## 六、安全与行为准则
+
+漏洞按 [SECURITY.md](SECURITY.md) 私下报告，修复可在披露前私下开发并合并；所有参与者遵守 [行为准则](CODE_OF_CONDUCT.md)。
+
+## 七、修改本规则
+
+本文件的修改同样走 PR 流程，并需要首席维护者批准。

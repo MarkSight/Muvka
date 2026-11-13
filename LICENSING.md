@@ -3,7 +3,7 @@
 Muvka is **source-available**: you can read, build, run and modify the source, but it is licensed under
 the [Muvka Source-Available License](LICENSE), not an OSI-approved open-source license. The license is the
 [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) plus a
-short set of additional terms.
+short set of additional terms that, among other things, lower the small-business limits to 8 people and 100,000 USD.
 
 > This page is a plain-language summary and is not legal advice. If it conflicts with [LICENSE](LICENSE),
 > LICENSE prevails.
@@ -15,12 +15,12 @@ short set of additional terms.
 | An individual using it for personal projects, hobby work, learning | Yes | Any size of project, no time limit |
 | A student, teacher, school or research institution | Yes | Teaching, learning and academic research |
 | A registered non-profit | Yes | For its non-commercial mission |
-| A company, studio or freelancer with **fewer than 100 people** (employees + contractors, including affiliated organizations) **and less than 1,000,000 USD revenue** in the prior tax year (2019 dollars, adjusted for inflation as defined in the license) | Yes | Commercial use included |
+| A company, studio or freelancer with **no more than 8 people** (employees + contractors, including affiliated organizations) **and no more than 100,000 USD revenue** in the prior tax year | Yes | Commercial use included |
 | Any organization, evaluating Muvka | Yes, for 30 days | Whatever the size |
-| A company or studio at or above either threshold | **Commercial license required** | See below |
+| A company or studio above either limit | **Commercial license required** | See below |
 
-Both conditions of the small-business rule must hold: a company with 20 people and 5 million USD of revenue
-is above the threshold.
+Both conditions of the small-business rule must hold: a company with 5 people and 500,000 USD of revenue is
+above the threshold, and so is a company with 12 people and 50,000 USD of revenue.
 
 ## What counts toward the thresholds?
 
@@ -70,7 +70,7 @@ Contributions are welcome. To keep commercial licensing possible, contributors a
 # 许可常见问题（中文）
 
 Muvka 是**源码公开**软件：可以阅读、构建、运行和修改源码，但采用 [Muvka 源码公开许可证](LICENSE)，**不是** OSI 认可的开源许可证。
-许可证由 [PolyForm Small Business 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) 加一组补充条款构成。
+许可证由 [PolyForm Small Business 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) 加一组补充条款构成，补充条款把小企业上限下调为 8 人、10 万美元。
 
 > 本页是通俗摘要，不构成法律意见；与 [LICENSE](LICENSE) 冲突时以 LICENSE 为准。
 
@@ -79,11 +79,11 @@ Muvka 是**源码公开**软件：可以阅读、构建、运行和修改源码�
 | 个人，用于个人项目、兴趣创作、学习 | 免费 | 项目规模、使用期限不限 |
 | 学生、教师、学校与研究机构 | 免费 | 教学、学习与学术研究 |
 | 注册的非营利组织 | 免费 | 用于其非商业使命 |
-| 公司、工作室或自由职业者：员工与外包合计**少于 100 人**（含关联组织）**且**上一税年收入**低于 100 万美元**（2019 年美元，按许可证规定的通胀指数调整） | 免费 | 含商业使用 |
+| 公司、工作室或自由职业者：员工与外包合计**不超过 8 人**（含关联组织）**且**上一税年收入**不超过 10 万美元** | 免费 | 含商业使用 |
 | 任意组织的评估试用 | 30 天内免费 | 不论规模 |
-| 任一指标达到或超过阈值的公司或工作室 | **需要商业授权** | 见下 |
+| 任一指标超过上限的公司或工作室 | **需要商业授权** | 见下 |
 
-两个条件必须同时满足才算小企业：20 人但年收入 500 万美元的公司已超过阈值。人数与收入按"你的公司"口径合并计算，包含同一控制下的关联公司；
+两个条件必须同时满足才算小企业：5 人但年收入 50 万美元的公司、12 人但年收入 5 万美元的公司都已超过阈值。人数与收入按"你的公司"口径合并计算，包含同一控制下的关联公司；
 禁止通过拆分公司规避阈值。
 
 **产出归属**：你用 Muvka 创作的剧本、分镜、图像、音频、视频等归你所有，项目方不主张权利；输入素材（如导入的小说）的权利与所接入模型服务的条款由你自行负责。

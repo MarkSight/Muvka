@@ -126,7 +126,7 @@ docs/             架构、工程规则、产品规则与设计记录
 - [架构](docs/ARCHITECTURE.md)
 - [开发与发布流程](docs/DEVELOPMENT.md)
 - [项目系统说明](docs/PROJECT_SYSTEM.md)
-- [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
+- [贡献指南](CONTRIBUTING.md) · [治理与协作规则](GOVERNANCE.md) · [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
 
 ## 项目状态
 
@@ -138,7 +138,7 @@ Muvka 正在积极开发中，当前聚焦本地生产流程：故事改编、�
 Muvka 是**源码公开**软件（不是 OSI 认可的开源软件），采用 [Muvka 源码公开许可证](LICENSE)：
 [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) 加一组补充条款。
 
-- **免费**：个人、学生、教育者、非营利组织，以及少于 100 人且年收入低于 100 万美元（按通胀调整，详见许可证）的公司或工作室。
+- **免费**：个人、学生、教育者、非营利组织，以及不超过 8 人且年收入不超过 10 万美元的公司或工作室。
 - **需要商业授权**：更大规模的工作室与公司。
 - **产出归你**：你用 Muvka 创作的剧本、分镜、图像和视频归你所有。
 

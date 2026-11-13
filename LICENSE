@@ -6,7 +6,8 @@ Required Notice: Copyright (c) 2026 MarkSight (https://github.com/MarkSight/Muvk
 This license has two parts:
 
   Part A - Muvka Additional Terms (below), and
-  Part B - the PolyForm Small Business License 1.0.0, reproduced verbatim.
+  Part B - the PolyForm Small Business License 1.0.0, reproduced verbatim
+           and amended only as stated in section A2.
 
 You may use the software only under both parts together. If Part A and Part B
 conflict, Part A prevails. Part A is written to be read together with Part B:
@@ -40,17 +41,36 @@ organization involved:
   (d) Evaluation. Use by any organization, for up to 30 consecutive days per
       organization, to evaluate whether Muvka suits its needs.
 
-A2. Larger Organizations Need a Commercial License
+A2. Small Business Threshold and Larger Organizations
 
-Any other use for the benefit of a company or organization that is not covered
-by Part B ("Small Business") or by section A1 requires a separate commercial
-license from the licensor. In particular, a company that has 100 or more total
-individuals working as employees and independent contractors, or total revenue
-at or above the threshold in Part B in the prior tax year, needs a commercial
-license to use Muvka beyond the evaluation period in A1(d). Headcount and
-revenue are measured across "your company" as defined in Part B, including
-organizations under common control. You may not split, restructure or
-interpose entities to bring a larger organization within Part B.
+(a) Amended threshold. For purposes of the "Small Business" section of
+    Part B, use of Muvka for the benefit of your company is a permitted
+    purpose only if BOTH of these are true:
+
+      - your company has no more than 8 total individuals working as
+        employees and independent contractors; and
+      - your company has no more than 100,000 USD total revenue in the
+        prior tax year (revenue in another currency is converted at the
+        average exchange rate for that tax year).
+
+    Where that section of Part B says "fewer than 100 total individuals",
+    read "no more than 8 total individuals"; where it says "less than
+    1,000,000 USD (2019) total revenue", read "no more than 100,000 USD
+    total revenue"; and the inflation-adjustment sentence of that section
+    does not apply. Everything else in that section, including the
+    definition of "your company", applies unchanged.
+
+(b) Commercial license required. Any other use for the benefit of a company
+    or organization that is not covered by (a), by Part B, or by section
+    A1 requires a separate commercial license from the licensor. In
+    particular, a company that exceeds either limit in (a) needs a
+    commercial license to use Muvka beyond the evaluation period in
+    A1(d).
+
+(c) Measuring. Headcount and revenue are measured across "your company" as
+    defined in Part B, including organizations under common control. You
+    may not split, restructure or interpose entities to bring a larger
+    organization within (a).
 
 A3. Commercial Licenses
 
@@ -118,7 +138,7 @@ LICENSING.md explains these terms in plain language and is not legal advice.
 If it conflicts with this file, this file prevails.
 
 
-PART B - POLYFORM SMALL BUSINESS LICENSE 1.0.0 (VERBATIM)
+PART B - POLYFORM SMALL BUSINESS LICENSE 1.0.0 (VERBATIM; AMENDED ONLY BY A2)
 
 PolyForm Small Business License 1.0.0
 

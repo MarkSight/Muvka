@@ -149,7 +149,7 @@ translations are very welcome.
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development and release workflow](docs/DEVELOPMENT.md)
 - [Project system notes](docs/PROJECT_SYSTEM.md)
-- [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Contributing](CONTRIBUTING.md) · [Governance](GOVERNANCE.md) · [Security policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## Status
 
@@ -164,8 +164,8 @@ Muvka is **source-available** (not OSI-approved open source), released under the
 [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0)
 plus a short set of additional terms.
 
-- **Free** for individuals, students, educators, non-profits, and companies or studios with fewer than
-  100 people and less than 1,000,000 USD annual revenue (inflation-adjusted, see the license).
+- **Free** for individuals, students, educators, non-profits, and companies or studios with no more
+  than 8 people and no more than 100,000 USD annual revenue.
 - **Commercial license required** for larger studios and companies.
 - **Your output is yours:** scripts, storyboards, images and videos you create belong to you.
 

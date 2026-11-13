@@ -1,0 +1,23 @@
+# Code owners are requested automatically for review. See GOVERNANCE.md for the approval rules.
+# Later patterns take precedence over earlier ones.
+
+*                                  @MarkSight
+
+# Legal and licensing (lead maintainer only)
+/LICENSE                           @MarkSight
+/LICENSING.md                      @MarkSight
+/NOTICE                            @MarkSight
+/CLA.md                            @MarkSight
+/TRADEMARKS.md                     @MarkSight
+/GOVERNANCE.md                     @MarkSight
+/CONTRIBUTING.md                   @MarkSight
+/SECURITY.md                       @MarkSight
+
+# Security-sensitive code, data schema and money paths
+/packages/db/                      @MarkSight
+/apps/web/src/middleware.ts        @MarkSight
+/apps/web/src/lib/server/auth*     @MarkSight
+/apps/web/src/lib/server/outbound* @MarkSight
+/apps/web/src/lib/server/requestSecurity* @MarkSight
+/packages/providers/               @MarkSight
+/.github/                          @MarkSight
