@@ -12,11 +12,15 @@ document is the authority on **roles, review and approval**.
 | --- | --- | --- |
 | **Contributor** | Anyone who opens an issue or pull request | Propose changes, comment, review informally |
 | **Reviewer** | A contributor the maintainers have invited to review an area | Review and give a recommendation; cannot merge |
-| **Maintainer** | Listed in [`.github/CODEOWNERS`](.github/CODEOWNERS) | Review, approve, merge, triage, release |
+| **Maintainer** | By default, every collaborator the lead maintainer has added to the repository with write access | Review, approve, merge, triage, release |
 | **Lead maintainer / licensor** | MarkSight | Everything above, final decision on direction, **the only role that can change the license, the CLA, the trademark policy or grant commercial licenses** |
 
-Maintainers are added by the lead maintainer after a sustained record of good contributions and reviews.
-Inactive maintainers (no activity for 6 months) are moved to emeritus.
+**Maintainers are, by default, the lead maintainer's collaborators on the repository.** Adding someone as a
+collaborator with write access makes them a maintainer; removing the access ends it. The lead maintainer
+decides who is added, normally after a sustained record of good contributions and reviews. Collaborators with
+only triage or read access are Reviewers, not maintainers. Inactive maintainers (no activity for 6 months) are
+moved to emeritus. [`.github/CODEOWNERS`](.github/CODEOWNERS) says which maintainers are requested for which
+paths.
 
 ## 2. How decisions are made
 
@@ -116,10 +120,10 @@ Changes to this document go through the same pull request process and need the l
 | --- | --- | --- |
 | **贡献者** | 提 issue 或 PR 的任何人 | 提议、评论、非正式评审 |
 | **评审者** | 被维护者邀请评审某个领域的贡献者 | 评审并给出建议，不能合并 |
-| **维护者** | 列在 [`.github/CODEOWNERS`](.github/CODEOWNERS) 中 | 评审、批准、合并、分流、发版 |
+| **维护者** | 默认是首席维护者添加到仓库、拥有写权限的协作者 | 评审、批准、合并、分流、发版 |
 | **首席维护者 / 许可方** | MarkSight | 以上全部，对方向有最终决定权，**只有该角色能修改许可证、CLA、商标政策或授予商业授权** |
 
-维护者由首席维护者在长期稳定的贡献与评审之后增补；连续 6 个月无活动的维护者转为荣誉维护者。
+**维护者默认就是首席维护者在仓库里的协作者**：被添加为有写权限的协作者即成为维护者，移除权限即终止；由首席维护者决定增补，通常在长期稳定的贡献与评审之后。只有分流（triage）或只读权限的协作者属于评审者，不是维护者。连续 6 个月无活动的维护者转为荣誉维护者。[`CODEOWNERS`](.github/CODEOWNERS) 规定各路径请求哪些维护者评审。
 
 ## 二、如何决策
 

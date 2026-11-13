@@ -1,4 +1,6 @@
 # Code owners are requested automatically for review. See GOVERNANCE.md for the approval rules.
+# Maintainers are, by default, the lead maintainer's collaborators with write access; add them (or a
+# GitHub team) to the patterns below as the group grows.
 # Later patterns take precedence over earlier ones.
 
 *                                  @MarkSight
