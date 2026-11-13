@@ -48,7 +48,6 @@ pnpm fonts:build                          # 按 scripts/fonts/manifest.json 重�
 - **turbo 缓存假绿**：行为类改动收尾用 `TURBO_FORCE=true pnpm validate`；`.next` 产物陈旧会让 provider / route 改动不可见（`scripts/next-build.mjs` 按 clean HEAD 判断复用，脏工作区会重建）。
 - **UTF-8 无 BOM**：Windows PowerShell 的 `Set-Content` / `Out-File` 默认编码曾把 CJK 写成乱码。写文本文件用编辑器工具或 `-Encoding utf8NoBOM` 等价写法，提交前检查 diff 没有乱码。
 - **行尾**：跟踪文本一律 LF，`.cmd/.bat/.ps1` 为 CRLF（`.gitattributes` + `repository-policy` 测试强制）；编辑器引入混合行尾时跑 `pnpm normalize-line-endings`，不加每机器例外。
-- **MarkGate 脚本在 Windows**：安装目录下的 `.sh` 可能是 CRLF，Git Bash 可直接运行；需要 WSL 时先复制到隔离临时目录并规范为 LF，不修改已安装技能副本。
 - **`.worktrees/` 与 `.claude/worktrees/`**：被根级 lint / format 扫描排除；每个 worktree 从自己的根验证；用完即删（见 [development-workflow.md](development-workflow.md)）。
 
 ## 不变量

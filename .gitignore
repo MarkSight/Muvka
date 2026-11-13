@@ -15,19 +15,8 @@ release/
 *.log
 
 # Local assistant/tooling config
-.markgate/logs/
-.markgate/traces/
-.markgate/state/
-.markgate/runtime/
-.markgate/backlogs/.lock/
-.markgate/backlogs/.lock.stale.*
-.markgate/backlogs/*/_index.tsv.bak
-.markgate/backlogs/*/_index.tsv.tmp.*
-.markgate/backlogs/*/_board.html
-.markgate/backlogs/*/_board.html.tmp.*
 .claude/
 .codex/
-.codex-bin/
 .codex-manual-cache/
 .worktrees/
 .qoder/
@@ -68,9 +57,5 @@ playwright-report/
 # 本地工具状态目录（历史 MarkArtLand 本地数据，不入库）
 .markartland/
 .next-diag/
-# Local agent/tool state and caches
-.agents/
-.zcode/
-.zcodeignore
 .pnpm-store/
 apps/web/temp/

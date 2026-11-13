@@ -13,7 +13,6 @@
 | `packages/*` | 六个共享包，见下表 |
 | `scripts/` | 一键启动器、运行时宿主、固定版 Electron、便携打包、文档三方合并、根级政策测试（`*.test.mjs`） |
 | `docs/` | `dev-rules/` `product-rules/` `design-rules/`（规则）、`designs/`（设计文档 + `_map.md`）、`fixlog/`（复盘）、`reference/`（调研）、`ARCHITECTURE.md` `PROJECT_SYSTEM.md` `DEVELOPMENT.md` |
-| `.markgate/` | MarkGate 产物：`config/project.md`（项目事实）、`tasks/`、`backlogs/`、`research/`、`regressions/`；`logs/ traces/ state/ runtime/` 不入库 |
 | `muvka.cmd` / `muvka.command` | 用户双击的一键入口（Windows / macOS），转发到 `scripts/muvka.mjs` |
 
 ## apps/web/src
