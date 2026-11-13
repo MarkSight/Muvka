@@ -54,7 +54,7 @@ playwright-report/
 /localfile/*
 !/localfile/README.md
 
-# 本地工具状态目录（历史 MarkArtLand 本地数据，不入库）
+# 本地工具状态目录（旧版本地数据，不入库）
 .markartland/
 .next-diag/
 .pnpm-store/
