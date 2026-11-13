@@ -43,8 +43,8 @@ import { TTS_LINE_FINGERPRINT_PREFIX } from "./shotDialogueTimeline";
 type Db = ReturnType<typeof makeDb>;
 
 const previousDataDir = process.env.MUVKA_DATA_DIR;
-// 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT，不用系统临时目录
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "R:claudeMarkArtLandE02-candidates";
+// 临时目录用 vitest 临时根目录
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-candidates`;
 mkdirSync(tempBase, { recursive: true });
 const testDataDir = mkdtempSync(join(tempBase, "media-candidates-data-"));
 process.env.MUVKA_DATA_DIR = testDataDir;

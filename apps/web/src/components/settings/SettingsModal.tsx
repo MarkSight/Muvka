@@ -110,7 +110,7 @@ export function SettingsModal({
   // open 变真、元素挂载后调用。不要在这条 return 之后再加 hook。
   if (!open) return null;
   const isAdmin = me.data?.user?.role === "admin";
-  // 网络代理的入口口径（出站网络代理设计 D-911，用户裁决 U-901）：本地 / 试用发行的已登录用户就是设备主人，
+  // 网络代理的入口口径（出站网络代理设计 D-911，产品决策 U-901）：本地 / 试用发行的已登录用户就是设备主人，
   // 服务器部署只给系统管理员；预览态不给。服务端守卫是 `requireNetworkSettingsManager`，这里只决定是否渲染。
   const user = me.data?.user;
   const canManageServerNetwork = Boolean(user) && !user?.preview && (isLocalEdition() || isAdmin);

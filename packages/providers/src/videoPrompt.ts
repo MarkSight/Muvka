@@ -303,7 +303,7 @@ function renderWanSingleImage(raw: VideoPromptInput): VideoPromptRenderResult {
  * 不会把身份锁挤掉（回归测试 `keeps the identity lock when scene detail exceeds its
  * layered budget`）。
  *
- * 数值来自分层词预算改造（`.markgate/backlogs/2026-08-09-game-promo-video-quality/epic-01-ltx-prompt-parity.md`），
+ * 数值来自分层词预算改造（LTX 提示词词预算对齐改造），
  * 并由 `ltxPromptWordBudget` 的断言钉住（5/8/10 秒 → 130/160/180 词）。
  * `identityLockMinWords` 当前只是下限记录，渲染器未消费。
  */
@@ -494,8 +494,7 @@ export function renderLtxParagraph(raw: VideoPromptInput): VideoPromptRenderResu
 
 // MiniMax H3 官方提示词结构（Full-Reference / Ref2VA 模式）。来源：MiniMax-AI/MiniMax-H3
 // 的 `.claude/skills/h3-prompt-writing/references/ref-en.txt` 与 `base-en.txt`
-// （2026-09-03/04 取回，已镜像到 docs/designs/2026-09-03-minimax-h3提示词适配.md 与配套
-// .markgate 任务记录）。六个分节顺序固定：主体定义 subject_definitions、摘要 summary、
+// （2026-09-03/04 取回，已镜像到 docs/designs/2026-09-03-minimax-h3提示词适配.md）。六个分节顺序固定：主体定义 subject_definitions、摘要 summary、
 // 保留分析 retention_analysis、细节描述 detailed_description、整体声景 overall_soundscape、
 // 非叙事配乐 non_diegetic_music。
 // H3 没有负向提示概念——官方文档明确说「同一条提示词里既要求又禁止 BGM」是错误用法，

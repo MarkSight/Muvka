@@ -380,7 +380,7 @@ export function resolveCapabilityProfile(
 //
 // 新一代 `GenerationCapabilityProfile` 声明，由 `resolveGenerationProfile` 与 validate API 消费。
 // 按 mode 表达合法组合，不是把各模态上限做笛卡尔积。官方契约（2026-09-12 核实，见
-// .markgate/research/2026-09-11-首页会话式生成与项目选择/notes.md）：
+// 首页会话式生成的调研结论）：
 // - MiniMax-H3：768P/2K，整秒 4–15 s，原生 24 fps、32 kHz 立体声。输出音频恒开——官方 V2 API
 //   没有音频开关，适配器不得发送；
 // - FL2VA：0–2 张首/尾帧图（modes first/last/first_last）；

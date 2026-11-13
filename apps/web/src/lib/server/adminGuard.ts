@@ -65,7 +65,7 @@ export async function requireSystemAdmin(): Promise<SystemAdminAuthorization> {
  * 判定 ComfyUI workflow 文件的管理权限（仅 `app/api/comfy-files/*` 使用）：服务器发行沿用
  * `authorizeSystemAdmin`；本地 / 试用发行没有管理员概念，任意已登录用户都可管理。
  *
- * 这是用户裁决的窄放宽（D-110）：本地与服务器的 ComfyUI 能力重复，本地需要自行导入工作流。
+ * 这是产品决策的窄放宽（D-110）：本地与服务器的 ComfyUI 能力重复，本地需要自行导入工作流。
  * 不改 `authorizeSystemAdmin` 的语义，其它管理路由在本地发行依旧一律 403；预览 cookie 在本地发行无意义，忽略。
  */
 export function authorizeComfyWorkflowManager(
@@ -88,7 +88,7 @@ export async function requireComfyWorkflowManager(): Promise<SystemAdminAuthoriz
  * 判定出站网络设置（代理）的管理权限（仅 `app/api/settings/network/*` 使用）：服务器多用户部署沿用
  * `authorizeSystemAdmin`；本地 / 试用发行里已登录用户就是设备主人，任意已登录用户都可读写与测试。
  *
- * 这是用户裁决的窄放宽（出站网络代理设计 U-901）：本地发行没有管理员概念，代理却是本机用户最常需要的设置。
+ * 这是产品决策的窄放宽（出站网络代理设计 U-901）：本地发行没有管理员概念，代理却是本机用户最常需要的设置。
  * 不改 `authorizeSystemAdmin` 的语义，其它管理路由在本地发行依旧一律 403；预览态在本地发行无意义，忽略。
  */
 export function authorizeNetworkSettingsManager(

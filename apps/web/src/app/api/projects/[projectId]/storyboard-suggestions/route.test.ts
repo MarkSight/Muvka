@@ -2,7 +2,7 @@
  * 分镜参考建议路由（D-806 / D-807）：待处理列表、批量采纳（单事务全成或全不成）与撤销。
  *
  * 跨层：真实路由 → 真实 SQLite（全量迁移）→ 拉片命令 owner → `applyStoryboardEdit`（采纳只走分镜写入 owner）。
- * 替身：只有登录会话；Data Root 指到 `CALLIOPE_TEMP_ROOT` 或 R: 下的任务目录。
+ * 替身：只有登录会话；Data Root 指到 vitest 临时根目录下的任务目录。
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E03-suggestion-routes";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E03-suggestion-routes`;
 mkdirSync(tempBase, { recursive: true });
 const dataDir = mkdtempSync(join(tempBase, "data-"));
 process.env.MUVKA_DATA_DIR = dataDir;

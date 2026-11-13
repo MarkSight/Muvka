@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ProjectArchiveManifest } from "./manifest";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-088b";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E06-088b`;
 mkdirSync(tempBase, { recursive: true });
 const dataDir = mkdtempSync(join(tempBase, "import-media-"));
 const previousDataDir = process.env.MUVKA_DATA_DIR;

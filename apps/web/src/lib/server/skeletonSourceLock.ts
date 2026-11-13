@@ -4,7 +4,7 @@ import type { MuvkaDb } from "@muvka/db";
  * 骨架生成期间的来源锁（设计：docs/designs/2026-10-10-生成任务不停止与来源锁定.md D-004）。
  *
  * 骨架生成的输入 hash 含项目行、章节与章节事件（`skeletonGeneration.sourceIdentity`），生成期间
- * 任一者被修改都会触发 `skeleton_source_changed` / `skeleton_content_changed` 硬失败。用户裁决：
+ * 任一者被修改都会触发 `skeleton_source_changed` / `skeleton_content_changed` 硬失败。产品决策：
  * 点击骨架生成后锁死来源，直到任务结束（成功/失败/取消）才解锁。本模块只判锁不改数据；
  * 各写入命令与 worker 入口在写来源前调用，命中锁时把「不允许修改」拒绝在写入之前。
  * 锁的真值来自 `tasks` 表的活动（pending/running）骨架生成任务行，不额外建状态。

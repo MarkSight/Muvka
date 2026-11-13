@@ -177,7 +177,7 @@ function decide(decision: "approve" | "reject") {
   });
 }
 
-// 用户裁决：点击生成即批准；真实路由、候选owner、字节与SQLite，不运行provider。
+// 产品决策：点击生成即批准；真实路由、候选owner、字节与SQLite，不运行provider。
 describe("点击视频生成自动批准当前关键帧", () => {
   beforeEach(() => {
     state.db = createDb(":memory:");

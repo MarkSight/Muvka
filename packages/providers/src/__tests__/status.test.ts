@@ -708,7 +708,7 @@ describe("probeProviderModel", () => {
     ).toMatchObject({ ok: null, code: "model_probe_unsupported" });
   });
 
-  // regression: 无模型列表网关上的行级差分升级——用户裁决（2026-10-07）：URL + 密钥 + 官网模型
+  // regression: 无模型列表网关上的行级差分升级——产品决策（2026-10-07）：URL + 密钥 + 官网模型
   // 即「能过」。「先鉴权后路由」网关（现场：火山 plan /api/plan/v3，无密钥 401、有效密钥 404）
   // 上，带密钥列表 404 与无密钥 401 的差异证明凭证被接受，链接测试据此给 ok；模型 id 在无列表
   // 网关上无从核对，以实际生成为准（docs/designs/2026-10-07-连接测试对无模型列表端点的判定.md D-6）。

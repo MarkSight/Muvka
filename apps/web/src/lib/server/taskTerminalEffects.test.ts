@@ -290,7 +290,7 @@ describe("delivery_assembly 终态副作用（D-505 / D-508）", () => {
 });
 
 describe("拉片与识别终态副作用（D-803 / D-810）", () => {
-  const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "R:claudeMarkArtLandE03-terminal-effects";
+  const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E03-terminal-effects`;
   mkdirSync(tempBase, { recursive: true });
   const previousDataDir = process.env.MUVKA_DATA_DIR;
   const dataDir = mkdtempSync(join(tempBase, "data-"));

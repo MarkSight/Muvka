@@ -9,7 +9,7 @@
  * 偏好控件的真实 DOM 行为由 `AccountDock.test.tsx` 验证，本文件只防文档与接线回潮。
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -42,19 +42,23 @@ describe("project home global settings access", () => {
     expect(rules).not.toContain("主题切换保持在下拉中");
   });
 
-  it("PREF-001：agent 入口指向当前裁决，历史设计标明旧要求失效", () => {
-    const entry = read("../../AGENTS.md");
-    expect(entry).toContain("账户菜单偏好入口");
-    expect(entry).toContain("docs/design-rules/DESIGN.md §11.3（PREF-001）");
-    for (const path of [
-      "../../docs/designs/2026-09-13-首页规范与owner回归.md",
-      "../../docs/designs/2026-09-25-视觉规范.md",
-    ]) {
-      const history = read(path);
-      expect(history).toContain("PREF-001");
-      expect(history).toContain("不得据此恢复账户菜单快捷项");
-    }
-  });
+  // 入口索引与历史设计文档只存在于完整开发检出里；公开导出树没有它们，整条跳过。
+  it.skipIf(!existsSync(join(root, "../../AGENTS.md")))(
+    "PREF-001：agent 入口指向当前裁决，历史设计标明旧要求失效",
+    () => {
+      const entry = read("../../AGENTS.md");
+      expect(entry).toContain("账户菜单偏好入口");
+      expect(entry).toContain("docs/design-rules/DESIGN.md §11.3（PREF-001）");
+      for (const path of [
+        "../../docs/designs/2026-09-13-首页规范与owner回归.md",
+        "../../docs/designs/2026-09-25-视觉规范.md",
+      ]) {
+        const history = read(path);
+        expect(history).toContain("PREF-001");
+        expect(history).toContain("不得据此恢复账户菜单快捷项");
+      }
+    },
+  );
 
   it("shows unpublished objectized templates as locked previews outside creatable scenarios", () => {
     const source = read("src/app/projects/page.tsx");

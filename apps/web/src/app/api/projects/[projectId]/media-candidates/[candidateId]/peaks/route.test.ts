@@ -1,7 +1,7 @@
 /**
  * 波形峰值路由（D-1216）：他人项目 404、非音频或未就绪候选 409、超长 413、缓存命中不再解码、峰值不可用 500。
  *
- * 解码函数被替换为计数的假实现；Data Root 只建在 `CALLIOPE_TEMP_ROOT` 或 R: 下。
+ * 解码函数被替换为计数的假实现；Data Root 只建在 vitest 临时根目录下的。
  */
 import { join } from "node:path";
 import { createDb, mediaCandidates, runMigrations } from "@muvka/db";
@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
 const isolated = await vi.hoisted(async () => {
   const { mkdirSync, mkdtempSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/audio-peaks-route-test";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/audio-peaks-route-test`;
   mkdirSync(base, { recursive: true });
   const root = mkdtempSync(join(base, "root-"));
   process.env.MUVKA_DATA_DIR = root;

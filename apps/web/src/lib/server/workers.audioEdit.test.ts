@@ -30,7 +30,7 @@ import {
 } from "./shotDialogueTimeline";
 import { storageRoot } from "./storage";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E07-audio-edit-worker";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E07-audio-edit-worker`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

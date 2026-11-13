@@ -2,7 +2,7 @@
  * 音频波形峰值（D-1216）：分桶与量化、档位向上取整、空输入零桶；缓存命中不再解码，
  * 进程内同时解码不超过 2 个，超长与解码失败映射成稳定错误码。
  *
- * Data Root 只建在 `CALLIOPE_TEMP_ROOT` 或 R: 下；解码用注入的假实现，不依赖本地媒体处理。
+ * Data Root 只建在 vitest 临时根目录下的；解码用注入的假实现，不依赖本地媒体处理。
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const isolated = await vi.hoisted(async () => {
   const { mkdirSync, mkdtempSync } = await import("node:fs");
   const { join } = await import("node:path");
   const previous = process.env.MUVKA_DATA_DIR;
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/audio-peaks-test";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/audio-peaks-test`;
   mkdirSync(base, { recursive: true });
   const root = mkdtempSync(join(base, "root-"));
   process.env.MUVKA_DATA_DIR = root;

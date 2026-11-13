@@ -166,7 +166,7 @@ async function enterEditAndType(text: string) {
 }
 
 /**
- * 来源锁提示的三语逐语言断言（2026-10-10 用户裁决）：锁只挡来源修改，不锁页面查看。
+ * 来源锁提示的三语逐语言断言（2026-10-10 产品决策）：锁只挡来源修改，不锁页面查看。
  * en 用例在上面的 hint 用例覆盖（默认 locale = en）；这里补 zh / ja 的可见文本断言。
  */
 function renderTabsWithLocale(locale: "zh" | "ja", tasks: unknown) {
@@ -476,7 +476,7 @@ describe("WorkspaceTabs skeleton source lock hint (2026-10-10-生成任务不停
     });
     renderTabs();
     const hint = await screen.findByTestId("skeleton-source-lock-hint");
-    // 语义回归（用户裁决）：锁只挡来源修改，不锁页面——提示必须写明仍可查看。
+    // 语义回归（产品决策）：锁只挡来源修改，不锁页面——提示必须写明仍可查看。
     expect(hint.textContent).toMatch(/can't be modified/i);
     expect(hint.textContent).toMatch(/still view/i);
   });

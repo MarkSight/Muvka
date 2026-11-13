@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 /**
  * 会话复制契约（D-1009）与编辑截断（D-1008 库部分）的集成测试：真实内存库 + 隔离 Data Root。
  *
- * 临时 Data Root 只建在 `CALLIOPE_TEMP_ROOT` 或 R: 下，不碰系统临时目录。Data Root 必须在归档 owner
+ * 临时 Data Root 只建在 vitest 临时根目录下的，不碰系统临时目录。Data Root 必须在归档 owner
  * 首次加载前设置，所以放进 `vi.hoisted`。
  */
 import {
@@ -31,12 +31,12 @@ import { TaskCenter } from "@muvka/tasks";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-// Data Root 必须在归档 owner 首次加载前设置：放进 vi.hoisted，且只建在 CALLIOPE_TEMP_ROOT 或 R: 下。
+// Data Root 必须在归档 owner 首次加载前设置：放进 vi.hoisted，且只建在 MUVKA_TEST_TEMP_ROOT 或 R: 下。
 const isolated = await vi.hoisted(async () => {
   const { mkdirSync, mkdtempSync } = await import("node:fs");
   const { join } = await import("node:path");
   const previousDataDir = process.env.MUVKA_DATA_DIR;
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/agent-session-copy";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/agent-session-copy`;
   mkdirSync(base, { recursive: true });
   const root = mkdtempSync(join(base, "root-"));
   process.env.MUVKA_DATA_DIR = root;

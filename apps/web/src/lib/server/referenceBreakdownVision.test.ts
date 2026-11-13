@@ -13,7 +13,7 @@ import {
 } from "./referenceBreakdownVision";
 import { VISION_IMAGE_MAX_BYTES } from "./visionAttachment";
 
-const tempRoot = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\e03-vision-test";
+const tempRoot = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/e03-vision-test`;
 let dir = "";
 let frameA = "";
 let frameB = "";

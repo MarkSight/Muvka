@@ -3,7 +3,7 @@
  *
  * 为什么用真实内存库与真实 `branchAgentSession`：切点、两域边界与活跃指针都由复制契约落库，
  * 路由只做鉴权、校验与协议映射，必须在库里观察「新会话存在且是活跃会话、源会话不变」。
- * Data Root 隔离在 R: / `CALLIOPE_TEMP_ROOT` 下，归档目录不会触及真实用户数据。
+ * Data Root 隔离在 vitest 临时根目录下，归档目录不会触及真实用户数据。
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/W18";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/W18`;
   return { base, db: null as unknown };
 });
 

@@ -43,7 +43,7 @@ beforeAll(async () => {
   clearFfmpegProbeCache();
   available = (await detectFfmpeg()).available;
   if (!available) return;
-  workDir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "breakdown-scan-"));
+  workDir = mkdtempSync(join(tmpdir(), "breakdown-scan-"));
   mkdirSync(workDir, { recursive: true });
   filmPath = join(workDir, "film.mp4");
   const size = "s=320x240:r=25";

@@ -363,8 +363,8 @@ describe("FileSkillSource", () => {
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和模型契约。
     // 模型索引是 27：导入组与场景工作流组全部索引隔离
     // （前者靠 production_v1 source-only 标记，后者靠 disable-model-invocation）。
-    expect(names).toHaveLength(221);
-    expect(new Set(names).size).toBe(221);
+    expect(names).toHaveLength(78);
+    expect(new Set(names).size).toBe(78);
     const modelIndexCount = 27;
     expect(source.index()).toHaveLength(modelIndexCount);
     expect(source.index().length).toBe(modelIndexCount);
@@ -413,69 +413,5 @@ describe("FileSkillSource", () => {
         path: join(skillDir, "SKILL.md"),
       }),
     ]);
-  });
-});
-
-  const STAGED_GROUPS = [
-    "media-knowledge",
-    "video-pipelines",
-    "creative-techniques",
-    "engine-conventions",
-    "orchestration-patterns",
-  ];
-
-  it("导入组全部入库、loader 零 error、且一个都不进模型索引（冻结提示词零变化）", () => {
-    const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
-    const all = source.all();
-    const imported = all.filter(
-      (skill) =>
-    );
-    // 库存下限：78 知识包 + 12 流水线 + 35 技法 + 6 引擎约定 + 11 编排 = 142
-    expect(imported.length).toBeGreaterThanOrEqual(142);
-    for (const group of STAGED_GROUPS) {
-      expect(all.map((skill) => skill.name)).toContain(group);
-    }
-    expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
-      [],
-    );
-    // B2 入索引隔离：模型可见索引里不得出现任何导入技能或导入组概览。
-    const indexNames = new Set(source.index().map((skill) => skill.name));
-    for (const skill of imported) {
-      expect(indexNames.has(skill.name), skill.name).toBe(false);
-    }
-    for (const group of STAGED_GROUPS) {
-      expect(indexNames.has(group)).toBe(false);
-    }
-  });
-
-  it("知识包显式指名可用（enabled + 索引不可见），staged 工作流/技法包默认禁用", () => {
-    const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
-    // B6 正分支：媒体知识包 find 可得且 enabled，仅对模型索引隐藏。
-    const knowledge = source.find("ffmpeg");
-    expect(knowledge?.enabled).toBe(true);
-    expect(knowledge?.disableModelInvocation).toBe(true);
-    expect(knowledge?.packagePath).toBe("media-knowledge");
-    // B6 负分支：编排包适配前必须禁用。
-    for (const name of ["creative-intake"]) {
-      expect(source.find(name)?.enabled, name).toBe(false);
-    }
-    // B6 适配完成正分支：已适配技法/流水线/引擎约定包 enabled + DMI + 契约有效。
-    for (const name of [
-      "image-gen-usage",
-      "image-provider-usage",
-      "pipeline-explainer",
-      "pipeline-cinematic",
-      "pipeline-animation",
-      "pipeline-talking-head",
-      "ffmpeg-conventions",
-      "video-reference-analyst",
-    ]) {
-      const skill = source.find(name);
-      expect(skill?.enabled, name).toBe(true);
-      expect(skill?.disableModelInvocation, name).toBe(true);
-      expect(skill?.allowedTools?.length, name).toBeGreaterThan(0);
-    }
-    // 与既有技能名不冲突：核心执行技能仍在原组。
-    expect(source.find("storyboard-table")?.packagePath).toBe("execution");
   });
 });

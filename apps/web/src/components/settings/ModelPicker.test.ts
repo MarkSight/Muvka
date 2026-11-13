@@ -123,7 +123,7 @@ describe("ModelPicker state helpers", () => {
     const providers = catalogRowsToProviders([
       {
         providerId: "qwen-studio",
-        providerName: "Config A · RTX 6000D Studio",
+        providerName: "Local Qwen gateway (OpenAI-compatible)",
         kind: "text",
         name: "Qwen3.8-27B-FP8",
         modelName: "Qwen3.8-27B-FP8",

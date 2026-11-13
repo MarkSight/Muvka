@@ -5,7 +5,7 @@
  * `createZipStream` 产出一份，确认读写对称。符号链接条目用中央目录的外部属性表达，
  * 不依赖平台是否允许创建真实符号链接；`extractTo` 拒绝符号链接父目录的用例在平台不支持
  * 创建符号链接 / junction 时跳过该断言。
- * 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT，不用系统临时目录。
+ * 临时目录用 vitest 临时根目录。
  */
 import {
   existsSync,
@@ -31,7 +31,7 @@ import {
   openZipArchive,
 } from "./zipArchiveReader";
 
-const root = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E01-zip";
+const root = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E01-zip`;
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, "zip-reader-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

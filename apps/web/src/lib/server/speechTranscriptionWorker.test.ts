@@ -31,7 +31,7 @@ const resolved = {
 
 let root = "";
 beforeEach(() => {
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? tmpdir();
+  const base = tmpdir();
   mkdirSync(base, { recursive: true });
   root = mkdtempSync(join(base, "speech-worker-"));
 });

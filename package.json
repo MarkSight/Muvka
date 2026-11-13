@@ -3,6 +3,16 @@
   "version": "0.2.156",
   "private": true,
   "description": "Muvka — local, cache-first AI comic-drama creation agent workspace",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "MarkSight",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MarkSight/Muvka.git"
+  },
+  "homepage": "https://github.com/MarkSight/Muvka#readme",
+  "bugs": {
+    "url": "https://github.com/MarkSight/Muvka/issues"
+  },
   "packageManager": "pnpm@10.34.5",
   "engines": {
     "node": ">=22.12.0"

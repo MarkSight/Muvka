@@ -31,7 +31,7 @@ import {
 import { TaskCenter } from "@muvka/tasks";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E02-refine-route";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-refine-route`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

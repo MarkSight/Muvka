@@ -3,7 +3,7 @@
  *
  * 回归守卫（2026-09-22 修复）：冻结快照里值为 `undefined` 的可选键曾被写成显式键，
  * canonical 投影会渲染成字面量而 `JSON.stringify` 丢弃该键，导致未被篡改的快照报 `snapshot_unverifiable`。
- * 见 `.markgate/backlogs/2026-09-21-小说到连续剧视觉一致性闭环/epic-04-runtime-payload.md`。
+ * 对应「小说到连续剧视觉一致性闭环」的运行时 payload 阶段。
  */
 
 import { join } from "node:path";

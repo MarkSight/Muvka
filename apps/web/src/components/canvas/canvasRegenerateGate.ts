@@ -1,6 +1,6 @@
 /** 缓冲重生成时用户的选择：采纳、只保留当前、丢弃。 */
 export type RegenerateDecision = "accept" | "keepOnly" | "discard";
-/** G1 缓冲契约：`stage` 暂存候选并等用户裁决，返回用户决定。 */
+/** G1 缓冲契约：`stage` 暂存候选并等产品决策，返回用户决定。 */
 export interface RegenerateBufferContract {
   stage(candidate: { kind: string; id: string }): Promise<RegenerateDecision>;
 }

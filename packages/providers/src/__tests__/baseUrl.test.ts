@@ -47,12 +47,12 @@ describe("providerBaseUrl", () => {
     const qwenDef = BUILTIN_PROVIDERS.find((p) => p.id === "qwen-studio") as ProviderDef;
     const qwen = qwenDef.models.find((m) => m.modelName === "Qwen3.8-27B-FP8");
     expect(providerBaseUrl(qwenDef, config({ providerId: "qwen-studio" }), qwen)).toBe(
-      "http://192.0.2.10:8002/v1",
+      "http://127.0.0.1:8002/v1",
     );
 
     const studioH3 = comfyDef.models.find((m) => m.modelName === "comfyui-minimax-h3-studio-i2v");
     expect(providerBaseUrl(comfyDef, config({ inputValues: {} }), studioH3)).toBe(
-      "http://192.0.2.10:8281",
+      "http://127.0.0.1:8281",
     );
   });
 
@@ -71,7 +71,7 @@ describe("providerBaseUrl", () => {
     const def = specializeDefForModel(comfyDef, modelName);
     const model = def.models.find((m) => m.modelName === modelName);
     const cfg = config({ inputValues: {} });
-    expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8191");
+    expect(providerBaseUrl(def, cfg, model)).toBe("http://127.0.0.1:8191");
   });
 
   it("resolves a fixed (official-endpoint) input from the definition, ignoring stale stored values", () => {

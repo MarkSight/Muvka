@@ -1,39 +1,17 @@
 # Muvka ComfyUI 工作流
 
-## 2026-10-20：当前共享 GPU 闸门
+本目录存放随产品提供的 ComfyUI 工作流模板（API 格式 JSON）。工作流不绑定任何固定服务器：模板继承你在
+**Settings → Model Connections** 里配置的 ComfyUI 连接地址，内置供应商的默认地址与表单占位值都指向本机回环
+（`127.0.0.1`），请改成你自己的服务地址。
 
-本机通过 Tailscale 直接连接以下地址，无需 SSH 转发。内置供应商默认值、连接表单占位值和本机已保存连接使用同一布局；九份 Studio 工作流继承 ComfyUI 连接地址，不再声明独立端口。
+模板由 Muvka 的 ComfyUI 工作流注册表导入。JSON 保持导出时的原文，Muvka 通过节点图分析并在每次提交时注入提示词、尺寸、
+帧数、参考图、音频和种子；模板里的提示词、种子、图片名只是占位值。工作流行 id 与名称由
+`productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS` 钉住，并由 `creationGenerationRegistry.test.ts` 锁定。
 
-| 能力 | Endpoint | 传输 / 模型 | 并发 |
-| --- | --- | --- | --- |
-| 文本 | http://192.0.2.10:8002/v1 | openai_compatible / Qwen3.8-27B-FP8，32768 上下文 | 1 |
-| 配音 | http://192.0.2.10:8003 | generic_tts / Qwen3-TTS-12Hz-1.7B-CustomVoice | 1 |
-| 图片与视频 | http://192.0.2.10:8281 | comfyui，共用闸门按工作流分配 | 1 |
+运行这些工作流需要你自己的 ComfyUI 实例，以及相应的自定义节点与模型文件；模型与节点各有自己的许可证，请按其条款使用。
+共享 GPU 环境下不要调用 `/free`、清空队列或无条件的 `/interrupt`。
 
-文本 API Key 使用任意非空值。8282 是备用槽位，本机不配置；18281 / 18282 是旧 SSH 转发方案的本机端口，直连无需使用。工作流 JSON、行 id、名称、注册顺序和默认参数保持不变；Config A 继续退役。共享闸门禁止 /free、清空队列及无条件 /interrupt，生产任务身份规则沿用部署约定。
-
-## 2026-10-05：历史布局（端点已停用）
-
-> 本节保留历史部署证据；8400 / 8191 / 8192 不作为当前连接地址。
-
-本机 Muvka 连接 Tailscale 后使用以下 endpoint。服务器文件只读取回到本仓库，并通过 Muvka 的 Comfy workflow 注册表导入。
-
-| 能力 | Endpoint | Muvka 传输 | 默认并发 |
-|---|---|---|---:|
-| 文本 | `http://192.0.2.10:8400/v1` | OpenAI compatible，模型别名 `qwen` | 1 |
-| 图片 + 视频 | `http://192.0.2.10:8191` | `comfyui` | 2 |
-| 配音 | `http://192.0.2.10:8003` | `generic_tts`，`Qwen3-TTS-12Hz-1.7B-CustomVoice` | 1 |
-
-图片与视频只能连 8191 生产网关，8192 是测试区。网关按 workflow 类型分配到 Qwen-Image、MiniMax H3 和 GPU0 音频后端；5 个 `/health` 后端都应返回 `state: ok`。文本 API key 需要非空值，TTS 使用内置的 9 个预置音色。
-
-### Studio 工作流
-
-模板源位于服务器 `/data/studio/workflows/`。按列出的文件名只读拉取到本目录，再由 Settings → ComfyUI 导入。JSON 保持服务器原文，Muvka 通过节点图分析并注入提示词、尺寸、帧数、参考图、音频和种子。
-
-> **2026-10-05 provenance 说明**：本目录前 7 份 studio JSON 是 `scp root@192.0.2.10:/data/studio/workflows/*.json`
-> 只读取回的服务器原件（模板里的提示词、种子、图片名占位值原样保留，注入端在每次提交时覆盖执行期值）。
-> 早先从 8201 / 8211 `/history` 已执行图恢复的版本已被替换，工作流行 id 随之改变，钉住值见
-> `productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS`，由 `creationGenerationRegistry.test.ts` 锁定。
+### 工作流清单
 
 | 文件 | 类型 | 用途 |
 |---|---|---|

@@ -24,7 +24,7 @@ describe("regression: Studio 模型不覆盖连接的入口端口（2026-10-20�
     const model = def.models.find((entry) => entry.modelName === modelName);
     expect(model).toBeDefined();
     for (const baseUrl of [
-      "http://192.0.2.10:8281",
+      "http://127.0.0.1:8281",
       "http://127.0.0.1:18281",
       "http://comfy.test:18333/gateway",
     ]) {
@@ -50,9 +50,9 @@ describe("regression: Studio 模型不覆盖连接的入口端口（2026-10-20�
 // 同一复盘的部署默认值回归，防止未保存的连接继续显示或使用旧端口。
 describe("regression: 内置 Studio 连接使用已验证的共享闸门布局（2026-10-20）", () => {
   it.each([
-    ["qwen-studio", "http://192.0.2.10:8002/v1"],
-    ["qwen3-tts-customvoice-local", "http://192.0.2.10:8003"],
-    ["comfyui", "http://192.0.2.10:8281"],
+    ["qwen-studio", "http://127.0.0.1:8002/v1"],
+    ["qwen3-tts-customvoice-local", "http://127.0.0.1:8003"],
+    ["comfyui", "http://127.0.0.1:8281"],
   ])("%s 默认地址和表单地址与服务器一致", (providerId, baseUrl) => {
     const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId) as ProviderDef;
     expect(providerBaseUrl(def, null)).toBe(baseUrl);

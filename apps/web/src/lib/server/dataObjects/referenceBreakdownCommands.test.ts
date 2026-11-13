@@ -2,7 +2,7 @@
  * 拉片命令 owner 的契约回归（拉片设计 D-801、D-806）：创建范围、任务过期保护、级联删除与建议生命周期。
  *
  * 跨层：命令 → 真实 sqlite 迁移与真实表 → `applyStoryboardEdit`（采纳走分镜写入 owner）。
- * 替身：无 mock；Data Root 与临时目录都放在 `CALLIOPE_TEMP_ROOT` 或 R: 下的任务目录。
+ * 替身：无 mock；Data Root 与临时目录都放在 vitest 临时根目录下的任务目录。
  * 时间控制：命令内部用真实时钟，用例只断言结构与状态，不断言具体时间戳。
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -42,8 +42,7 @@ import {
   suggestionValuesFromShot,
 } from "./referenceBreakdownCommands";
 
-const tempBase =
-  process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E03-breakdown-commands";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E03-breakdown-commands`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

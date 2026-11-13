@@ -29,7 +29,7 @@ import {
   trialModelSupport,
 } from "./providerTrialWorker";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E07-provider-trial";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E07-provider-trial`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "worker-"));

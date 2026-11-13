@@ -25,7 +25,7 @@ import {
   recordMediaCandidate,
 } from "./mediaCandidates";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E02-derivation";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-derivation`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

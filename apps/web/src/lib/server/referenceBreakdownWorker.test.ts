@@ -2,7 +2,7 @@
  * 拉片 worker（D-803 / D-811）：段级 checkpoint、取消、续跑、不重试错误与台词决定。
  *
  * 跨层：worker → 真实 sqlite 迁移与真实拉片命令 owner；媒体工具（探测、扫描、抽帧）与视觉、
- * 识别任务创建经注入替身，provider 一律 mock。Data Root 与临时目录放在 `CALLIOPE_TEMP_ROOT` 或 R: 下。
+ * 识别任务创建经注入替身，provider 一律 mock。Data Root 与临时目录放在 vitest 临时根目录下的。
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -34,7 +34,7 @@ import {
   runReferenceBreakdown,
 } from "./referenceBreakdownWorker";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E03-breakdown-worker";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E03-breakdown-worker`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

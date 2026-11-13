@@ -189,10 +189,8 @@ export function skillExecutionLabel(execution: string, locale: Locale): string {
 /** 内置包的 id 保持稳定，只有展示名可以改。 */
 const PACKAGE_LABELS: Record<string, Record<Locale, string>> = {
   "art-skills": { en: "Visual styles", zh: "美术风格", ja: "美術スタイル" },
-  "creative-techniques": { en: "Creative techniques", zh: "创作技法", ja: "創作技法" },
-  "engine-conventions": { en: "Engine conventions", zh: "引擎规范", ja: "エンジン規約" },
   execution: { en: "Execution", zh: "执行能力", ja: "実行機能" },
-  "media-knowledge": { en: "Media knowledge", zh: "媒体知识", ja: "メディア知識" },
+  "generation-prompting": { en: "Generation prompting", zh: "生成提示词", ja: "生成プロンプト" },
   "novel-skills": { en: "Novel writing", zh: "小说创作", ja: "小説執筆" },
   "story-skills": { en: "Storytelling", zh: "故事创作", ja: "物語制作" },
 };

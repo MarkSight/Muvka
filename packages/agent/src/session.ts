@@ -108,7 +108,7 @@ export interface SessionOptions {
   maxToolRounds?: number;
   /**
    * 停滞催促后的暂停时长（ms）；测试传 0 跳过等待，未传用默认 5s。
-   * 停滞不再终止回合（2026-10-10 用户裁决），真正的停止护栏是预算与取消信号。
+   * 停滞不再终止回合（2026-10-10 产品决策），真正的停止护栏是预算与取消信号。
    */
   stallPauseMs?: number;
   /** 单次 provider 请求的硬上限，单位 ms；防止卡住的本地模型永久占住会话。 */
@@ -906,7 +906,7 @@ export class AgentSession {
               (toolName) => !successfulToolsThisTurn.has(toolName),
             );
             if (stalledMissingRequired.length > 0) {
-              // 停滞不再终止回合（2026-10-10 用户裁决）：催促后暂停原轮重试。
+              // 停滞不再终止回合（2026-10-10 产品决策）：催促后暂停原轮重试。
               // continue 会执行 round++，先回退让停滞轮不消耗轮次上限；真正的停止
               // 护栏是调用/输出预算（budget_exhausted，允许停止）与取消信号。
               this.messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
@@ -935,7 +935,7 @@ export class AgentSession {
             );
             const reason = `Agent made no progress for ${noProgressRounds} consecutive tool rounds (no successful write and no new text).`;
             if (stalledMissingRequired.length > 0) {
-              // 无进展也不再终止回合（2026-10-10 用户裁决）：催促后暂停原轮重试，
+              // 无进展也不再终止回合（2026-10-10 产品决策）：催促后暂停原轮重试，
               // 计数清零；护栏与停滞分支相同（预算与取消）。
               this.messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
               lastValidLength = this.messages.length;

@@ -145,7 +145,7 @@
  *
  * 只在 `:root` 声明一次、不按主题重复：它们指向的 Tier-1 槽位本身就分主题。
  * zinc 的角分保持原样：100–600 是文字角色，700–950 是背景角色，映射表见
- * `.markgate/backlogs/2026-09-25-视觉一致性改造/epic-01-tokens-theme-guard.md`（T-E01-F01-001）。
+ * 设计 token 与主题守卫（见 `docs/design-rules/DESIGN.md`）。
  * `--color-zinc-300` 没有对应的 Tier-1 槽位（规范只钉了它暗色下的字面量），所以直接写在
  * `tokens.css` 的分主题块里，不在这里别名。
  */

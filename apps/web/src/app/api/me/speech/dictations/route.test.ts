@@ -11,7 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const mocks = vi.hoisted(() => {
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? process.env.TEMP ?? ".";
+  const base = process.env.TEMP ?? ".";
   // 必须在导入任何读取 Data Root 的模块之前设置。
   return {
     base,

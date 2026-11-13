@@ -1,29 +1,77 @@
-# 贡献指南
+# Contributing to Muvka
 
-开发规则正本在 [AGENTS.md](AGENTS.md) 与 `docs/dev-rules/`、`docs/product-rules/`、`docs/design-rules/`；本文只给出最短上手路径。
+Thanks for your interest in Muvka! Bug reports, translations, documentation, skills and code are all
+welcome. This page is the shortest path from "I want to help" to a merged pull request.
 
-## 开发环境要求
+By contributing you agree to the [Contributor License Agreement](CLA.md) and that your contribution is
+licensed under the repository [LICENSE](LICENSE). You keep the copyright in what you write. Please also
+read the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-- Node.js 与 pnpm 版本以根 `package.json` 的 `engines` 与 `packageManager` 为准（当前 Node >= 22.12.0、pnpm 10.34.5）。
-- 详细安装、离线依赖准备、固定版 Electron 与便携包见 [docs/dev-rules/environment-setup.md](docs/dev-rules/environment-setup.md)。
+## Ways to help
 
-## 快速开始
+- **Report a bug** with the bug-report template. Include the version, how you run Muvka, and steps to
+  reproduce. Never paste API keys or private project content.
+- **Report a security issue** privately; see [SECURITY.md](SECURITY.md).
+- **Improve translations.** The UI ships in English, 简体中文 and 日本語. Strings live in
+  `apps/web/src/lib/i18n/dictionaries.ts`; product terms are governed by
+  `apps/web/src/lib/i18n/glossary.json`. Use an existing glossary term when one exists.
+- **Write or refine skills.** Creative skills are plain `SKILL.md` files under `packages/skills/library`.
+  Each declares its tools and completion contract; read an existing skill and the
+  [architecture notes](docs/ARCHITECTURE.md#skill-和工具契约) first. Original, clearly written skills are
+  preferred over long copied text.
+- **Fix bugs and add features.** For anything larger than a small fix, open an issue first so we can agree
+  on the approach before you invest time.
+
+## Development setup
+
+Requirements: Node.js ≥ 22.12 and pnpm 10.34.5 (see `engines` and `packageManager` in
+[`package.json`](package.json)).
 
 ```bash
 git clone https://github.com/MarkSight/Muvka.git
 cd Muvka
-corepack prepare pnpm@10.34.5 --activate   # 显式准备包管理器，启动器禁止 Corepack 隐式联网
-node scripts/muvka.mjs install        # 按锁文件准备缓存、离线安装与构建
-pnpm --filter @muvka/web dev          # http://127.0.0.1:4520
+corepack prepare pnpm@10.34.5 --activate   # explicit, one-time package-manager download
+node scripts/muvka.mjs install             # installs from the lockfile and prepares native modules
+pnpm --filter @muvka/web dev               # http://127.0.0.1:4520
 ```
 
-## 项目结构
+More detail (offline installs, the pinned Electron desktop shell, the Windows portable package) is in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/dev-rules/environment-setup.md](docs/dev-rules/environment-setup.md).
+A map of the code is in [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md).
 
-见 [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md)。
+## Making a change
 
-## 分支与提交
+1. Fork the repository and create a branch from `main`.
+2. Keep the change focused. Unrelated cleanups belong in their own pull request.
+3. Add or update tests that fail without your change. Prefer testing real behavior over source-text checks.
+4. Run the tests for the package you touched and the linter:
 
-- `main` 是唯一真相；所有改动在 `work/*` 分支上开发，经 PR squash 合并。
-- 提交一律用启动器：`node scripts/muvka.mjs submit-merge`（或一键菜单「提交当前工作到 main」），它负责 rebase、`pnpm validate`、PR 与合并。
-- 本仓不运行 CI，commit 与 PR 标题带 `[skip ci]`；合入前唯一门禁是本机 `pnpm validate`。
-- 流程细节见 [docs/dev-rules/development-workflow.md](docs/dev-rules/development-workflow.md) 与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+   ```bash
+   pnpm --filter @muvka/<package> test
+   pnpm lint            # Biome; `pnpm lint:fix` applies formatting fixes
+   pnpm typecheck
+   ```
+
+5. For UI changes, check **both** the dark and light themes and include screenshots in the pull request.
+   Use semantic design tokens, not raw colors; see [docs/design-rules/DESIGN.md](docs/design-rules/DESIGN.md).
+6. If you add or change user-visible text, add it for all three languages.
+7. Open a pull request against `main` and fill in the template.
+
+## Ground rules
+
+- **Do not commit secrets or personal data.** Provider keys belong in the data directory's secrets file,
+  never in the repository, logs or tests.
+- **Respect package boundaries.** Packages must not import from `apps/web`; database writes go through
+  their owning modules. See the architecture notes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Provider capabilities need evidence.** Mark a model capability as supported only with a contract test
+  or a verified deployment; otherwise leave it unverified.
+- **No third-party code or text without a compatible license.** If you bring in outside material, say where
+  it comes from and under which license in the pull request.
+- **Comments explain why,** not what. Source comments in this repository are written in Chinese; English
+  comments in new code are accepted too.
+- Tests must not call paid services; use mock endpoints and a temporary data directory.
+
+## Review
+
+A maintainer will review your pull request. Expect questions rather than commands; we would rather
+discuss a design than reject it silently. Pull requests are squash-merged.

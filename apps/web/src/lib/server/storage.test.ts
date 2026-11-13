@@ -136,7 +136,7 @@ describe("remote download failure classification (D-1114)", () => {
     let root: string;
     let originalDataDir: string | undefined;
     const fetchMock = vi.mocked(fetchWithOutboundPolicy);
-    const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-storage";
+    const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E06-storage`;
 
     beforeEach(() => {
       mkdirSync(tempBase, { recursive: true });
@@ -229,7 +229,7 @@ describe("remote download failure classification (D-1114)", () => {
   describe("storeLocalStream", () => {
     let root: string;
     let originalDataDir: string | undefined;
-    const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-088b";
+    const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E06-088b`;
 
     beforeEach(() => {
       mkdirSync(tempBase, { recursive: true });

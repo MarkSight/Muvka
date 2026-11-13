@@ -2,6 +2,16 @@
   "name": "@muvka/skills",
   "version": "0.2.156",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "MarkSight",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MarkSight/Muvka.git"
+  },
+  "homepage": "https://github.com/MarkSight/Muvka#readme",
+  "bugs": {
+    "url": "https://github.com/MarkSight/Muvka/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

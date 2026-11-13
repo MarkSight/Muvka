@@ -20,7 +20,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/W18";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/W18`;
   return {
     base,
     db: null as unknown,

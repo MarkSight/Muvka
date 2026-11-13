@@ -16,7 +16,7 @@ import {
   evictPreviewCache,
 } from "./mediaCompat";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-media-compat";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E06-media-compat`;
 mkdirSync(tempBase, { recursive: true });
 const workDir = mkdtempSync(join(tempBase, "case-"));
 afterAll(() => rmSync(workDir, { recursive: true, force: true }));

@@ -21,8 +21,8 @@ import {
 } from "./auditOwner";
 import { auditedStateAccess, createAuditTurnListener } from "./auditTurn";
 
-/** 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT，不落系统临时目录。 */
-const TEMP_BASE = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E07-audit";
+/** 临时目录用 vitest 临时根目录。 */
+const TEMP_BASE = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E07-audit`;
 
 let dir: string;
 let owner: AuditOwner;
@@ -236,15 +236,15 @@ describe("skills: available vs invoked diff", () => {
     const trace = owner.openTrace({
       kind: "chat_turn",
       projectId: "p1",
-      skillsAvailable: ["markgate", "novel", "storyboard"],
+      skillsAvailable: ["storyboard-review", "novel", "storyboard"],
     });
     const { listener } = createAuditTurnListener(owner, trace);
-    listener({ type: "skill_started", skillName: "markgate" });
+    listener({ type: "skill_started", skillName: "storyboard-review" });
     owner.closeTrace(trace, { status: "completed" });
 
     const close = owner.getEvents(trace.id).find((e) => e.category === "trace_close");
     const payload = close?.payload as Record<string, unknown>;
-    expect(payload.skillsInvoked).toEqual(["markgate"]);
+    expect(payload.skillsInvoked).toEqual(["storyboard-review"]);
     expect(payload.skillsNotInvoked).toEqual(["novel", "storyboard"]);
   });
 });

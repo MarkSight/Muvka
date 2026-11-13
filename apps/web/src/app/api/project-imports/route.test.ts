@@ -1,7 +1,7 @@
 /**
  * 项目包分块上传（D-1111）：每块低于写请求上限、断点续传、块长度不符拒绝、commit 要求全部块到齐、他人上传 404。
  *
- * Data Root 只建在 `CALLIOPE_TEMP_ROOT` 或 R: 下；鉴权用可切换用户的 mock，其余走真实文件系统。
+ * Data Root 只建在 vitest 临时根目录下的；鉴权用可切换用户的 mock，其余走真实文件系统。
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -42,7 +42,7 @@ const isolated = await vi.hoisted(async () => {
   const { mkdirSync, mkdtempSync } = await import("node:fs");
   const { join } = await import("node:path");
   const previous = process.env.MUVKA_DATA_DIR;
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/project-imports-test";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/project-imports-test`;
   mkdirSync(base, { recursive: true });
   const root = mkdtempSync(join(base, "root-"));
   process.env.MUVKA_DATA_DIR = root;

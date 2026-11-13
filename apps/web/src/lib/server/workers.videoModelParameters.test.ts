@@ -82,7 +82,7 @@ const migrationsDirectory = join(
   "db",
   "drizzle",
 );
-const tempRoot = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\tmp";
+const tempRoot = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/tmp`;
 mkdirSync(tempRoot, { recursive: true });
 const dataRoot = mkdtempSync(join(tempRoot, "worker-video-params-"));
 const previousDataRoot = process.env.MUVKA_DATA_DIR;

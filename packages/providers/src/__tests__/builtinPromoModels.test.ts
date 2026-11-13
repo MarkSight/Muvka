@@ -24,7 +24,7 @@ describe("promo video provider declarations", () => {
     expect(provider("qwen-studio")).toMatchObject({
       defaultConcurrency: 1,
       transport: "openai_compatible",
-      endpoints: { baseUrl: "http://192.0.2.10:8002/v1" },
+      endpoints: { baseUrl: "http://127.0.0.1:8002/v1" },
       models: [
         {
           kind: "text",
@@ -37,11 +37,11 @@ describe("promo video provider declarations", () => {
     });
     expect(provider("comfyui")).toMatchObject({
       defaultConcurrency: 1,
-      endpoints: { baseUrl: "http://192.0.2.10:8281" },
+      endpoints: { baseUrl: "http://127.0.0.1:8281" },
     });
     expect(provider("qwen3-tts-customvoice-local")).toMatchObject({
       defaultConcurrency: 1,
-      endpoints: { baseUrl: "http://192.0.2.10:8003" },
+      endpoints: { baseUrl: "http://127.0.0.1:8003" },
     });
     const qwenVoices = provider("qwen3-tts-customvoice-local").models[0];
     expect(qwenVoices?.kind === "tts" ? qwenVoices.voices : []).toHaveLength(9);
@@ -179,7 +179,7 @@ describe("promo video provider declarations", () => {
       supportsAudio: true,
       durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       resolutions: ["768P", "2K"],
-      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      endpoints: { baseUrl: "http://127.0.0.1:8191" },
     });
     expect(models).toContainEqual({
       kind: "image",

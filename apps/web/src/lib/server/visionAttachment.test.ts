@@ -16,7 +16,7 @@ import {
 let dir = "";
 
 beforeEach(() => {
-  dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "vision-attachment-"));
+  dir = mkdtempSync(join(tmpdir(), "vision-attachment-"));
 });
 
 afterEach(() => {

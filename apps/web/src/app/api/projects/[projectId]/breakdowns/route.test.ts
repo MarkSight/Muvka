@@ -3,7 +3,7 @@
  *
  * 跨层：真实路由 → 真实 SQLite（全量迁移）→ 真实拉片命令 owner 与真实任务中心（不启动调度）。
  * 替身：登录会话、媒体探测（不跑 ffprobe）与识别模型解析；不访问任何真实服务。
- * Data Root 指到 `CALLIOPE_TEMP_ROOT` 或 R: 下的任务目录，删除用例会真的删中间产物目录。
+ * Data Root 指到 vitest 临时根目录下的任务目录，删除用例会真的删中间产物目录。
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   resolveProvider: vi.fn(),
 }));
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E03-breakdown-routes";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E03-breakdown-routes`;
 mkdirSync(tempBase, { recursive: true });
 const dataDir = mkdtempSync(join(tempBase, "data-"));
 process.env.MUVKA_DATA_DIR = dataDir;

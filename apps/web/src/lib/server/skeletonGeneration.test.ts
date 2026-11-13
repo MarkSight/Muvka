@@ -302,7 +302,7 @@ describe("regression: 单段失败自动重试直到成功（2026-10-10-生成�
       new AbortController().signal,
       async (base) => {
         const input = base as StageInput;
-        // 用户裁决：除取消/预算/来源变更外，单段失败重跑同一段直到成功。
+        // 产品决策：除取消/预算/来源变更外，单段失败重跑同一段直到成功。
         if (input.generationStage.key === "source:1") {
           source1Attempts += 1;
           if (source1Attempts <= 2) throw new LlmExecutionError("stalled", "fixture stall");
@@ -322,7 +322,7 @@ describe("regression: 单段失败自动重试直到成功（2026-10-10-生成�
     db.$client.close();
   });
 
-  it("预算耗尽不重试，本次运行按用户裁决允许停止", async () => {
+  it("预算耗尽不重试，本次运行按产品决策允许停止", async () => {
     const { db, task } = fixture();
     const calls: string[] = [];
     await expect(

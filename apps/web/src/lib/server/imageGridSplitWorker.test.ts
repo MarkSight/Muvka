@@ -1,6 +1,6 @@
 /**
  * 宫格切分 worker（D-711）：真实 ffmpeg 裁切 + 内存库，不调模型。
- * 本机没有 ffmpeg 时整组跳过。临时目录只放 R: 或 CALLIOPE_TEMP_ROOT。
+ * 本机没有 ffmpeg 时整组跳过。临时目录用 vitest 临时根目录。
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ import { runImageGridSplit } from "./imageGridSplitWorker";
 import { mediaCandidateBodyHash, recordMediaCandidate } from "./mediaCandidates";
 import { storeBytes } from "./storage";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E02-grid-worker";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-grid-worker`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

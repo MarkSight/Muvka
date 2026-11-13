@@ -107,7 +107,7 @@ describe("planTranscriptionChunks", () => {
 describe("normalizeAudioChunk", () => {
   let dir = "";
   beforeAll(() => {
-    const root = process.env.CALLIOPE_TEMP_ROOT ?? tmpdir();
+    const root = tmpdir();
     mkdirSync(root, { recursive: true });
     dir = mkdtempSync(join(root, "speech-norm-"));
   });
@@ -191,7 +191,7 @@ describe("transcribeChunk", () => {
   let dir = "";
   let wav = "";
   beforeAll(() => {
-    const root = process.env.CALLIOPE_TEMP_ROOT ?? tmpdir();
+    const root = tmpdir();
     mkdirSync(root, { recursive: true });
     dir = mkdtempSync(join(root, "speech-call-"));
     wav = join(dir, "chunk.wav");

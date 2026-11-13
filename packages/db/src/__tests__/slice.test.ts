@@ -14,8 +14,8 @@ function journalEntries(folder: string): { idx: number; tag: string }[] {
   return journal.entries;
 }
 
-/** 截断目录复制到 CALLIOPE_TEMP_ROOT 或 R: 下，不碰系统临时目录。 */
-const scratchBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/db-slice-test";
+/** 截断目录复制到 vitest 临时根目录下。 */
+const scratchBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/db-slice-test`;
 mkdirSync(scratchBase, { recursive: true });
 const scratch = mkdtempSync(join(scratchBase, "slice-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

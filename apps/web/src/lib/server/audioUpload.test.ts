@@ -1,6 +1,6 @@
 /**
  * 音频上传共用防线：按文件头识别容器（含口述录音的 webm）、残留口述临时目录清扫（D-815）。
- * 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT。
+ * 临时目录用 vitest 临时根目录。
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ describe("sniffAudioFormat webm", () => {
 describe("sweepStaleDictationDirs", () => {
   let root = "";
   beforeEach(() => {
-    const base = process.env.CALLIOPE_TEMP_ROOT ?? tmpdir();
+    const base = tmpdir();
     mkdirSync(base, { recursive: true });
     root = mkdtempSync(join(base, "dictation-sweep-"));
   });

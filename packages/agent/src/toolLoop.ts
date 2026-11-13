@@ -10,7 +10,7 @@
  *   1. 模型不再调工具：返回它的文本；缺必需工具时有界提醒，耗尽仍未提交则 incomplete。
  *   2. `completion === "tool_commit"` 且必需工具全部成功：直接返回固定完成语，不再问模型。
  *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则注入催促、
- *      暂停后继续（停滞轮不消耗轮次上限，2026-10-10 用户裁决）；否则跳出循环，走第 4 条收尾。
+ *      暂停后继续（停滞轮不消耗轮次上限，2026-10-10 产品决策）；否则跳出循环，走第 4 条收尾。
  *   4. 轮次用尽：缺必需工具抛 `incomplete`；否则去掉工具再问一次，逼模型用已有信息收尾。
  *
  * 整体重跑：第 1、4 条的 `incomplete` 出口若发生在「本遍没有任何必需工具成功写入」时，
@@ -224,7 +224,7 @@ async function runToolLoopPass(
         (toolName) => !successfulTools.has(toolName),
       );
       if (missingRequiredTools.length > 0) {
-        // 停滞不再终止子循环（2026-10-10 用户裁决）：注入催促、暂停后原轮重试。
+        // 停滞不再终止子循环（2026-10-10 产品决策）：注入催促、暂停后原轮重试。
         // continue 会执行 round++，先回退让停滞轮不消耗轮次上限；真正的停止护栏
         // 是调用/输出预算（budget_exhausted，允许停止）与 AbortSignal（取消）。
         messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });

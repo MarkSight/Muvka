@@ -141,7 +141,7 @@ export function errorCodeForFinishReason(
 /**
  * 按错误码给出重试建议。
  *
- * 用户裁决（2026-10-10，docs/designs/2026-10-10-生成任务不停止与来源锁定.md）：生成任务只有
+ * 产品决策（2026-10-10，docs/designs/2026-10-10-生成任务不停止与来源锁定.md）：生成任务只有
  * 取消（用户暂停/掉线）与预算耗尽允许停止；超时、provider 报错按原步骤重试一次，结构不对
  * （非法输出、工具契约错误）允许一次修复调用，输出超长、必需工具未提交（incomplete）与
  * 停滞（stalled）也按原步骤重试。deterministic_input_error 由骨架来源锁预防，不靠重试。

@@ -453,6 +453,7 @@ function hasWebSourceTree({ rootDir = ROOT_DIR } = {}) {
 // 每次启动遍历所有构建输入很便宜（几千个文件、几十毫秒），也不需要维护文件清单——清单
 // 一旦漏掉新加的 workspace 包或配置文件就会静默失效。下面三类目录刻意剪掉：
 //   1. 构建自己的输出——`.next`/`.next-dev`/`dist`/`build`/`.turbo`/`out`，写它们不等于改源码；
+//   2. 不参与 Web 构建的仓库目录——`docs`（纯 Markdown）、`release`（打包产物）；
 //   3. 本地临时数据与工具目录——`.gitignore` 里标成「非产品一部分 / 本地数据」的那些。
 // 第 3 类里 `.tmp` 最要紧：`prepareWorkspaceDependencies` 会往里写 `dependency-fetch-*`，
 // 审计脚本也把日志落在那里；`.workbuddy-ai` 存的是助手的工作区记忆。

@@ -262,7 +262,7 @@ describe("unavailable and redacted evidence", () => {
 
 describe("vision attachment budget", () => {
   it("超预算帧按 vision_model_unavailable 收口，不整文件读入也不调用模型", async () => {
-    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "continuity-budget-"));
+    const dir = mkdtempSync(join(tmpdir(), "continuity-budget-"));
     try {
       const imagePath = join(dir, "huge.png");
       writeFileSync(imagePath, "");

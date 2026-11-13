@@ -61,7 +61,7 @@ describe("regression: 图片受理证据优先于下游错误（2026-10-16）", 
   });
 });
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E02-resume-point";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-resume-point`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

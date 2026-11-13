@@ -252,7 +252,7 @@ const TASK_CAPABILITIES = {
   },
   // 视听创作方案的节点图（`create_native_av_task`）已经端到端声明（枚举、Agent 工具、i18n），
   // 但真正的派发链——reconciler 入队、prepared invocation 快照、H3/Seedance provider 适配——
-  // 仍是待办：`.markgate/backlogs/2026-09-11-原生音画节点制作重塑/epic-04-graph-scheduler.md`
+  // 仍是待办：原生音画节点制作重塑的图调度阶段
   // T-E04-F01-025/026。worker 存在前所有入口保持关闭（与 `production_operation` 一样）：
   // 提前打开会让 Agent 工具建出没有 worker 会取的行，正是 `workerCoverage.test.ts` 防的静默挂起。
   native_av_generation: {

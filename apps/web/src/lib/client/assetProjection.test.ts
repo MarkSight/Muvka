@@ -4,7 +4,7 @@
  * 为什么在 owner 层测：这三件事曾分散在资产库页与制作页各写一份，制作页漏掉
  * `gameplay_clip` 把它当图片（读 generatedImagePath ?? referenceImagePath）。收敛后
  * 每个分支在这里锁一次，两页只消费，不再各自为政。分支表见
- * .markgate/tasks/2026-09-26-收敛资产媒体投影三重复实现.md；kind 权威值域是
+ * 资产媒体投影收敛任务；kind 权威值域是
  * `@muvka/shared/enums` 的 `AssetType`（含 `gameplay_clip`）。
  */
 

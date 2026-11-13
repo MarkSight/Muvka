@@ -1,0 +1,187 @@
+Muvka Source-Available License
+Version 1.0
+
+Required Notice: Copyright (c) 2026 MarkSight (https://github.com/MarkSight/Muvka)
+
+This license has two parts:
+
+  Part A - Muvka Additional Terms (below), and
+  Part B - the PolyForm Small Business License 1.0.0, reproduced verbatim.
+
+You may use the software only under both parts together. If Part A and Part B
+conflict, Part A prevails. Part A is written to be read together with Part B:
+terms defined in Part B ("licensor", "software", "you", "your company", "use",
+"your licenses") have the same meaning in Part A, and "Muvka" means the
+software offered under these terms.
+
+Muvka is source-available software. It is NOT "open source" as defined by the
+Open Source Initiative.
+
+
+PART A - MUVKA ADDITIONAL TERMS
+
+A1. Additional Permitted Purposes
+
+In addition to the use permitted by the "Small Business" section of Part B,
+each of the following is a permitted purpose, whatever the size of any
+organization involved:
+
+  (a) Personal use. Use by an individual for their own personal,
+      non-commercial purposes, including hobby projects, learning,
+      experimentation and personal creative work.
+
+  (b) Education and research. Use by students, teachers and educational or
+      research institutions for teaching, learning and academic research that
+      is not part of a commercial product or service.
+
+  (c) Non-profit work. Use by a registered non-profit organization for its
+      non-commercial mission.
+
+  (d) Evaluation. Use by any organization, for up to 30 consecutive days per
+      organization, to evaluate whether Muvka suits its needs.
+
+A2. Larger Organizations Need a Commercial License
+
+Any other use for the benefit of a company or organization that is not covered
+by Part B ("Small Business") or by section A1 requires a separate commercial
+license from the licensor. In particular, a company that has 100 or more total
+individuals working as employees and independent contractors, or total revenue
+at or above the threshold in Part B in the prior tax year, needs a commercial
+license to use Muvka beyond the evaluation period in A1(d). Headcount and
+revenue are measured across "your company" as defined in Part B, including
+organizations under common control. You may not split, restructure or
+interpose entities to bring a larger organization within Part B.
+
+A3. Commercial Licenses
+
+Commercial licenses are granted only by written agreement with the licensor.
+To ask for one, follow the instructions in LICENSING.md in the source
+repository. Until a commercial license is granted in writing, you have no
+rights beyond Part A and Part B.
+
+A4. Hosted Services and Resale
+
+Without a commercial license you may not:
+
+  (a) offer Muvka, or a substantial part of its functionality, to third
+      parties as a hosted, managed, subscription, "software as a service",
+      API, or white-label service; or
+  (b) sell, rent, sublicense or charge a fee for distributing Muvka or a
+      work based on it as a product.
+
+Running Muvka for your own use, including on servers shared by people working
+for your company, and distributing unmodified or modified copies free of
+charge in compliance with Part B ("Notices"), are not restricted by this
+section.
+
+A5. Your Output
+
+The scripts, storyboards, images, audio, video and other works you create by
+using Muvka ("Output") belong to you. The licensor claims no rights in your
+Output, and Output is not subject to these terms, except for any part of
+Muvka's own source code, prompts, skill files, templates or other materials
+that you copy into it, which remain subject to these terms. You are
+responsible for your inputs, for the rights in them, and for complying with
+the terms of any third-party model, provider or service you connect to
+Muvka.
+
+A6. Third-Party Components
+
+Muvka includes or depends on third-party software, fonts and other
+components that are licensed by their own owners under their own terms. These
+terms do not apply to them and do not change them. See the NOTICE file.
+
+A7. Trademarks
+
+These terms do not grant any right to use the names "Muvka" or "幕咔", or any
+logo or other mark of the licensor, except for accurate, non-misleading
+reference to the software and as required by the Notices section of Part B.
+See TRADEMARKS.md.
+
+A8. Contributions
+
+Unless you and the licensor agree otherwise in writing, any contribution you
+intentionally submit to the Muvka repository is licensed under these terms
+and is also subject to the Contributor License Agreement in CLA.md. You keep
+the copyright in your contribution.
+
+A9. Versions
+
+These terms attach to each version of Muvka you receive. A later version of
+Muvka may be released under different terms; that does not revoke the licenses
+you already hold for versions you received under these terms, except as
+provided in Part B ("Violations").
+
+A10. No Legal Advice
+
+LICENSING.md explains these terms in plain language and is not legal advice.
+If it conflicts with this file, this file prevails.
+
+
+PART B - POLYFORM SMALL BUSINESS LICENSE 1.0.0 (VERBATIM)
+
+PolyForm Small Business License 1.0.0
+
+https://polyformproject.org/licenses/small-business/1.0.0
+
+Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose. However, you may only distribute the software according to Distribution License and make changes or new works based on the software according to Changes and New Works License.
+
+Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software. Your license to distribute covers distributing the software with changes and new works permitted by Changes and New Works License.
+
+Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with Required Notice: that the licensor provided with the software. For example:
+
+Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+Small Business
+
+Use of the software for the benefit of your company is use for a permitted purpose if your company has fewer than 100 total individuals working as employees and independent contractors, and less than 1,000,000 USD (2019) total revenue in the prior tax year. Adjust this revenue threshold for inflation according to the United States Bureau of Labor Statistics' consumer price index for all urban consumers, U.S. city average, for all items, not seasonally adjusted, with 1982–1984=100 reference base.
+
+No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else. These terms do not imply any other licenses.
+
+Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice. Otherwise, all your licenses end immediately.
+
+No Liability
+
+As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.
+
+Definitions
+
+The licensor is the individual or entity offering these terms, and the software is the software the licensor makes available under these terms.
+
+You refers to the individual or entity agreeing to these terms.
+
+Your company is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization. Control means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise. Control can be direct or indirect.
+
+Your licenses are all the licenses granted to you for the software under these terms.
+
+Use means anything you do with the software requiring one of your licenses.

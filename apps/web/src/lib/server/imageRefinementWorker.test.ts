@@ -1,6 +1,6 @@
 /**
  * 图像精修 worker（D-707）：真实 ffmpeg 像素工具 + 内存库 + mock 派发（不访问任何供应商）。
- * 本机没有 ffmpeg 时整组跳过。临时目录只放 R: 或 CALLIOPE_TEMP_ROOT。
+ * 本机没有 ffmpeg 时整组跳过。临时目录用 vitest 临时根目录。
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ import {
 import { mediaCandidateBodyHash, recordMediaCandidate } from "./mediaCandidates";
 import { storeBytes } from "./storage";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E02-refine-worker";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-refine-worker`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const dataDir = mkdtempSync(join(tempBase, "data-"));

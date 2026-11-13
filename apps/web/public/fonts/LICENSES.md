@@ -5,6 +5,8 @@
 授权为 SIL Open Font License 1.1（SIL Open Font License），允许嵌入、再分发与子集化，
 不得单独出售字体本身，修改版不得使用保留字体名。
 
+各字体的 OFL 原文副本随仓库保存在 [`licenses/`](licenses/) 目录（`OFL-<字体族>.txt`），含各自的版权声明。
+
 ## Inter
 
 - 授权：SIL Open Font License 1.1（SIL Open Font License），原文：https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt

@@ -439,7 +439,7 @@ describe("agent stream turn settlement", () => {
 
 // ── D-607 文档附件：先抽取后落盘，抽取文本进本轮正文 ──────────────────────────────
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E01-agent-attachments";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E01-agent-attachments`;
 mkdirSync(tempBase, { recursive: true });
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 const attachmentDataDir = mkdtempSync(join(tempBase, "data-"));

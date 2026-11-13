@@ -204,26 +204,6 @@ describe("skill tool contract validation", () => {
     }
   });
 
-  it("keeps imported read-only reference packs out of autonomous model invocation", () => {
-    const source = new FileSkillSource([builtinLibraryDir()]);
-    const modelFacingNames = new Set(source.index().map((item) => item.name));
-
-    for (const skill of source.all()) {
-      const readOnly =
-        skill.allowedTools?.length === 1 && skill.allowedTools[0] === "read_skill_resource";
-      if (!readOnly) continue;
-
-      expect(
-        skill.enabled === false || skill.disableModelInvocation === true,
-        `${skill.name} is imported read-only material and must be disabled or non-invocable`,
-      ).toBe(true);
-      expect(
-        modelFacingNames.has(skill.name),
-        `${skill.name} must not enter model skill index`,
-      ).toBe(false);
-    }
-  });
-
   it("regression: 状态写入 Skill 不再因双提交诱发重复 Tool Call（20260622-分集剧本重复工具调用.md）", () => {
     const source = new FileSkillSource([builtinLibraryDir()]);
     const legacyCaptureTags = [

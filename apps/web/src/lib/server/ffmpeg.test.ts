@@ -569,7 +569,7 @@ describe("拉片场景扫描参数与元数据解析", () => {
   });
 
   it("scanSceneScores 把 preroll 前移到段首之前并丢弃 preroll 内候选；元数据文件缺失抛 breakdown_scan_failed", async () => {
-    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "scene-scan-"));
+    const dir = mkdtempSync(join(tmpdir(), "scene-scan-"));
     try {
       clearFfmpegProbeCache();
       const seen: string[][] = [];
@@ -632,7 +632,7 @@ describe("拉片按时间点抽帧", () => {
   }
 
   it("先写 .part 再改名，已存在的帧跳过", async () => {
-    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "frames-at-"));
+    const dir = mkdtempSync(join(tmpdir(), "frames-at-"));
     try {
       clearFfmpegProbeCache();
       const { calls, runCommand } = makeRunner();
@@ -663,7 +663,7 @@ describe("拉片按时间点抽帧", () => {
   });
 
   it("任一帧失败抛 breakdown_frame_failed，已完成的帧保留且不留 .part", async () => {
-    const dir = mkdtempSync(join(process.env.CALLIOPE_TEMP_ROOT ?? tmpdir(), "frames-at-"));
+    const dir = mkdtempSync(join(tmpdir(), "frames-at-"));
     try {
       clearFfmpegProbeCache();
       const { runCommand } = makeRunner({ failAtSec: "2.000" });

@@ -86,7 +86,7 @@ import { contentHashForLocation } from "./mediaContentHash";
 
 /**
  * 设计「失败语义」表里的七个稳定判定码，外加 `unverifiable_attributes`（天气 / 时间 / 服装 / 伤势等属性无法核验，
- * 与遗留数据 `unverifiable_legacy` 区分，2026-10-06 用户裁决只修标注不改确认要求），页面、Agent 与批处理对外说同一个字符串（D-017）。
+ * 与遗留数据 `unverifiable_legacy` 区分，2026-10-06 产品决策只修标注不改确认要求），页面、Agent 与批处理对外说同一个字符串（D-017）。
  * 审计层更细的规则码（`continuity_missing_image`、`continuity_weather_unverifiable` 等）在
  * `projectAuditCode` 里投影到这个封闭集合，不再对外露出第二套词汇。
  */

@@ -38,7 +38,7 @@ function timelineProps(overrides: Partial<CreationTimelineProps> = {}): Creation
 }
 
 describe("CreationTimeline requests (D-006/D-025)", () => {
-  // 用户裁决与复盘：docs/fixlog/2026-10-08-删除候选残留.md。
+  // 产品决策与复盘：docs/fixlog/2026-10-08-删除候选残留.md。
   it("regression: 删空候选后孤立提示词仍占结果区（2026-10-08）", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline

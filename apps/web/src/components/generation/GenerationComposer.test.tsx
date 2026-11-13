@@ -878,7 +878,7 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).not.toContain('disabled=""');
   });
 
-  // 20261007 用户裁决：提交结果不再由 composer 行内呈现（原来是三个 `role="alert"` 的
+  // 20261007 产品决策：提交结果不再由 composer 行内呈现（原来是三个 `role="alert"` 的
   // `data-submit-error` 段落），改由父级发到共享反馈栈的右下角 toast。这里锁住 composer 侧
   // 一点提交结果都不渲染——旧的节点与三条文案都不能复活，否则会出现行内与 toast 两处同时报错。
   it("renders no submit result of its own (2026-10-07: moved to the feedback stack)", () => {

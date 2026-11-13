@@ -821,7 +821,7 @@ toolbar（顶部工具行）
 
 - 主题块写成 `:root, [data-theme="mal-dark"] { … }` 与 `[data-theme="mal-light"] { … }`；保留 `.dark` / `.light` 类作为兼容（Tailwind `darkMode: "class"` 与存量 `.light` 选择器继续生效）。
 - 模式：`system` 跟随 `prefers-color-scheme` 并监听变化；`dark` / `light` 固定。默认仍为 `dark`（D-002），`system` 为新增选项。持久化键 `mal_theme` 取值扩展为 `system | dark | light`，旧值 `dark` / `light` 原样兼容。
-- **[HARD] 偏好入口固定（PREF-001，2026-10-07 用户裁决）**：主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）。账户菜单（AccountDock）仅提供用户信息、预览开关、设置和退出，不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单；首页、项目列表、项目工作区和所有角色 / 预览态均适用。
+- **[HARD] 偏好入口固定（PREF-001，2026-10-07 产品决策）**：主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）。账户菜单（AccountDock）仅提供用户信息、预览开关、设置和退出，不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单；首页、项目列表、项目工作区和所有角色 / 预览态均适用。
 - 历史设计、旧截图、旧代码以及「恢复功能」「保持既有行为」不得作为恢复快捷入口的依据。只有用户明确要求改变此裁决，才能同步修订本条与对应测试；agent 不得为通过验证删除或放宽守卫。
 - 验证：`AccountDock.test.tsx` 以 en/zh/ja × 普通用户/管理员/预览态 × Dark/Light 的真实 DOM 断言账户面板没有偏好控件，并验证设置通用仍可操作；`projectHomeSettings.test.ts` 检查本条、AGENTS 入口索引和历史过期声明。两者由 `apps/web/vitest.config.ts` 正式发现，经 `pnpm validate → pnpm test → turbo run test` 执行，失败阻断 `submit-merge`。
 
@@ -987,7 +987,7 @@ toolbar（顶部工具行）
 
 ## 16. 迁移状态（v2 新增）
 
-盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05 改造前）。改造按 `designSystemDiscipline` 棘轮与 backlog 节点推进，Dark / Light 视觉证据记在任务记录 `.markgate/tasks/2026-10-05-统一UI视觉规范改造.md`；节点台账见 `.markgate/backlogs/2026-10-05-统一UI视觉规范改造/`。状态为「未开始」的项不在本轮 backlog 范围内，另立任务处理。
+盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05 改造前）。改造按 `designSystemDiscipline` 棘轮与 backlog 节点推进，Dark / Light 视觉证据随改造任务一并留存。状态为「未开始」的项不在本轮 backlog 范围内，另立任务处理。
 
 | 项 | 现状（2026-10-05 改造后） | 规则 | 迁移动作 | 状态 |
 | --- | --- | --- | --- | --- |

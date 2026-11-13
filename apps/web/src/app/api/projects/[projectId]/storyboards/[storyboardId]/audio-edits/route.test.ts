@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
 await vi.hoisted(async () => {
   const { mkdirSync, mkdtempSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const base = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude/MarkArtLand/E07-audio-edits-route";
+  const base = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E07-audio-edits-route`;
   mkdirSync(base, { recursive: true });
   process.env.MUVKA_DATA_DIR = mkdtempSync(join(base, "root-"));
 });

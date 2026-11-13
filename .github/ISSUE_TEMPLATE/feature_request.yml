@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement to the production workflow
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which step of the production workflow is hard today?
+      description: Import, events, planning, scripts, assets, storyboard, video, audio, delivery…
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to see?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

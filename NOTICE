@@ -1,0 +1,67 @@
+Muvka
+Required Notice: Copyright (c) 2026 MarkSight (https://github.com/MarkSight/Muvka)
+
+Muvka is licensed under the Muvka Source-Available License (see LICENSE).
+The licenses below apply to third-party components that Muvka uses or distributes.
+They are not changed by the Muvka license.
+
+
+1. npm dependencies (direct runtime dependencies)
+
+   Package                       License
+   ----------------------------  ----------
+   ai                            Apache-2.0
+   @ai-sdk/anthropic             Apache-2.0
+   @ai-sdk/minimax               Apache-2.0
+   @ai-sdk/openai-compatible     Apache-2.0
+   @ai-sdk/react                 Apache-2.0
+   drizzle-orm                   Apache-2.0
+   pdfjs-dist                    Apache-2.0
+   @tanstack/react-query         MIT
+   better-sqlite3                MIT
+   next                          MIT
+   react, react-dom              MIT
+   react-markdown                MIT
+   remark-gfm                    MIT
+   undici                        MIT
+   zod                           MIT
+   zustand                       MIT
+   lucide-react                  ISC
+   zod-to-json-schema            ISC
+
+   Each package's license text is shipped with the package in node_modules and in the
+   production bundle. Transitive dependencies are covered by their own licenses; at the
+   time of writing no installed package is licensed under GPL, AGPL, SSPL or a
+   non-commercial license.
+
+   Notes on specific components:
+   - sharp / @img/sharp-*: Apache-2.0, with prebuilt libvips binaries licensed under
+     LGPL-3.0-or-later. If you redistribute a build that contains these binaries, keep the
+     LGPL notice and do not prevent users from replacing the library.
+   - better-sqlite3 embeds SQLite, which is in the public domain.
+   - caniuse-lite (CC-BY-4.0) and mdn-data (CC0-1.0) are build-time data.
+   - axe-core (MPL-2.0) is used only in tests and is not distributed with the product.
+
+
+2. Desktop shell
+
+   The optional desktop window uses Electron (MIT, Copyright (c) Electron contributors and
+   GitHub Inc.). Electron bundles Chromium and other components under their own licenses;
+   Electron distributions include their notices (LICENSE and LICENSES.chromium.html).
+   Keep them when you redistribute a desktop build.
+
+
+3. Fonts
+
+   The web fonts in apps/web/public/fonts are subsets of the following families, all licensed
+   under the SIL Open Font License 1.1: Inter, EB Garamond, Noto Sans SC, Noto Sans JP,
+   Noto Serif SC and JetBrains Mono. Their license texts, with the original copyright
+   notices, are in apps/web/public/fonts/licenses/. Sources and checksums are listed in
+   apps/web/public/fonts/LICENSES.md.
+
+
+4. External programs and services
+
+   Muvka calls, but does not include or redistribute, external programs and services that
+   you install and configure yourself, such as FFmpeg, ComfyUI and the model providers you
+   connect. Their licenses and terms of service apply to your use of them.

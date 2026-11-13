@@ -1,6 +1,6 @@
 /**
  * 本地图像像素工具（D-703）：解码 / 编码 / 裁切走真实 ffmpeg，本机没有 ffmpeg 时整组跳过。
- * 临时目录只放 R: 或 CALLIOPE_TEMP_ROOT。
+ * 临时目录用 vitest 临时根目录。
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import {
   probeImageDimensions,
 } from "./ffmpeg";
 
-const root = process.env.CALLIOPE_TEMP_ROOT ?? "R:claudeMarkArtLandE02-ffmpeg-image";
+const root = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E02-ffmpeg-image`;
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, "ffmpeg-image-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

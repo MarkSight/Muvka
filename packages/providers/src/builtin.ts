@@ -107,12 +107,12 @@ export const BUILTIN_PROVIDERS = [
     version: "1.0",
     defaultConcurrency: 1,
     defaultRateLimitPerMin: 0,
-    name: "Config A · RTX 6000D Studio",
+    name: "Local Qwen gateway (OpenAI-compatible)",
     description: "Qwen3.8-27B-FP8 through the studio OpenAI-compatible gateway",
     transport: "openai_compatible",
-    inputs: [apiKeyInput, { ...baseUrlInput("http://192.0.2.10:8002/v1"), required: true }],
+    inputs: [apiKeyInput, { ...baseUrlInput("http://127.0.0.1:8002/v1"), required: true }],
     endpoints: {
-      baseUrl: "http://192.0.2.10:8002/v1",
+      baseUrl: "http://127.0.0.1:8002/v1",
       submitPath: "",
       pollPath: "",
       authHeader: "Authorization",
@@ -206,7 +206,7 @@ export const BUILTIN_PROVIDERS = [
     version: "1.0",
     defaultConcurrency: 4,
     defaultRateLimitPerMin: 0,
-    // 显示名带模态（2026-10-12 用户裁决）：下面的 Hailuo 视频适配器也叫 MiniMax，
+    // 显示名带模态（2026-10-12 产品决策）：下面的 Hailuo 视频适配器也叫 MiniMax，
     // 两条连接在主标题上必须一眼分得清谁连文本、谁连视频。id 仍是 `minimax`。
     name: "MiniMax Text",
     description: "MiniMax M-series language models through the official API",
@@ -375,9 +375,9 @@ export const BUILTIN_PROVIDERS = [
     name: "ComfyUI",
     description: "Local ComfyUI server — image/video generation via workflow API files",
     transport: "comfyui",
-    inputs: [{ ...baseUrlInput("http://192.0.2.10:8281"), required: true }],
+    inputs: [{ ...baseUrlInput("http://127.0.0.1:8281"), required: true }],
     endpoints: {
-      baseUrl: "http://192.0.2.10:8281",
+      baseUrl: "http://127.0.0.1:8281",
       submitPath: "/prompt",
       pollPath: "/history/{id}",
       authHeader: "Authorization",
@@ -417,7 +417,7 @@ export const BUILTIN_PROVIDERS = [
         // v4-step600 LoRA + SageAttention2 + SigmaShift（video 12.0 / audio 3.0）、
         // euler/beta 10 步。2026-09-11 与旧的按 checkpoint 拆分 fl2va/ref2va 的方案、
         // 以及 Sol-H3-attention 变体（配置 C）对比后选中：胜在速度、稳定性和音质；
-        // 见 docs/deploy/2026-09-12-h3-inference-acceleration-research.md。
+        // 对比结论按速度、稳定性和音质取舍。
         // 跑在两张专用 GPU 上（不是 GPU0 的生产 fl2va 实例），前面是 comfy_gateway.py
         // 这个按最闲转发的反向代理——所以 baseUrl 与 provider 默认值不同。
         // 配置 A 在生产验证稳定之前，GPU0 保持不动。
@@ -429,7 +429,7 @@ export const BUILTIN_PROVIDERS = [
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+        endpoints: { baseUrl: "http://127.0.0.1:8191" },
       },
       {
         // 配置 A 的文生视频图（没有首帧输入），后端同上。
@@ -441,7 +441,7 @@ export const BUILTIN_PROVIDERS = [
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+        endpoints: { baseUrl: "http://127.0.0.1:8191" },
       },
       {
         // 配置 A 的参考图条件变体——完整取舍见上面的 i2v 条目，后端同为那两台 GPU 的负载均衡入口。
@@ -453,7 +453,7 @@ export const BUILTIN_PROVIDERS = [
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["768P", "2K"],
-        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+        endpoints: { baseUrl: "http://127.0.0.1:8191" },
       },
       {
         kind: "image",
@@ -711,9 +711,9 @@ export const BUILTIN_PROVIDERS = [
     description:
       "Local Qwen3-TTS-12Hz-1.7B-CustomVoice via vLLM-Omni — fixed preset voices, no API key needed",
     transport: "generic_tts",
-    inputs: [{ ...baseUrlInput("http://192.0.2.10:8003"), required: true }],
+    inputs: [{ ...baseUrlInput("http://127.0.0.1:8003"), required: true }],
     endpoints: {
-      baseUrl: "http://192.0.2.10:8003",
+      baseUrl: "http://127.0.0.1:8003",
       submitPath: "/v1/audio/speech",
       pollPath: "",
       authHeader: "Authorization",
@@ -998,7 +998,7 @@ export const BUILTIN_PROVIDERS = [
   },
   {
     // Hailuo（MiniMax）——Bearer 鉴权；提交 → 查询 → files/retrieve 取结果 URL。
-    // 显示名带模态（2026-10-12 用户裁决）：与上面的官方文本连接 `MiniMax Text` 成对，
+    // 显示名带模态（2026-10-12 产品决策）：与上面的官方文本连接 `MiniMax Text` 成对，
     // 这条只承载视频模型（H3 / Hailuo）。id 仍是 `hailuo-minimax`。
     id: "hailuo-minimax",
     version: "1.0",

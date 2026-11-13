@@ -2044,7 +2044,7 @@ const en = {
   // ── 游戏推广批量生产 ─────────────────────────────────────────────────────────────
 
   // 游戏推广这批 key 的 zh 文案统一过术语：片段规划（不是配方）、阶段（不是相）、设定集（不是母带），
-  // 见 `.markgate/tasks/2026-09-05-i18n全量审查修复.md`；`dictionaries.test.ts` 仍按这套术语把关。
+  // `dictionaries.test.ts` 仍按这套术语把关。
   promoLoopRecipeTitle: "Loop configuration",
   promoLoopRecipeHint:
     "Freezes the master instruction for this round; the page only submits a structured configuration and does not generate prompt templates.",

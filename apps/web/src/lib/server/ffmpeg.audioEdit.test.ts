@@ -96,7 +96,7 @@ describe("真实渲染与解码", () => {
     clearFfmpegProbeCache();
     available = (await detectFfmpeg()).available;
     if (!available) return;
-    const root = process.env.CALLIOPE_TEMP_ROOT ?? tmpdir();
+    const root = tmpdir();
     mkdirSync(root, { recursive: true });
     dir = mkdtempSync(join(root, "audio-edit-"));
     source = join(dir, "tone.wav");
