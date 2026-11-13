@@ -1,25 +1,25 @@
 # Code owners are requested automatically for review. See GOVERNANCE.md for the approval rules.
-# Maintainers are, by default, the lead maintainer's collaborators with write access; add them (or a
+# Maintainers are, by default, the lead maintainer's (Asher's) collaborators with write access; add them (or a
 # GitHub team) to the patterns below as the group grows.
 # Later patterns take precedence over earlier ones.
 
-*                                  @MarkSight
+*                                  @MarkSight @xieyikui699-ai
 
 # Legal and licensing (lead maintainer only)
-/LICENSE                           @MarkSight
-/LICENSING.md                      @MarkSight
-/NOTICE                            @MarkSight
-/CLA.md                            @MarkSight
-/TRADEMARKS.md                     @MarkSight
-/GOVERNANCE.md                     @MarkSight
-/CONTRIBUTING.md                   @MarkSight
-/SECURITY.md                       @MarkSight
+/LICENSE                           @MarkSight @xieyikui699-ai
+/LICENSING.md                      @MarkSight @xieyikui699-ai
+/NOTICE                            @MarkSight @xieyikui699-ai
+/CLA.md                            @MarkSight @xieyikui699-ai
+/TRADEMARKS.md                     @MarkSight @xieyikui699-ai
+/GOVERNANCE.md                     @MarkSight @xieyikui699-ai
+/CONTRIBUTING.md                   @MarkSight @xieyikui699-ai
+/SECURITY.md                       @MarkSight @xieyikui699-ai
 
 # Security-sensitive code, data schema and money paths
-/packages/db/                      @MarkSight
-/apps/web/src/middleware.ts        @MarkSight
-/apps/web/src/lib/server/auth*     @MarkSight
-/apps/web/src/lib/server/outbound* @MarkSight
-/apps/web/src/lib/server/requestSecurity* @MarkSight
-/packages/providers/               @MarkSight
-/.github/                          @MarkSight
+/packages/db/                      @MarkSight @xieyikui699-ai
+/apps/web/src/middleware.ts        @MarkSight @xieyikui699-ai
+/apps/web/src/lib/server/auth*     @MarkSight @xieyikui699-ai
+/apps/web/src/lib/server/outbound* @MarkSight @xieyikui699-ai
+/apps/web/src/lib/server/requestSecurity* @MarkSight @xieyikui699-ai
+/packages/providers/               @MarkSight @xieyikui699-ai
+/.github/                          @MarkSight @xieyikui699-ai
