@@ -20,11 +20,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
 import { purgeProject } from "./projectDeletion";
 
-// 临时根取仓库标准回退链：CALLIOPE_TEMP_ROOT → TEMP（vitest 配置已把 TEMP 指向受控临时根），不硬编码内存盘路径。
-const root = join(
-  process.env.CALLIOPE_TEMP_ROOT ?? process.env.TEMP ?? ".",
-  "codex-tmp/fu-g12-purge-fix",
-);
+// 临时根取 TEMP（vitest 配置已把 TEMP 指向受控临时根），不硬编码磁盘路径。
+const root = join(process.env.TEMP ?? ".", "codex-tmp/fu-g12-purge-fix");
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 afterEach(() => {
   if (previousDataDir === undefined) delete process.env.MUVKA_DATA_DIR;

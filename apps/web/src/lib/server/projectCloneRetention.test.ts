@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const tempBase = process.env.CALLIOPE_TEMP_ROOT ?? "/tmp/claude\\MarkArtLand\\E06-088d";
+const tempBase = `${process.env.TEMP ?? process.env.TMPDIR ?? "."}/E06-088d`;
 mkdirSync(tempBase, { recursive: true });
 const dataDir = mkdtempSync(join(tempBase, "clone-retention-"));
 const previousDataDir = process.env.MUVKA_DATA_DIR;
