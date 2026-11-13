@@ -99,6 +99,7 @@ export function userSkillsDir(): string {
 /**
  * 项目内随仓库分发的技能目录：`.agents/skills` 与 `.claude/skills`。
  *
+ * 本仓库里后者是前者的完整子集副本，
  * 两个目录都进发现列表，同名技能以后扫的 `.claude/skills` 为准。
  */
 export function projectSkillDirs(projectRoot = process.cwd()): string[] {

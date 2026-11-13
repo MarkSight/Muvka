@@ -9,7 +9,7 @@
  * （都写 `script_workspace`，由共享的 `validateCreativePlan` 校验）；技能必须声明
  * allowed-tools，且不得引用已废弃工具（`get_planData`、`run_sub_agent`、`<storySkeleton>` 等）。
  * 数据通道：`FileSkillSource(builtinLibraryDir())` 读源码库的 canonical fixture；
- * `production_v1` 标记只服务 source-only 参考技能，构建产物刻意不把它们放进面向模型的
+ * `production_v1` 标记只服务 source-only 技能，构建产物刻意不把它们放进面向模型的
  * dist/library。
  * @see docs/backlogs/2026-09-06-unified-creation/J-backlog.md（J-02）
  */
@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "../index.js";
 
 describe("comic production skill semantics (J-02)", () => {
-  // 源码库是 canonical fixture。loader 接受 source-only 参考技能用的 production_v1 标记；
+  // 源码库是 canonical fixture。loader 接受 source-only 技能用的 production_v1 标记；
   // 构建产物刻意不把这些技能放进面向模型的 dist/library。
   const source = new FileSkillSource([builtinLibraryDir()]);
 

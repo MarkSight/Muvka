@@ -118,6 +118,7 @@ Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、�
 
 文件型 Skill 的 `muvka` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
 
+skill 融合后的治理边界是三级分离：入库、进模型索引、可执行。`execution`、`novel-skills`、`production-skills` 的运行链 leaf skill 必须声明 `muvka` 元数据；只读知识、技法和 pipeline 包在适配前必须保持 disabled 或 `disable-model-invocation`，只能被显式读取为材料，不能进入自主模型 skill index。生成侧 slot 只在有真实消费方时扩展；当前仍由 `style_pack`、`genre_pack`、`general_technique`、`workflow_skill` 四个已接线 slot 承担生产选择。
 
 新建任务入口必须在进入 `TaskCenter` 前通过 `assertTaskCreatable` 或 `assertTaskEntrypoint`。`prompt_generation` 只能经标准提示词服务创建；`video_prompt_generation` 只允许旧 worker 排空，不允许新入口创建；`export` 在 worker 真正可用前保持 disabled。Agent 工具、web host、页面 route、批量入口和 worker 内部续写链路共用同一套 policy。
 

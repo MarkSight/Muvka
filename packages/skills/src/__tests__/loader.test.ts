@@ -361,7 +361,7 @@ describe("FileSkillSource", () => {
       ]),
     );
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和模型契约。
-    // 模型索引是 27：导入组与场景工作流组全部索引隔离
+    // 模型索引是 27：source-only 组与场景工作流组全部索引隔离
     // （前者靠 production_v1 source-only 标记，后者靠 disable-model-invocation）。
     expect(names).toHaveLength(78);
     expect(new Set(names).size).toBe(78);
