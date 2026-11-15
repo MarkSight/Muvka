@@ -33,6 +33,7 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api, requestJson } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
+import type { Locale } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -62,6 +63,7 @@ import {
   Type,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatRecordTime } from "../TaskMetadata";
 import { ComfyWorkflowImport } from "./ComfyWorkflowImport";
 import { ConnectionEndpointFields } from "./ConnectionEndpointFields";
 import { ConnectionModels } from "./ConnectionModels";
@@ -308,6 +310,67 @@ const TEST_TOAST_TONE_CLASS = {
 } as const;
 
 /**
+ * 行头测试标签的四档取值 → chip 配色。中性档（`untested` / `no_verdict`）与「未配置」同用
+ * 中性色：DESIGN.md §2.4 只登记五态语义色，「跑过测试但没结论」不是其中任何一态。
+ */
+const TEST_STATUS_CHIP_CLASS = {
+  untested: "bg-chip text-fg-muted",
+  no_verdict: "bg-chip text-fg-muted",
+  ok: "bg-status-success-soft text-status-success-fg",
+  failed: "bg-status-danger-soft text-status-danger-fg",
+} as const;
+
+/**
+ * 行头测试标签的取值。四档而不是三档：`lastTestOk` 为 null 同时覆盖「从没测过」与「测过但探针
+ * 判不出结论」（网关不提供 /models 时只能判 unknown）。把两者显示成同一个「未测试」，点了测试
+ * 按钮的用户就会看到标签纹丝不动——2026-11-15 用户报告的「点了没有任何提示，还是显示未测试」。
+ * 区分两者的唯一证据是 `lastTestAt`：跑过测试它就有值。
+ *
+ * `summary` 是展开面板里常驻的那行结论。角标提示 5 秒就淡出，而「这个连接上次测出来是什么」
+ * 是连接自己的属性，不该只在那一瞬间存在。
+ */
+function testStatusOf(
+  card: ConnectionCard,
+  t: ReturnType<typeof useI18n>["t"],
+  locale: Locale,
+): {
+  tone: keyof typeof TEST_STATUS_CHIP_CLASS;
+  label: string;
+  hint?: string;
+  summary: string;
+} {
+  const testedAt = card.lastTestAt === null ? null : formatRecordTime(card.lastTestAt, locale, "");
+  const testedSuffix = testedAt === null ? "" : ` · ${testedAt}`;
+  if (card.testOk === true) {
+    return {
+      tone: "ok",
+      label: t.connectionsTestOk,
+      summary: `${t.connectionsTestOk}${testedSuffix}`,
+    };
+  }
+  if (card.testOk === false) {
+    return {
+      tone: "failed",
+      label: t.connectionsNotConnected,
+      summary: `${t.connectionsNotConnected}${testedSuffix}`,
+    };
+  }
+  if (card.lastTestAt === null) {
+    return {
+      tone: "untested",
+      label: t.connectionsUntested,
+      summary: t.connectionsTestNeverRun,
+    };
+  }
+  return {
+    tone: "no_verdict",
+    label: t.connectionsTestNoVerdict,
+    hint: t.connectionsTestNoVerdictHint,
+    summary: `${t.connectionsTestNoVerdict}${testedSuffix} · ${t.connectionsTestNoVerdictHint}`,
+  };
+}
+
+/**
  * 一行连接。已配置 / 已启用 / 链接状态在界面上是三件独立的展示（D-001），不用一个勾选框代替
  * 三者；状态也不只靠颜色传达，文字标签始终渲染，色块只是辅助。
  *
@@ -335,6 +398,7 @@ function ConnectionCardRow({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const apiBase = "/api/me/providers";
+  const testStatus = testStatusOf(card, t, locale);
   // 启用连接（自动拉取）与 保存连接 旁边的 拉取模型 按钮都会把这个值加一；拉取失败由
   // ConnectionModels 内部静默处理。
   const [autoFetchKey, setAutoFetchKey] = useState(0);
@@ -544,19 +608,10 @@ function ConnectionCardRow({
             </span>
             {card.origin === "personal" && (
               <span
-                className={`chip shrink-0 ${
-                  card.testOk === null
-                    ? "bg-chip text-fg-muted"
-                    : card.testOk
-                      ? "bg-status-success-soft text-status-success-fg"
-                      : "bg-status-danger-soft text-status-danger-fg"
-                }`}
+                className={`chip shrink-0 ${TEST_STATUS_CHIP_CLASS[testStatus.tone]}`}
+                title={testStatus.hint}
               >
-                {card.testOk === null
-                  ? t.connectionsUntested
-                  : card.testOk
-                    ? t.connectionsTestOk
-                    : t.connectionsNotConnected}
+                {testStatus.label}
               </span>
             )}
 
@@ -621,6 +676,14 @@ function ConnectionCardRow({
 
             {card.configured && (
               <section className="connection-models-section space-y-3 border-t border-line pt-5">
+                {/* 上一次测试的结论常驻在这里，而不是只靠右下角那条 5 秒淡出的提示：
+                    提示消失后「测过但没结论」与「从没测过」在界面上原本无处可分辨，
+                    用户会以为按钮没反应（2026-11-15 报告）。内置连接没有测试入口，不渲染。 */}
+                {card.origin === "personal" && (
+                  <p className="connection-test-summary text-12 text-fg-subtle">
+                    {testStatus.summary}
+                  </p>
+                )}
                 {/* 个人连接的面板自带「模型列表」标题，添加动作在右侧；内置连接的发现列表
                     只用普通标题。 */}
                 {card.origin === "personal" ? (

@@ -200,10 +200,18 @@ export interface ConnectionCard {
   /** 配置行是否启用；没有配置行时为 false。 */
   enabled: boolean;
   /**
-   * 模型行的整体连接测试结论（`provider_configs.lastTestOk` 的投影）。`null` = 从未测过，
-   * 行头第三个标签按这三档取值。
+   * 模型行的整体连接测试结论（`provider_configs.lastTestOk` 的投影）。`null` = 没有肯定的结论
+   * （从未测过，或测过但判成「无法判定」）；要和 {@link lastTestAt} 一起读才能区分这两种情况。
    */
   testOk: boolean | null;
+  /**
+   * 上次跑连接测试的时间（`provider_configs.lastTestAt`，epoch ms）；`null` = 从未测过。
+   *
+   * 为什么界面需要它：`testOk === null` 同时对应「没测过」和「测过但测不出结论」（远端网关不提供
+   * /models 时探针只能判 unknown）。只看 `testOk` 会让点了测试按钮的用户看到标签纹丝不动，
+   * 像按钮没反应——2026-11-15 用户报告的「点了测试连接没有任何提示，还是显示未测试」。
+   */
+  lastTestAt: number | null;
   /**
    * 已启用模型的裸名白名单。空数组表示全部已声明的模型都启用，非空时才是白名单；
    * 每模型开关与生成侧必须按同一条规则推导状态，否则界面显示与实际生成会不一致。
@@ -371,6 +379,7 @@ export function buildConnectionCards(
       configured: Boolean(config) && !missingRequiredSecret(provider.inputs, config?.setKeys),
       enabled: config?.enabled ?? false,
       testOk: config?.lastTestOk ?? null,
+      lastTestAt: config?.lastTestAt ?? null,
       enabledModels: config?.enabledModels ?? [],
       capabilities: categories,
       transport: def.transport,

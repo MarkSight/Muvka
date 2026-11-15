@@ -310,6 +310,34 @@ describe("row link state reads the stored test verdict (2026-10-07)", () => {
     // 从未测过 → 未测试，不把「没跑过」当成「连不上」。
     expect(cardWith(null).testOk).toBeNull();
   });
+
+  it("carries lastTestAt so the UI can tell 'never tested' from 'tested, no verdict' (2026-11-15)", () => {
+    // `testOk` 为 null 覆盖两种完全不同的情况；能分开它们的只有 `lastTestAt`。
+    const card = (lastTestOk: boolean | null, lastTestAt: number | null) =>
+      buildConnectionCards(
+        response({
+          providers: [{ id: "personal_a", name: "A", description: "" }],
+          definitions: [definition({ id: "personal_a", name: "A" })],
+          configs: [
+            {
+              providerId: "personal_a",
+              enabled: true,
+              setKeys: [],
+              inputValues: {},
+              lastTestOk,
+              lastTestAt,
+              enabledModels: [],
+            },
+          ],
+        }),
+        "text",
+      )[0]!;
+
+    expect(card(null, null).lastTestAt).toBeNull();
+    expect(card(null, 1794708077062).lastTestAt).toBe(1794708077062);
+    // 有结论时时间戳同样保留，面板摘要要显示上次测试的时间。
+    expect(card(true, 1794708077062).lastTestAt).toBe(1794708077062);
+  });
 });
 
 describe("search and status filter (D-001 / D-009)", () => {
@@ -322,6 +350,7 @@ describe("search and status filter (D-001 / D-009)", () => {
       configured: true,
       enabled: true,
       testOk: true,
+      lastTestAt: 1790000000000,
       capabilities: ["text"],
       transport: "openai_compatible",
       enabledModels: [],
@@ -357,6 +386,7 @@ describe("search and status filter (D-001 / D-009)", () => {
       configured: false,
       enabled: false,
       testOk: null,
+      lastTestAt: null,
       capabilities: ["video"],
       transport: "generic_async_job",
       enabledModels: [],
