@@ -171,6 +171,14 @@ export const VideoPromptFormat = z.enum([
 ]);
 export type VideoPromptFormat = z.infer<typeof VideoPromptFormat>;
 
+/**
+ * `promptFormat` 缺省时的取值。
+ *
+ * 单独导出而不用 `VideoPromptFormat.options[0]`：zod 4 的 `options` 是只读数组，索引访问
+ * 带 `undefined`，在调用点取值就得加非空断言（style/noNonNullAssertion 不允许）。
+ */
+export const DEFAULT_VIDEO_PROMPT_FORMAT: VideoPromptFormat = "multi_reference";
+
 /** 分镜景别枚举，供规划与镜头描述共享。 */
 export const ShotSize = z.enum([
   "extreme_wide",

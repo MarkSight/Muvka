@@ -2865,6 +2865,10 @@ const en = {
   connectionsManage: "Manage",
   connectionsMore: "More",
   connectionsUntested: "Not tested",
+  connectionsTestNoVerdict: "Tested · no verdict",
+  connectionsTestNoVerdictHint:
+    "The host answered, but this service exposes no read-only endpoint to verify the key, so the test cannot say whether generation works. Send a real request to confirm.",
+  connectionsTestNeverRun: "This connection has not been tested yet.",
   connectionsTestOk: "Connected",
   connectionsNotConnected: "Not connected",
   connectionsTestFailed: "Connection failed",
@@ -4412,6 +4416,10 @@ const zh: Dict = {
   connectionsManage: "管理",
   connectionsMore: "更多",
   connectionsUntested: "未测试",
+  connectionsTestNoVerdict: "已测试 · 无法判定",
+  connectionsTestNoVerdictHint:
+    "主机能连上，但这个服务没有可供探针验证密钥的只读接口，所以测试无法判断生成是否可用。需要发一次真实请求确认。",
+  connectionsTestNeverRun: "这条连接还没有测试过。",
   connectionsTestOk: "已连接",
   connectionsNotConnected: "未连接",
   connectionsTestFailed: "连接失败",
@@ -11168,6 +11176,10 @@ const ja: Dict = {
   connectionsManage: "管理",
   connectionsMore: "その他",
   connectionsUntested: "未テスト",
+  connectionsTestNoVerdict: "テスト済み・判定不可",
+  connectionsTestNoVerdictHint:
+    "ホストには到達できますが、このサービスにはキーを検証できる読み取り専用のエンドポイントがないため、生成が使えるかは判定できません。実際にリクエストを 1 回送って確認してください。",
+  connectionsTestNeverRun: "この接続はまだテストされていません。",
   connectionsTestOk: "接続済み",
   connectionsNotConnected: "未接続",
   connectionsTestFailed: "接続失敗",

@@ -242,7 +242,7 @@ export const ProviderDefSchema = z.object({
   /**
    * provider 级默认请求映射；模型的模态使用其他 API 时可单独覆盖 `endpoints` 和 `transport`。
    */
-  endpoints: EndpointsSchema.default({}),
+  endpoints: EndpointsSchema.prefault({}),
   models: z.array(ModelDefSchema).default([]),
   /**
    * 集中调度器的默认并发与速率上限。本地服务默认串行以免同时压满单张 GPU；远端 API 可提高并发。
@@ -275,7 +275,7 @@ export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
   const urlKeys = new Set(
     def.inputs.filter((input) => input.type === "url").map((input) => input.key),
   );
-  return z.record(z.string()).superRefine((values, ctx) => {
+  return z.record(z.string(), z.string()).superRefine((values, ctx) => {
     for (const [key, value] of Object.entries(values)) {
       if (!declared.has(key)) {
         ctx.addIssue({
@@ -371,7 +371,7 @@ export const ProviderConfigSchema = z.object({
   id: z.string(),
   providerId: z.string(),
   enabled: z.boolean().default(false),
-  inputValues: z.record(z.string()).default({}),
+  inputValues: z.record(z.string(), z.string()).prefault({}),
   /** 用户启用的模型名列表；按 modelName 匹配定义。 */
   enabledModels: z.array(z.string()).default([]),
   /** 并发覆盖值；null 表示沿用 provider 默认值。 */

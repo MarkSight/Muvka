@@ -11,7 +11,7 @@
  * 类别由模型声明的能力和传输协议矩阵推导，不按 vendor 名称或连接测试结果猜测（D-002）。
  */
 import { z } from "zod";
-import { VideoPromptFormat } from "./enums.js";
+import { DEFAULT_VIDEO_PROMPT_FORMAT, VideoPromptFormat } from "./enums.js";
 import {
   type Endpoints,
   type ModelDef,
@@ -222,7 +222,7 @@ export const PersonalProviderDefinitionInputSchema = z
         authPrefix: z.string().max(200).optional(),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** base URL 和 API key 之外的扩展输入，最多 16 个。 */
     inputs: z
       .array(
@@ -259,7 +259,7 @@ export const CreatePersonalProviderBodySchema = z
   .object({
     requestId: z.string().uuid(),
     definition: PersonalProviderDefinitionInputSchema,
-    inputValues: z.record(z.string()).default({}),
+    inputValues: z.record(z.string(), z.string()).prefault({}),
     enabled: z.boolean().default(false),
   })
   .strict();
@@ -273,7 +273,7 @@ export const UpdatePersonalProviderBodySchema = z
     expectedRevision: z.number().int().positive().optional(),
     definition: PersonalProviderDefinitionInputSchema.optional(),
     enabled: z.boolean().optional(),
-    inputValues: z.record(z.string()).optional(),
+    inputValues: z.record(z.string(), z.string()).optional(),
     clearKeys: z.array(z.string()).optional(),
     enabledModels: z.array(ConnectionModelNameSchema).max(CONNECTION_MAX_MODELS).optional(),
   })
@@ -504,7 +504,7 @@ export function buildPersonalProviderDefinition(
           kind: "video",
           name,
           modelName,
-          promptFormat: model.promptFormat ?? VideoPromptFormat.options[0],
+          promptFormat: model.promptFormat ?? DEFAULT_VIDEO_PROMPT_FORMAT,
           ...transport,
         };
       case "tts":

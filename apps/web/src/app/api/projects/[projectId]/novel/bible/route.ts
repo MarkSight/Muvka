@@ -68,7 +68,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ projectId: st
 
 /** 手改请求体：`structured` 与 `content` 都可选，只改给出来的那些字段。 */
 const Body = z.object({
-  structured: z.record(z.unknown()).optional(),
+  structured: z.record(z.string(), z.unknown()).optional(),
   content: z.string().optional(),
 });
 

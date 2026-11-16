@@ -1480,6 +1480,69 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     }
   });
 
+  it("regression: 跑过测试但没有结论时，状态不再显示成「未测试」（2026-11-15）", async () => {
+    // 现场形态（用户保存时 2026-11-15 报「点了测试没有任何提示，还是显示未测试」）：
+    // 远端网关不提供 /models，探针判 unknown，`lastTestOk` 落库为 null，但 `lastTestAt` 有值。
+    // 只看 lastTestOk 会把「测过但没结论」与「从没测过」显示成同一个标签，用户以为按钮没反应。
+    const fixture = personalFixture();
+    const config = fixture.configs[0] as { lastTestOk: boolean | null; lastTestAt?: number | null };
+    config.lastTestOk = null;
+    config.lastTestAt = 1794708077062;
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    const view = render(<ClassifiedConnections />);
+    // 断言只针对目标卡片：同一 fixture 里另外两条个人连接从没测过，本来就该显示「未测试」。
+    const cardChips = () =>
+      screen
+        .getAllByRole("button", { name: "t:connectionsManage" })[0]!
+        .closest(".connection-card") as HTMLElement;
+    expect(within(cardChips()).queryByText("t:connectionsUntested")).toBeNull();
+    expect(within(cardChips()).getAllByText("t:connectionsTestNoVerdict").length).toBeGreaterThan(
+      0,
+    );
+    view.unmount();
+
+    // 对比：从没测过（lastTestAt 也是 null）仍然显示「未测试」。
+    const never = personalFixture();
+    const neverConfig = never.configs[0] as {
+      lastTestOk: boolean | null;
+      lastTestAt?: number | null;
+    };
+    neverConfig.lastTestOk = null;
+    neverConfig.lastTestAt = null;
+    mocks.api.mockResolvedValue(never);
+    mocks.queryState.data = never;
+
+    const second = render(<ClassifiedConnections />);
+    const neverChips = within(
+      screen
+        .getAllByRole("button", { name: "t:connectionsManage" })[0]!
+        .closest(".connection-card") as HTMLElement,
+    );
+    expect(neverChips.getAllByText("t:connectionsUntested").length).toBeGreaterThan(0);
+    expect(neverChips.queryByText("t:connectionsTestNoVerdict")).toBeNull();
+    second.unmount();
+  });
+
+  it("regression: 上次测试的结论常驻在展开面板里，不只靠 5 秒淡出的角标（2026-11-15）", () => {
+    const fixture = personalFixture();
+    const config = fixture.configs[0] as { lastTestOk: boolean | null; lastTestAt?: number | null };
+    config.lastTestOk = null;
+    config.lastTestAt = 1794708077062;
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+
+    // 角标会消失，但「这条连接上次测出来是什么」是连接自己的属性，必须在面板里读得到。
+    const summary = document.querySelector(".connection-test-summary") as HTMLElement;
+    expect(summary).not.toBeNull();
+    expect(summary).toHaveTextContent("t:connectionsTestNoVerdict");
+    expect(summary).toHaveTextContent("t:connectionsTestNoVerdictHint");
+  });
+
   it("regression: 整体测试成功在右下角提示已连接（2026-10-07）", async () => {
     const fixture = personalFixture();
     mocks.api.mockImplementation((path: string) =>

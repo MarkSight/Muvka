@@ -90,7 +90,7 @@ export const WorkflowSessionSchema = z.object({
   /** null 表示该项目还没有保存过锚点。 */
   anchor: WorkflowAnchorSchema.nullable().default(null),
   /** 键是分集 ID；缺键按 `full` 处理。 */
-  trackModeByEpisode: z.record(WorkflowTrackModeSchema).default({}),
+  trackModeByEpisode: z.record(z.string(), WorkflowTrackModeSchema).prefault({}),
 });
 /** 经 `WorkflowSessionSchema` 校验的工作流会话。 */
 export type WorkflowSession = z.infer<typeof WorkflowSessionSchema>;
@@ -200,7 +200,7 @@ export const ConfirmationDescriptorSchema = z.object({
   /** 正文的 i18n key，可含 `{name}` 形式的占位符。 */
   messageKey: z.string().trim().min(1).max(160),
   /** `messageKey` 里 `{name}` 占位符的取值，字符串或有限数字。 */
-  messageParams: z.record(z.union([z.string(), z.number().finite()])).optional(),
+  messageParams: z.record(z.string(), z.union([z.string(), z.number().finite()])).optional(),
   /** 确认按钮文案的 i18n key；缺省时用对话框的通用确认文案。 */
   confirmLabelKey: z.string().trim().min(1).max(160).optional(),
   /** 是否标记为危险操作，由对话框决定按钮样式与默认焦点。 */

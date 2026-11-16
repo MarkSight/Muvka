@@ -164,8 +164,8 @@ const VISION_OBSERVATION_SCHEMA = z
           .object({
             subjectId: z.string().trim().min(1).max(200),
             visible: z.boolean(),
-            facets: z.record(FACET_OBSERVATION_SCHEMA).default({}),
-            state: z.record(z.string().trim().max(200)).default({}),
+            facets: z.record(z.string(), FACET_OBSERVATION_SCHEMA).prefault({}),
+            state: z.record(z.string(), z.string().trim().max(200)).prefault({}),
             confidence: z.enum(["low", "medium", "high"]),
           })
           .strict(),

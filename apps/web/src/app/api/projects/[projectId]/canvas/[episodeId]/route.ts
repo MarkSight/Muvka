@@ -74,7 +74,7 @@ export async function GET(
 }
 
 /** 覆盖写的请求体：`layout` 是任意键值对象，内容由画布前端定义。 */
-const PutBody = z.object({ layout: z.record(z.unknown()) });
+const PutBody = z.object({ layout: z.record(z.string(), z.unknown()) });
 
 /**
  * 覆盖写一个分集的画布布局。

@@ -97,7 +97,7 @@ const ContinuityAuditItemSchema = z.object({
    * 提供给 UI/Agent 的机器可读事实，如素材 id、语义角色、门禁状态和过期差值。
    * 不得包含文件路径、URL、token 或密钥。
    */
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
 });
 /** 页面和 Agent 用 code/object 定位问题，并用 remediation 展示处置建议。 */
 export type ContinuityAuditItem = z.infer<typeof ContinuityAuditItemSchema>;

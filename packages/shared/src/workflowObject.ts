@@ -131,7 +131,7 @@ const ScenarioStageNodeSchema = z.object({
    * 条件激活：设置后只有所有键值对都与场景参数/上下文全等，节点才激活；null 表示无条件。
    * 例如 `{ budget_tier: premium }` 只在高级预算下激活。
    */
-  when: z.record(z.unknown()).nullable().default(null),
+  when: z.record(z.string(), z.unknown()).nullable().default(null),
 });
 type ScenarioStageNode = z.infer<typeof ScenarioStageNodeSchema>;
 /** 允许省略带默认值字段的节点输入类型，供内置场景定义使用。 */

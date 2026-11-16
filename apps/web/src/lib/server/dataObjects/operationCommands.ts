@@ -100,7 +100,7 @@ export const CreateWorkflowInputSchema = z
     /** 节点未显式绑定时的部署绑定；null 表示不指定。 */
     defaultBinding: DeploymentBindingSchema.nullable().default(null),
     /** 预算上限，缺省是不设上限的空对象。 */
-    budget: BudgetSpecSchema.default({}),
+    budget: BudgetSpecSchema.prefault({}),
     /** 幂等去重键，见文件头。 */
     requestId: z.string().min(1).max(200),
   })
@@ -137,7 +137,7 @@ export const AddOperationInputSchema = z
     /** true 表示仅历史兼容用途；新图不得建 legacy-only 节点（TTS、口型）。 */
     legacyOnly: z.boolean().default(false),
     /** 条件表达式，不透明 JSON；null 表示无条件。 */
-    when: z.record(z.unknown()).nullable().default(null),
+    when: z.record(z.string(), z.unknown()).nullable().default(null),
     /** 幂等去重键，见文件头。 */
     requestId: z.string().min(1).max(200),
   })
@@ -171,7 +171,7 @@ export const UpdateOperationInputSchema = z
     /** true 表示标记为仅历史兼容使用。 */
     legacyOnly: z.boolean().optional(),
     /** 条件表达式；显式给 null 表示清空条件。 */
-    when: z.record(z.unknown()).nullable().optional(),
+    when: z.record(z.string(), z.unknown()).nullable().optional(),
     /** 幂等去重键，见文件头。 */
     requestId: z.string().min(1).max(200),
   })

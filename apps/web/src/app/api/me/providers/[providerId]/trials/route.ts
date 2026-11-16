@@ -33,7 +33,8 @@ const TrialBodySchema = z
     modelName: z.string().min(1).max(256),
     prompt: z.string().min(1).max(500).optional(),
     // 刻意放宽成 unknown：缺失与非 true 都要回 `trial_confirmation_required`，而不是笼统的 invalid_input。
-    acknowledgedProviderCharge: z.unknown(),
+    // zod 4 的 `z.unknown()` 是「非可选」的（缺键会报 invalid_type），必须显式 `.optional()` 才等同 v3 行为。
+    acknowledgedProviderCharge: z.unknown().optional(),
     requestId: z.string().min(8).max(64),
   })
   .strict();

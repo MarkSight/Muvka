@@ -82,7 +82,7 @@ export const ScalarFieldsSchema = z
     duration: z.string().default("duration"),
     resolution: z.string().default("resolution"),
   })
-  .default({});
+  .prefault({});
 
 /** 描述模型类型、输入槽位、媒体参数和标量字段名的完整输入契约。 */
 export const InputContractSchema = z.object({

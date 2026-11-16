@@ -55,7 +55,7 @@ export async function GET(_req: Request, ctx: Params) {
 
 const PutBody = z.object({
   content: z.string(),
-  structured: z.record(z.unknown()).optional(),
+  structured: z.record(z.string(), z.unknown()).optional(),
   /** 版本说明，只进快照记录，不参与内容比较。 */
   note: z.string().default(""),
   /** 客户端读到的版本号；带旧值时并发改动会被 `version_conflict` 挡住，省略则不做乐观锁检查。 */

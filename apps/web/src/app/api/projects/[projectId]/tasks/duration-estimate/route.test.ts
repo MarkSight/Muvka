@@ -34,7 +34,9 @@ describe("duration estimate route", () => {
       fields: { formErrors: string[]; fieldErrors: Record<string, string[]> };
     };
     expect(body.error).toBe("invalid_input");
-    expect(body.fields.formErrors.join(" ")).toContain("Invalid enum value");
+    // 断言「枚举值被拒」这件事本身，不锁定 zod 的默认文案（zod 4 已从 "Invalid enum value"
+    // 改为 "Invalid option: expected one of …"）。
+    expect(body.fields.formErrors.join(" ")).toMatch(/Invalid (enum value|option)/);
     expect(mocks.estimateTaskDuration).not.toHaveBeenCalled();
   });
 

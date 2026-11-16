@@ -27,9 +27,12 @@ export const StoryboardCharacterBindingSchema = z
     effectiveAssetId: StoryboardRowAssetIdSchema.optional(),
     /** `effectiveAssetId` 的资产类型；回落到基础资产时必须为 `asset`。 */
     effectiveAssetKind: z.enum(["asset", "derived_asset"], {
-      required_error:
-        'effectiveAssetKind is required on every characterBinding ("asset" for the base asset, "derived_asset" for a variant)',
-      invalid_type_error: 'effectiveAssetKind must be "asset" or "derived_asset"',
+      // zod 4 合并了 v3 的 `required_error` 与 `invalid_type_error`：两者都落到 `error`，
+      // 这里按入参是否缺失还原原来的两段文案。
+      error: (issue) =>
+        issue.input === undefined
+          ? 'effectiveAssetKind is required on every characterBinding ("asset" for the base asset, "derived_asset" for a variant)'
+          : 'effectiveAssetKind must be "asset" or "derived_asset"',
     }),
     /** 当前镜头中的服装、伤情或持物说明。 */
     stateNote: z.string().trim().max(1_000).default(""),

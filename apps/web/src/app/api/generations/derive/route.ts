@@ -44,7 +44,7 @@ const DeriveBodySchema = z
   .object({
     sourceCandidateId: z.string().min(1).max(128),
     operation: z.enum(["variant", "extend", "regenerate"]),
-    recipeOverrides: z.record(z.unknown()).optional().default({}),
+    recipeOverrides: z.record(z.string(), z.unknown()).optional().prefault({}),
     // 可选去重键：同键重放同一条请求与任务（网络重试，或冻结与入队之间崩溃后的重放）。
     // 不传时每次调用都是全新提交（旧客户端行为）。
     clientRequestId: z.string().min(1).max(128).optional(),

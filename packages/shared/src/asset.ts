@@ -41,7 +41,7 @@ type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
  * 遗留资产的 structured 内容保持开放。
  * 单独解析此字段，避免增加视觉卡片契约时重写旧 JSON。
  */
-export const AssetStructuredSchema = z.record(z.unknown()).default({});
+export const AssetStructuredSchema = z.record(z.string(), z.unknown()).prefault({});
 /** 资产的开放式扩展数据；视觉规格通过独立的 visualSpec 键读取。 */
 export type AssetStructured = z.infer<typeof AssetStructuredSchema>;
 

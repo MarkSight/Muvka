@@ -44,7 +44,9 @@ test("regression: 分镜图片因字符串音效校验失败（2026-10-20）", a
   const invalid = VideoDescSchema.safeParse(desc);
   assert.equal(invalid.success, false);
   assert.deepEqual(invalid.error.issues[0].path, ["soundEffects", 0]);
-  assert.equal(invalid.error.issues[0].received, "string");
+  // zod 4 不再提供 v3 的 `issue.received`；期望类型留在 `expected`，实参类型只在 `message` 里。
+  assert.equal(invalid.error.issues[0].expected, "object");
+  assert.match(invalid.error.issues[0].message, /received string/);
   assert.equal((await repairSoundEffects(db, backupPath)).changed, 1);
   const after = db.prepare("SELECT * FROM storyboards ORDER BY id").all();
   const converted = JSON.parse(after[0].video_desc);

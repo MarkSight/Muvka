@@ -33,7 +33,7 @@ export const TaskSchema = z.object({
   /** 允许的重试上限；默认 2 次。 */
   maxRetries: z.number().int().nonnegative().default(2),
   /** worker 执行任务所需的类型化外输入；具体结构由任务类型决定。 */
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).prefault({}),
   /** 入队时间，Unix 毫秒。 */
   createdAt: z.number(),
 });

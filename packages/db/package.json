@@ -1,6 +1,6 @@
 {
   "name": "@muvka/db",
-  "version": "0.2.156",
+  "version": "0.2.157",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "MarkSight",
@@ -37,6 +37,6 @@
     "@types/better-sqlite3": "^7.6.12",
     "drizzle-kit": "^0.30.6",
     "typescript": "^5.8.3",
-    "vitest": "4.1.11"
+    "vitest": "4.1.12"
   }
 }
