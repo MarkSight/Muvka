@@ -680,7 +680,7 @@ const AgentTextReplaceData = z
     options: z
       .object({ caseSensitive: z.boolean().default(true), wholeWord: z.boolean().default(false) })
       .strict()
-      .default({}),
+      .prefault({}),
     selections: z
       .array(
         z

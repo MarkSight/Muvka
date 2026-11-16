@@ -563,7 +563,9 @@ describe("asset-references route contract", () => {
     mocks.serverContext.mockReturnValue({ db });
     for (const [query, diagnostic] of [
       ["assetId=A1", "assetKind"],
-      ["assetId=A1&assetKind=bogus", "Invalid enum value"],
+      // zod 4 的枚举文案从 "Invalid enum value" 改为 "Invalid option: expected one of …"；
+      // 这里断言出错字段名，不锁定具体文案。
+      ["assetId=A1&assetKind=bogus", "assetKind"],
       ["assetKind=asset", "assetId"],
     ] as const) {
       const response = await GET(getRequest(`/api/projects/prj_1/asset-references?${query}`), {

@@ -74,7 +74,7 @@ function seedStudioWorkflowsOnEnable(
 const BuiltinBody = z
   .object({
     enabled: z.boolean().optional(),
-    inputValues: z.record(z.string()).optional(),
+    inputValues: z.record(z.string(), z.string()).optional(),
     clearKeys: z.array(z.string()).optional(),
     enabledModels: z.array(z.string()).optional(),
     /** 并发覆盖，只落到当前用户自己的行；null 回到 provider 默认。 */

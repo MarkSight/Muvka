@@ -21,7 +21,7 @@ const Body = z
     /** 本次要生成的章节数；缺省时 worker 回退到项目设置的章节数、再回退到 12。 */
     count: z.number().int().positive().max(200).optional(),
   })
-  .default({});
+  .prefault({});
 
 /**
  * 入队章节大纲生成任务。

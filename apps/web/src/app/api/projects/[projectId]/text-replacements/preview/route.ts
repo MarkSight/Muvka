@@ -36,7 +36,7 @@ const Body = z
           .optional(),
       })
       .strict()
-      .default({}),
+      .prefault({}),
   })
   .strict();
 

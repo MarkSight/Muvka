@@ -32,7 +32,7 @@ export const ShotCharacterContinuityStateSchema = z
         description: z.string().trim().max(1_000).default(""),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** 伤情等外观变化描述；空串表示无变化。 */
     injury: z.string().trim().max(1_000).default(""),
     /** 持有的道具资产 ID，最多 32 个。 */
@@ -242,7 +242,7 @@ export const StoryboardSchema = z.object({
   /** 关键帧图像的提示词；运动描述放在 `videoDesc.visual`，两者分开保存。 */
   visualPrompt: z.string().default(""),
   /** 视频生成的结构化描述，是模型专用提示词的唯一事实来源。 */
-  videoDesc: VideoDescSchema.default({}),
+  videoDesc: VideoDescSchema.prefault({}),
   /** Legacy: 旧版 JSON 资产 ID 列表，新代码用有序的 `storyboardAssets` join；旧行清理完成后删除。 */
   relatedAssetIds: z.array(z.string()).default([]),
   /** 关键帧图，Data Root 相对路径；null 表示还没有生成图。 */

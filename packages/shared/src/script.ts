@@ -35,7 +35,7 @@ export const ScriptWorkspaceSchema = z.object({
   /** 工作区正文（Markdown），用户与 Agent 共编的事实来源。 */
   content: z.string().default(""),
   /** 从正文提取出的结构化结果；与 `content` 不同步，由提取方重写。 */
-  structured: z.record(z.unknown()).default({}),
+  structured: z.record(z.string(), z.unknown()).prefault({}),
   /** 修订号，写入时递增；调用方拿它做乐观并发比对。 */
   version: z.number().int().nonnegative().default(0),
   /** 最近更新时间，Unix 毫秒。 */
@@ -57,7 +57,7 @@ const ScriptEpisodeSchema = z.object({
   /** 分集正文（完整 Markdown），剧本内容技能写入的目标字段。 */
   content: z.string().default(""),
   /** 正文的提取结果；与 `content` 不同步，由提取方重写。 */
-  structured: z.record(z.unknown()).default({}),
+  structured: z.record(z.string(), z.unknown()).prefault({}),
   /** 素材提取状态；与正文写入状态无关。 */
   extractState: GenerationState.default("idle"),
   /** 提取失败原因；null 表示没有失败记录（不代表提取成功）。 */
@@ -83,7 +83,7 @@ const EpisodeProductionWorkspaceSchema = z.object({
   /** 制作阶段文档正文（Markdown）。 */
   content: z.string().default(""),
   /** 从正文提取出的结构化结果；与 `content` 不同步。 */
-  structured: z.record(z.unknown()).default({}),
+  structured: z.record(z.string(), z.unknown()).prefault({}),
   /** 修订号，写入时递增；调用方拿它做乐观并发比对。 */
   version: z.number().int().nonnegative().default(0),
   /** 最近更新时间，Unix 毫秒。 */
@@ -150,7 +150,7 @@ export const GamePromoStrategySchema = z
     narrativeStyles: z.array(z.string().min(1)).default([]),
     hookTypes: z.array(z.string().min(1)).default([]),
     /** CTA 规则的自由结构，键由策略自定义。 */
-    ctaRules: z.record(z.unknown()).default({}),
+    ctaRules: z.record(z.string(), z.unknown()).prefault({}),
     /** 静音策略标识；默认 `readable`（静音可读）。 */
     mutePolicy: z.string().min(1).default("readable"),
   })
@@ -356,9 +356,9 @@ export const LoopRecipeSchema = z.object({
       required: z.boolean().default(true),
       poolAssetIds: z.array(z.string().min(1)).default([]),
     })
-    .default({}),
-  audio: LoopRecipeAudioSchema.default({}),
-  overlay: LoopRecipeOverlaySchema.default({}),
+    .prefault({}),
+  audio: LoopRecipeAudioSchema.prefault({}),
+  overlay: LoopRecipeOverlaySchema.prefault({}),
   /** 引擎档位标识，默认 `preview`；批量接口以 `modelTier` 接收并冻结进批次参数，当前没有读取它的生成代码。 */
   engineTier: z.string().min(1).default("preview"),
   /** 单个生成项允许的最大重试次数。 */

@@ -400,7 +400,7 @@ export const ShotSchema = z
     beforeState: PlanTextSchema(2000).optional(),
     afterState: PlanTextSchema(2000).optional(),
     /** 方案级目标时间；最终剪辑时长由成片时间线决定。 */
-    timing: ShotTimingSchema.default({}),
+    timing: ShotTimingSchema.prefault({}),
     /** 镜头的摄影意图，不绑定具体 provider 参数。 */
     cameraIntent: PlanTextSchema(1000).default(""),
   })
@@ -535,7 +535,7 @@ export const DeliverableSpecSchema = z
     requiredShotIds: z.array(PlanIdSchema).max(CREATIVE_PLAN_MAX_SHOTS).default([]),
     /** 该交付物必须包含的确定性叠加层，例如 cta_overlay。 */
     requiredLayers: z.array(z.string().min(1).max(100)).max(50).default([]),
-    audio: DeliverableAudioSpecSchema.default({}),
+    audio: DeliverableAudioSpecSchema.prefault({}),
     spec: z
       .object({
         widthPx: PositiveIntSchema,

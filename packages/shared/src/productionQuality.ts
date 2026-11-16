@@ -157,7 +157,7 @@ export const RepairProposalSchema = z
         deliverableIds: z.array(PlanIdSchema).max(200).default([]),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     proposedChanges: z
       .array(
         z

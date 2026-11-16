@@ -16,6 +16,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@muvka/db";
+import type { PopulatedStoryboardBlocking } from "@muvka/shared";
 
 /**
  * Stable two-episode novel fixture used by the visual-continuity contract.
@@ -362,6 +363,7 @@ export function createVisualContinuityNovelFixture(
               : [],
         },
       },
+      // 显式标注：map 回调里 `version: 1` 之类字面量会被放宽成 number，与 schema 输出类型不符。
       blocking: {
         version: 1,
         stage: { widthM: 12, depthM: 8 },
@@ -391,7 +393,7 @@ export function createVisualContinuityNovelFixture(
           shotSize: "medium",
           endPose: null,
         },
-      },
+      } satisfies PopulatedStoryboardBlocking,
       imagePath: index === 0 ? VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01 : null,
       createdAt: index + 1,
       updatedAt: index + 1,

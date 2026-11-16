@@ -74,7 +74,7 @@ const Body = z
         wholeWord: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     selections: z.array(Selection).max(2000),
     confirmDestructive: z.boolean().optional(),
   })

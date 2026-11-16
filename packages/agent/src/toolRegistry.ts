@@ -20,7 +20,6 @@ import {
   stableStringify,
 } from "@muvka/shared";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
 import type {
   InvalidToolContextResult,
@@ -38,7 +37,21 @@ import { assertWorkflowSideEffect } from "./workflowPolicy.js";
 /**
  * 极简核心工具集。工具数量刻意压小：漫画短剧的能力都在 `invoke_skill` 后面的技能里，
  * 序列化出去的工具 schema 是缓存前缀的一部分，越小越稳定。
+/**
+ * 把工具参数 schema 转成 JSON Schema。
+ *
+ * 用 zod 4 自带的 `z.toJSONSchema`：它直接内联展开定义，不需要 `$ref` 解引用。第三方
+ * `zod-to-json-schema` 只认 zod 3 的内部结构，遇到 zod 4 schema 会静默产出只有 `$schema`
+ * 的空对象，模型因此看不到任何参数（见 2026-11 zod 4 迁移记录）。
+ *
+ * `io: "input"` 是必须的：工具参数描述的是模型要提交的入参，且不少 schema 带 `.transform()`
+ * 或 `.default()`，按输出侧序列化会直接抛 `Transforms cannot be represented in JSON Schema`。
  */
+function toolParametersJsonSchema(parameters: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(parameters, { io: "input" }) as Record<string, unknown>;
+}
+
+/** 工具注册表：按名字保存工具定义，并负责目录序列化与可见性策略校验。 */
 export class ToolRegistry {
   private tools = new Map<string, ToolDef<any>>();
 
@@ -59,17 +72,14 @@ export class ToolRegistry {
   }
 
   /**
-   * 生成工具目录：把 zod 参数转成 JSON Schema（`$refStrategy: "none"`，定义内联展开，
-   * 模型侧不需要解引用），并标出可执行性。技能渲染工具清单和序列化给模型都走这里。
+   * 生成工具目录：把 zod 参数转成 JSON Schema（`z.toJSONSchema` 直接内联展开，定义不需要
+   * 解引用），并标出可执行性。技能渲染工具清单和序列化给模型都走这里。
    */
   catalog(): ToolCatalogEntry[] {
     return this.list().map((tool) => ({
       name: tool.name,
       description: tool.description,
-      parameters: zodToJsonSchema(tool.parameters, { $refStrategy: "none" }) as Record<
-        string,
-        unknown
-      >,
+      parameters: toolParametersJsonSchema(tool.parameters),
       executable: typeof tool.execute === "function",
     }));
   }
@@ -176,7 +186,9 @@ function repairJsonTextArguments(
 ): Record<string, unknown> | null {
   let repaired: Record<string, unknown> | null = null;
   for (const issue of error.issues) {
-    if (issue.code !== "invalid_type" || issue.received !== "string" || issue.path.length !== 1) {
+    // zod 4 的公开 issue 只带 `expected`/`code`/`path`/`message`，不再有 v3 的 `received`；
+    // 「实参是字符串」由下面 `typeof value !== "string"` 直接从原始参数判定。
+    if (issue.code !== "invalid_type" || issue.path.length !== 1) {
       continue;
     }
     const key = issue.path[0];
@@ -383,7 +395,7 @@ function invalidToolArgumentsResult(
         path: issue.path.join("."),
         message: issue.message,
       })),
-      expectedSchema: zodToJsonSchema(tool.parameters, { $refStrategy: "none" }),
+      expectedSchema: toolParametersJsonSchema(tool.parameters),
       retry: toolArgumentRetryHint(name),
     },
   };
@@ -600,7 +612,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       parameters: z.object({
         kind: StateKind,
         query: z
-          .record(z.unknown())
+          .record(z.string(), z.unknown())
           .optional()
           .describe("Filter, e.g. { ids: [...], episode: 3, scriptEpisodeId: 'sep_…' }"),
       }),
@@ -613,7 +625,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       parameters: z.object({
         kind: StateKind,
         action: StateAction.optional().default("upsert"),
-        data: z.record(z.unknown()),
+        data: z.record(z.string(), z.unknown()),
       }),
       approval: {
         required: (args) => {
@@ -778,7 +790,7 @@ export function buildCoreTools(): ToolDef<any>[] {
           .default(null),
         model: z.string().nullable().default(null),
         description: z.string().default(""),
-        payload: z.record(z.unknown()).default({}),
+        payload: z.record(z.string(), z.unknown()).default({}),
       }),
       execute: async (args, ctx) => {
         const route = args.relatedObject
@@ -828,7 +840,7 @@ export function buildCoreTools(): ToolDef<any>[] {
           .describe("Native audio+video generation mode"),
         deploymentId: z.string().describe("Deployment binding id (e.g. h3.local.comfy.fl2va)"),
         description: z.string().default(""),
-        payload: z.record(z.unknown()).default({}),
+        payload: z.record(z.string(), z.unknown()).default({}),
       }),
       execute: async (args, ctx) => {
         if (ctx.workflowRoute) {

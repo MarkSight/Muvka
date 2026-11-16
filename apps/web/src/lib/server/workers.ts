@@ -2729,10 +2729,12 @@ interface AssetExtractionWorkerDiagnostics {
 const ASSET_VALIDATION_ISSUE_LIMIT = 8;
 
 /** 按 Zod 问题路径取原始值，用来补出「当前几条 / 几个字符」。 */
-function readRawAtPath(raw: unknown, path: ReadonlyArray<string | number>): unknown {
+function readRawAtPath(raw: unknown, path: ReadonlyArray<PropertyKey>): unknown {
   let current = raw;
   for (const key of path) {
     if (typeof current !== "object" || current === null) return undefined;
+    // zod 4 的 `issue.path` 是 `PropertyKey[]`，原始 JSON 里只可能出现字符串或数字键。
+    if (typeof key !== "string" && typeof key !== "number") return undefined;
     current = (current as Record<string | number, unknown>)[key];
   }
   return current;
@@ -2746,8 +2748,11 @@ function assetIssueConstraint(issue: z.ZodIssue, raw: unknown): string | null {
     return `max ${issue.maximum}${size === null ? "" : `, got ${size}`}`;
   if (issue.code === "too_small")
     return `min ${issue.minimum}${size === null ? "" : `, got ${size}`}`;
-  if (issue.code === "invalid_type") return `expected ${issue.expected}, got ${issue.received}`;
-  if (issue.code === "invalid_union_discriminator") return `expected ${issue.options.join("|")}`;
+  // zod 4 的公开 issue 不再有 v3 的 `issue.received`，实参类型改从原始值取；判别联合的错误码
+  // 也从 `invalid_union_discriminator` 并入带 `options` 的 `invalid_union`。
+  if (issue.code === "invalid_type") return `expected ${issue.expected}, got ${typeof value}`;
+  if (issue.code === "invalid_union" && "options" in issue && issue.options)
+    return `expected ${issue.options.join("|")}`;
   return null;
 }
 
@@ -2758,7 +2763,7 @@ function assetIssueConstraint(issue: z.ZodIssue, raw: unknown): string | null {
  * 客户端 `diagnosticCodeText.ts` 按 `路径(约束)` 逗号分隔的格式解析，改格式要同步改它。
  */
 function parseAssetRowOrThrowCoded<T>(
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  schema: z.ZodType<T, unknown>,
   raw: unknown,
   diagnostics: AssetExtractionWorkerDiagnostics,
 ): T {

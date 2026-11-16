@@ -40,7 +40,7 @@ const ResolveDecisionBody = z
   .object({
     decisionId: z.string().min(1).max(128),
     resolution: z.enum(["approved", "revised", "cancelled"]),
-    payload: z.record(z.unknown()).default({}),
+    payload: z.record(z.string(), z.unknown()).prefault({}),
     answeredBy: z.string().min(1).max(200),
     displayedSnapshotHash: z.string().min(1).max(256),
   })

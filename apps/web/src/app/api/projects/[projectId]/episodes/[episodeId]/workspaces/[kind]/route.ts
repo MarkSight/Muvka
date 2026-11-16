@@ -67,7 +67,7 @@ export async function GET(_req: Request, ctx: Params) {
  */
 const PutBody = z.object({
   content: z.string(),
-  structured: z.record(z.unknown()).optional(),
+  structured: z.record(z.string(), z.unknown()).optional(),
   note: z.string().default(""),
   expectedVersion: z.number().int().nonnegative().optional(),
 });

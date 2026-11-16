@@ -242,7 +242,7 @@ export const RunEventSchema = z
     /** 载荷结构的版本号；回放方按它解释 `payload`，未标注时按 1。 */
     payloadSchemaVersion: PositiveIntSchema.default(1),
     /** JSON 安全的事件正文，只放事实，不放密钥或完整模型输出。 */
-    payload: z.record(z.unknown()).default({}),
+    payload: z.record(z.string(), z.unknown()).prefault({}),
     actor: z.string().min(1).max(200).nullable().default(null),
     /** Outbox 去重键，标识产生此事件的命令意图；null 表示没有关联请求。 */
     requestId: z.string().min(1).max(200).nullable().default(null),
@@ -269,7 +269,7 @@ export const DecisionAnswerSchema = z
   .object({
     /** approved、revised 或 cancelled；新回答追加，旧回答保留。 */
     resolution: z.enum(["approved", "revised", "cancelled"]),
-    payload: z.record(z.unknown()).default({}),
+    payload: z.record(z.string(), z.unknown()).prefault({}),
     /** 由服务端认证的用户；模型不能自行指定此值。 */
     answeredBy: z.string().min(1).max(200),
     answeredAtMs: NonNegativeIntSchema,

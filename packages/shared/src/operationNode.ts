@@ -119,7 +119,7 @@ export const OperationNodeSchema = z
     /** 为 `true` 时，该 kind 只能出现在旧流程上下文。 */
     legacyOnly: z.boolean().default(false),
     /** 存在时，只有运行上下文匹配此条件才激活节点。 */
-    when: z.record(z.unknown()).nullable().default(null),
+    when: z.record(z.string(), z.unknown()).nullable().default(null),
     /** 达到此尝试次数后，运行状态转为耗尽。 */
     maxAttempts: z.number().int().positive().default(3),
   })
@@ -147,7 +147,7 @@ export const CapabilityVariantSchema = z
     executorRef: z.string().min(1).max(200),
     executorKind: ExecutorKindSchema,
     /** 此变体参数的 Zod schema 描述。 */
-    parameterSchema: z.record(z.unknown()).default({}),
+    parameterSchema: z.record(z.string(), z.unknown()).prefault({}),
     /** 执行前必须提供的输入端口 ID。 */
     requiredInputPorts: z.array(PlanIdSchema).default([]),
     /** 此变体会产出的输出端口 ID。 */
@@ -177,7 +177,7 @@ export const DeploymentBindingSchema = z
     deploymentVersion: z.string().min(1).max(128),
     serviceFamily: z.string().min(1).max(80),
     /** 部署时环境能力的快照，避免后续环境变化覆盖当时事实。 */
-    capabilitySnapshot: z.record(z.unknown()).default({}),
+    capabilitySnapshot: z.record(z.string(), z.unknown()).prefault({}),
     /** 标明该部署能否按原环境复现。 */
     reproducibility: z.enum(["exact", "partial", "unknown"]).default("unknown"),
     revision: z.number().int().nonnegative().default(0),
@@ -226,7 +226,7 @@ export const OperationRevisionSchema = z
       .max(200)
       .default([]),
     promptRevisionId: PlanIdSchema.nullable().default(null),
-    params: z.record(z.unknown()).default({}),
+    params: z.record(z.string(), z.unknown()).prefault({}),
     state: z.enum(["draft", "valid", "stale", "archived"]).default("draft"),
   })
   .strict();
@@ -249,7 +249,7 @@ export const WorkflowDefinitionRevisionSchema = z
         hardCapMinor: z.number().int().nonnegative().nullable().default(null),
         currency: z.string().min(3).max(8).default("USD"),
       })
-      .default({}),
+      .prefault({}),
   })
   .strict();
 /** 一个可版本化的工作流定义及其预算和默认绑定。 */
@@ -287,7 +287,7 @@ export const ExecutionAttemptSchema = z
       "failed",
       "exhausted",
     ]),
-    frozenInput: z.record(z.unknown()).default({}),
+    frozenInput: z.record(z.string(), z.unknown()).prefault({}),
     outputRefs: z.array(PlanIdSchema).max(200).default([]),
     errorCode: z.string().max(80).nullable().default(null),
     errorMessage: z.string().max(2000).nullable().default(null),
@@ -304,7 +304,7 @@ export const PreparedInvocationSchema = z
     attemptId: PlanIdSchema,
     fingerprint: z.string().min(1).max(256),
     semanticRevisionHash: z.string().min(1).max(256),
-    modelBindingSnapshot: z.record(z.unknown()).default({}),
+    modelBindingSnapshot: z.record(z.string(), z.unknown()).prefault({}),
     materialSnapshot: z
       .array(
         z.object({
@@ -314,11 +314,11 @@ export const PreparedInvocationSchema = z
         }),
       )
       .default([]),
-    promptPayload: z.record(z.unknown()).default({}),
-    params: z.record(z.unknown()).default({}),
-    nodeSnapshot: z.record(z.unknown()).default({}),
-    targetSnapshot: z.record(z.unknown()).default({}),
-    materialRefs: z.array(z.record(z.unknown())).default([]),
+    promptPayload: z.record(z.string(), z.unknown()).prefault({}),
+    params: z.record(z.string(), z.unknown()).prefault({}),
+    nodeSnapshot: z.record(z.string(), z.unknown()).prefault({}),
+    targetSnapshot: z.record(z.string(), z.unknown()).prefault({}),
+    materialRefs: z.array(z.record(z.string(), z.unknown())).default([]),
     contentLocale: z.string().nullable().default(null),
     schemaVersion: z.number().int().positive().default(1),
     createdAtMs: z.number().int().nonnegative(),

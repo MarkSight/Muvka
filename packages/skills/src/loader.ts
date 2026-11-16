@@ -123,7 +123,7 @@ const FrontmatterSchema = z.object({
   license: z.string().min(1).optional(),
   compatibility: z.string().min(1).max(500).optional(),
   /** 官方扩展元数据。 */
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   muvka: MuvkaSkillSchema,
   /** 允许调用的工具，只是权限清单，不得推导成完成条件。 */
   "allowed-tools": StringListSchema.optional(),

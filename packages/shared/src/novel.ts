@@ -22,7 +22,7 @@ export const NovelSchema = z.object({
   mode: z.string().default("import"),
   idea: z.string().default(""),
   styleId: z.string().default(""),
-  setup: z.record(z.unknown()).default({}),
+  setup: z.record(z.string(), z.unknown()).prefault({}),
   status: z.string().default("draft"),
   createdAt: z.number(),
 });
@@ -38,7 +38,7 @@ export const NovelSetupSchema = z
     extra: z.string().optional(),
     projectPrefillVersion: z.literal(NOVEL_PROJECT_PREFILL_VERSION).optional(),
   })
-  .default({});
+  .prefault({});
 /** 可选约束字数、章节数、语气及额外写作要求的生成设定。 */
 export type NovelSetup = z.infer<typeof NovelSetupSchema>;
 
@@ -97,7 +97,7 @@ export const ChapterOutlineSchema = z.array(ChapterOutlineItemSchema).min(1);
 /** 一章完成后写回长期记忆的增量，空集合表示本章没有对应变化。 */
 export const ChapterMemoryDeltaSchema = z.object({
   summary: z.string().default(""),
-  characters: z.record(z.string()).default({}),
+  characters: z.record(z.string(), z.string()).prefault({}),
   openThreads: z.array(z.string()).default([]),
   resolvedThreads: z.array(z.string()).default([]),
   foreshadow: z.array(z.string()).default([]),

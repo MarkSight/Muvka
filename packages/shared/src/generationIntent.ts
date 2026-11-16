@@ -37,13 +37,13 @@ type StyleTarget = z.infer<typeof StyleTargetSchema>;
 const IntentRequestSchema = z
   .object({
     /** 每种素材角色允许实际使用的数量上限。 */
-    maxByRole: z.record(z.number().int().nonnegative()).default({}),
+    maxByRole: z.record(z.string(), z.number().int().nonnegative()).prefault({}),
     /** 用户是否需要人声。 */
     wantsVoice: z.boolean().default(false),
     /** 用户或方案是否要求模型原生生成音频。 */
     wantsNativeAudio: z.boolean().default(false),
   })
-  .default({});
+  .prefault({});
 /** 用户对素材数量和音频行为的约束。 */
 type IntentRequest = z.infer<typeof IntentRequestSchema>;
 
@@ -102,7 +102,7 @@ export const GenerationCandidateSchema = z.object({
   /** 选择器展示名称，不暴露 provider 请求载荷细节。 */
   displayName: z.string().default(""),
   input: InputContractSchema,
-  output: OutputContractSchema.default({}),
+  output: OutputContractSchema.prefault({}),
   styles: z.array(StyleCapabilitySchema).default([]),
   /** 用户固定的目标在排序时优先考虑。 */
   pinned: z.boolean().default(false),

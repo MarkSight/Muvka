@@ -36,7 +36,7 @@ type NativeAvMode = (typeof NATIVE_AV_MODES)[number];
 /** PUT body：所有字段可选，只覆盖传了的字段；`nativeAvModes` 的取值与能力校验见 {@link PUT}。 */
 const PutBody = z.object({
   enabled: z.boolean().optional(),
-  inputValues: z.record(z.string()).optional(),
+  inputValues: z.record(z.string(), z.string()).optional(),
   clearKeys: z.array(z.string()).optional(),
   enabledModels: z.array(z.string()).optional(),
   /** 并发池覆盖值；null 表示清掉覆盖，回落到 provider 定义里的默认值。 */

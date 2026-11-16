@@ -125,11 +125,6 @@
         "license": "MIT",
         "reason": "既有运行时依赖（基线登记）",
         "design": "基线 2026-11-05"
-      },
-      "zod-to-json-schema": {
-        "license": "ISC",
-        "reason": "既有运行时依赖（基线登记）",
-        "design": "基线 2026-11-05"
       }
     },
     "packages/db": {
