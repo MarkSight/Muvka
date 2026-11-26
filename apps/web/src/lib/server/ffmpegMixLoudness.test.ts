@@ -12,15 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildCompositeFfmpegArgs } from "./ffmpeg";
-
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { hasVideoTools } from "./mediaToolAvailability";
 
 const dir = mkdtempSync(join(tmpdir(), "mix-loudness-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -49,7 +41,7 @@ function parseEbur128(log: string): { lufs: number; truePeak: number } {
   return { lufs: Number(lufs), truePeak: Number(peak) };
 }
 
-describe.skipIf(!hasFfmpeg())("三层混音实测响度与真峰值（真实 ffmpeg）", () => {
+describe.skipIf(!hasVideoTools())("三层混音实测响度与真峰值（真实 ffmpeg）", () => {
   it("人声 + 环境 + 配乐混音后：约 -14 LUFS，真峰值不超过 -1.5 dBTP", () => {
     const segment = join(dir, "seg.mp4");
     const dialogue = join(dir, "dlg.wav");

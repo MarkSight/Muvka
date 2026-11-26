@@ -54,8 +54,8 @@ describe("regression: game_video legacy compatibility skill baseline drift（202
       videoCourse: "6f6acd54eb2470ab5a89485250f9301c13b7c6e626b2c0d50b74b474236f3c30",
       adSeries: "f61daaa029e5e5217cc05bb3e659b0195a704dd7d6ef916b0e6bdf259974a86f",
       frozenPrompt: "7d1b91a4d216bde7e09bc06eac9a41f72435b6e9fc2bf287f340fdb609135090",
-      skillCount: 78,
-      skillIndexCount: 27,
+      skillCount: 99,
+      skillIndexCount: 42,
       aspectRatio: null,
       resolution: null,
     });

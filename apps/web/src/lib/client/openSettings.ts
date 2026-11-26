@@ -12,6 +12,7 @@
 /** 全仓设置弹窗支持的全部合法页签分区（D-1401 唯一事实源）。 */
 export const SETTINGS_SECTIONS = [
   "general",
+  "automation",
   "project",
   "persona",
   "memory",

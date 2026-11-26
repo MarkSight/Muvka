@@ -498,6 +498,25 @@ describe("F-140 任务页失败原因白话（真实失败原因原文）", () =
     expect(context.toLowerCase()).toContain("long");
   });
 
+  it("provider_error 里只回「上下文超长」的 400 也给输入超长白话（2026-11 历史失败行）", () => {
+    // 真实失败行：网关只回一句 Input is too long，服务端当时没认出容量错误，落成了 provider_error。
+    const reason =
+      "[provider_error] [code=context_length_exceeded] Input is too long: the request exceeds the model's token context limit. Compact the conversation and retry. If compaction also exceeds the limit, shorten the history or start a new session.; will not retry (0/0); next action: stop";
+    for (const locale of LOCALES) {
+      const t = DICTIONARIES[locale];
+      const text = diagnosticReasonText(reason, t, { locale });
+      const generic = diagnosticCodeText("provider_error", t);
+      expect(text, locale).not.toBe(generic);
+      expect(text, locale).not.toBe(t.mediaGenerationFailed);
+      expect(text, locale).not.toContain("context_length_exceeded");
+      expect(text, locale).not.toContain("will not retry");
+    }
+    // 白话要指向「缩短输入 / 换更长上下文的模型」，而不是「稍后再试或换一个模型」。
+    expect(diagnosticReasonText(reason, DICTIONARIES.en, { locale: "en" }).toLowerCase()).toMatch(
+      /shorten|longer context/,
+    );
+  });
+
   it("provider_error 细分：模型名不在连接上时给可行动白话，而不是「稍后再试」（2026-10-09）", () => {
     // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
     const reason = REAL[6]?.reason ?? "";
@@ -672,6 +691,21 @@ describe("LLM 执行失败码白话（2026-10-11）", () => {
     expect(diagnosticReasonText(CAPACITY, t, { locale })).not.toBe(
       diagnosticReasonText(WINDOW_FULL, t, { locale }),
     );
+  });
+
+  const UNCOUNTED =
+    "[deterministic_input_error] The provider rejected this request because it exceeds the model's token context limit, and reported no window or input count. Reducing the output budget cannot fix this, so it was not retried again (0/3 recoveries used) and nothing was saved. Set a smaller per-call output limit for this model in Settings → Model Connections, or shorten the source before generating again.";
+
+  it.each(LOCALES)("%s：不报数字的容量拒绝给「超出模型一次能读的长度」而非留花括号", (locale) => {
+    const t = DICTIONARIES[locale];
+    const text = diagnosticReasonText(UNCOUNTED, t, { locale });
+    expect(text, locale).not.toBe(t.mediaGenerationFailed);
+    expect(text, locale).not.toContain("deterministic_input_error");
+    expect(text, locale).not.toContain("recoveries used");
+    // 没有数字可填，文案里不能留下未替换的占位符。
+    expect(text, locale).not.toMatch(/\{(?:input|window)\}/);
+    // 与「带数字的容量拒绝」不是同一句：后者要报具体窗口。
+    expect(text, locale).not.toBe(diagnosticReasonText(CAPACITY, t, { locale }));
   });
 
   it.each(LOCALES)("%s：预算耗尽给「这次生成用完了额度」的白话", (locale) => {

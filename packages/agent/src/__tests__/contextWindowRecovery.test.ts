@@ -402,4 +402,28 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     await test.invoke();
     expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768]);
   });
+  // 2026-11 线上真实形态：网关只回一句「Input is too long」，不报窗口也不报输入计数。
+  // 旧逻辑认不出来，落成不可重试的 provider_error；现在必须落成容量失败，且不重放。
+  it.each<Mode>(["call", "stream"])("%s：不报数字的容量拒绝直接落成容量失败", async (mode) => {
+    const gatewayMessage =
+      "[code=context_length_exceeded] Input is too long: the request exceeds the model's token context limit. Compact the conversation and retry. If compaction also exceeds the limit, shorten the history or start a new session.";
+    const test = fixture(mode, () => {
+      throw rejection(gatewayMessage);
+    });
+    const failure = (await test.invoke().catch((thrown: unknown) => thrown)) as {
+      code?: string;
+      message?: string;
+      retry?: unknown;
+      cause?: unknown;
+    };
+    expect(failure).toMatchObject({
+      code: "deterministic_input_error",
+      retry: { retry: false, maxRetries: 0, nextAction: "split_input" },
+    });
+    expect(failure.message).toContain("reported no window or input count");
+    expect(failure.message).toContain("smaller per-call output limit");
+    // 降档与重试都不改变输入，一次就止损。
+    expect(test.calls).toHaveLength(1);
+    expect(failure.cause).toBeInstanceOf(APICallError);
+  });
 });

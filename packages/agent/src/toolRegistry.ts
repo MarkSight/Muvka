@@ -608,7 +608,7 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "read_project_state",
       description:
-        "Read structured project state (script episodes, planning workspaces, events, assets, storyboards, tracks, memory…). Production state (episode_production_workspace, storyboards, video_tracks) is scoped to one script episode — pass { scriptEpisodeId } in query. Growing lists (chapter_events, chapters) return one page as { items, total, nextOffset }: keep reading with query.offset = nextOffset until nextOffset is absent. Use this instead of asking the user to paste content.",
+        "Read structured project state (script episodes, planning workspaces, events, assets, storyboards, tracks, memory…). Production state (episode_production_workspace, storyboards, video_tracks) is scoped to one script episode — pass { scriptEpisodeId } in query. Growing lists (chapter_events, chapters) return one page as { items, total, nextOffset }: keep reading with query.offset = nextOffset until nextOffset is absent. A skeleton script_workspace returns its document plus a stepCatalog of its generation checkpoints; read one checkpoint's text with query { kind: 'skeleton', stepKey, offset, limit }. Use this instead of asking the user to paste content.",
       parameters: z.object({
         kind: StateKind,
         query: z

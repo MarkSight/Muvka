@@ -3,9 +3,9 @@
 /**
  * 统一设置入口：一个弹窗加左侧页签导航。
  *
- * 页签归属：项目绑定的设置（项目、角色与风格、记忆、用量）只在有 `projectId` 时出现；「API 连接」与
- * 「账户」对所有登录用户可见；系统级页签（模型服务、场景、技能路由、存储）与商务页签对非管理员整个
- * 不渲染（接口也会 403）。所选页签在当前上下文不可用时回落到「API 连接」，不会留下空白页。
+ * 页签归属：项目绑定的设置（项目、角色与风格、记忆、用量）只在有 `projectId` 时出现；「自动化」、
+ * 「API 连接」与「账户」对所有登录用户可见；系统级页签（模型服务、场景、技能路由、存储）与商务页签对非
+ * 管理员整个不渲染（接口也会 403）。所选页签在当前上下文不可用时回落到「API 连接」，不会留下空白页。
  * 数据来源：各页签自己取数，本组件只持有身份与当前页签；模型选择只有一个全局事实来源（模型服务页签），
  * 这里不重复实现。
  * 无障碍边界：弹窗是原生 `<dialog>`，`useModalDialog` 是它的生命周期 owner——`showModal`/`close` 只由
@@ -50,9 +50,11 @@ import {
   Settings2,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AutomationSection } from "./AutomationSection";
 import { ClassifiedConnections } from "./ClassifiedConnections";
 import { AccountSection, CommerceSection } from "./CommerceSection";
 import { GeneralSection } from "./GeneralSection";
@@ -118,6 +120,7 @@ export function SettingsModal({
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
     // 顺序即导航顺序；项目绑定项与管理员项按上下文整段拼进来。
     { id: "general", label: t.generalSection, icon: Settings2 },
+    { id: "automation", label: t.automationSection, icon: Zap },
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     ...(projectId ? [{ id: "persona" as const, label: t.personaSection, icon: Palette }] : []),
     ...(projectId ? [{ id: "memory" as const, label: t.memorySection, icon: Brain }] : []),
@@ -193,6 +196,7 @@ export function SettingsModal({
             <X size={22} />
           </button>
           {activeSection === "general" && <GeneralSection serverNetwork={canManageServerNetwork} />}
+          {activeSection === "automation" && <AutomationSection />}
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
           {activeSection === "persona" && projectId && <PersonaSection projectId={projectId} />}
           {activeSection === "memory" && projectId && <MemorySection projectId={projectId} />}

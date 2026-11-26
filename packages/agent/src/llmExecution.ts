@@ -207,6 +207,8 @@ export function providerErrorStatus(error: unknown): number | undefined {
  * 5xx、429）按瞬时故障继续重试。
  */
 export function providerErrorAllowsRetry(error: unknown): boolean {
+  // 容量拒绝是 400，但它是「这份输入放不进这个模型」，不是瞬时故障；重试只会重复被拒。
+  if (isContextWindowRejection(error)) return false;
   const status = providerErrorStatus(error);
   if (status === undefined) return true;
   // 4xx 之外（3xx/5xx、以及非 HTTP 数字）按瞬时故障处理。
@@ -216,6 +218,23 @@ export function providerErrorAllowsRetry(error: unknown): boolean {
 
 /** 4xx 里仍值得重试的例外：请求超时、并发冲突、过早重试、限流。 */
 const PROVIDER_RETRYABLE_4XX = new Set([408, 409, 425, 429]);
+
+/**
+ * 不报数字的容量拒绝文案。
+ *
+ * 有的网关只给一句「超上下文了」，既不带窗口也不带输入计数（实测火山连接上的
+ * `deepseek-v4-flash` 回 `[code=context_length_exceeded] Input is too long: the request exceeds
+ * the model's token context limit…`）。这类拒绝同样只能换输入，不能靠降输出预算或重试解决，
+ * 所以要和带数字的 `maximum context length` 一样被认出来。
+ */
+const CONTEXT_WINDOW_REJECTION =
+  /context[ _-]?length[ _-]?exceeded|maximum context length|context window (?:is )?(?:too small|exceeded|exhausted)|exceeds? (?:the )?model'?s? (?:maximum )?(?:token )?context (?:limit|length|window)|input is too long|prompt is too long|(?:request|input|prompt) (?:is )?too long for (?:this|the selected) model|token (?:context )?limit exceeded/i;
+
+/** 是不是「这份输入放不进这个模型」的容量拒绝；只看文案，不看状态码。 */
+export function isContextWindowRejection(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return message.length > 0 && CONTEXT_WINDOW_REJECTION.test(message);
+}
 
 /** 执行错误：`code` 供审计与重试分类；不显式传 `retry` 时按 `retryDecision(code)` 取默认建议。 */
 export class LlmExecutionError extends Error {

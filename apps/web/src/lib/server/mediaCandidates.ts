@@ -30,15 +30,19 @@ import {
   videoTrackReferences,
 } from "@muvka/db";
 import {
+  AUTOMATION_ACTOR_ID,
   type MediaDerivationKind,
   type MediaDerivationParams,
   MediaDerivationParamsSchema,
   type MediaDerivationSourceRole,
+  automationReason,
   canonicalJsonStringify,
   newId,
   now,
+  policyAllowsCandidateAdoption,
 } from "@muvka/shared";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { readAutomationPolicy } from "./automationPolicyStore";
 import {
   CONTINUITY_QUALITY_EVIDENCE_VERSION,
   type ContinuityQualityEvaluation,
@@ -1507,6 +1511,170 @@ export async function assessGeneratedCandidateContinuity(
     ...facts,
   });
   return { evaluation, gate, selectable: gateAllowsSelection(gate), persisted: true };
+}
+
+// ── 策略驱动的自动采用（自动生产模式） ────────────────────────────────────────
+
+/** 自动采用没有发生时的稳定原因；所有失败都只降级，不抛错、不改写候选现状。 */
+export type AutoCandidateAdoptionSkipReason =
+  | "policy_not_automated"
+  | "gate_not_adoptable"
+  | "decision_not_recorded"
+  | "selection_refused"
+  | "internal_error";
+
+/**
+ * 一次策略驱动的自动采用结果。
+ *
+ * 图片：`adopted` 表示门已自动批准且候选已选中；视频：`adopted` 只表示门已自动批准，
+ * 把批准投影到轨的 `selectedCandidateId` 仍由调用方（worker 的 `updateTrack`）完成。
+ */
+export interface AutoCandidateAdoptionResult {
+  /** 是否完成了自动采用（视频只到「批准」为止，选中由调用方写轨）。 */
+  adopted: boolean;
+  /** 没有自动采用时的稳定原因；`adopted` 为真时为 null。 */
+  reason: AutoCandidateAdoptionSkipReason | null;
+  /** 自动决定后的门证据；拿不到时为 null。 */
+  gate: MediaCandidateGateEvidence | null;
+}
+
+/** 自动采用 helper 的入参：候选身份 + 评估返回的门证据。 */
+export interface AutoAdoptCandidateInput {
+  /** 归属项目；也是隔离边界。 */
+  projectId: string;
+  /** 刚生成、刚评估完的候选 id。 */
+  candidateId: string;
+  /** `assessGeneratedCandidateContinuity` 返回的门证据；null = 没评估过，不自动采用。 */
+  gate: MediaCandidateGateEvidence | null;
+}
+
+/** 自动门决定写进证据的统一理由；执行者身份另由 `reviewerId` 标记。 */
+const CANDIDATE_ADOPTION_AUTOMATION_REASON = automationReason("candidate_adoption");
+
+/**
+ * 自动采用一条刚生成的图片 / 音频候选（自动生产模式）。
+ *
+ * 只在评估结果 `selectable` 为假时由生成 worker 调用：策略允许且门没有硬失败 / 过期时，
+ * 先以 {@link AUTOMATION_ACTOR_ID} 记一条人工门批准（复用当前门运行，或按当前指纹新建），
+ * 再走 `selectMediaCandidate` 的常规选中路径。任一步失败都静默降级：不改变已经成功的生成，
+ * 也不改变当前选中。
+ * 不伪造门运行：候选没有冻结快照 / 算不出字节指纹时 `recordMediaCandidateGateDecision` 报
+ * `candidate_not_decidable`，这里直接跳过（保持未选中）。
+ * review 模式下策略判据先返回 false，函数不写任何表。
+ */
+export function autoAdoptMediaCandidate(
+  db: MuvkaDb,
+  input: AutoAdoptCandidateInput,
+): AutoCandidateAdoptionResult {
+  try {
+    return adoptMediaCandidateIfAutomated(db, input);
+  } catch {
+    // 自动采用是生成后的增强步骤，任何意外都不能让已经成功的生成失败。
+    return { adopted: false, reason: "internal_error", gate: input.gate };
+  }
+}
+
+/** {@link autoAdoptMediaCandidate} 的实现体；抛错由外层折成降级结果。 */
+function adoptMediaCandidateIfAutomated(
+  db: MuvkaDb,
+  input: AutoAdoptCandidateInput,
+): AutoCandidateAdoptionResult {
+  const gate = input.gate;
+  if (!gate || gate.status === "fail" || gate.stale)
+    return { adopted: false, reason: "gate_not_adoptable", gate };
+  if (!policyAllowsCandidateAdoption(readAutomationPolicy(db), gate))
+    return { adopted: false, reason: "policy_not_automated", gate };
+  const decision = recordMediaCandidateGateDecision(db, {
+    projectId: input.projectId,
+    candidateId: input.candidateId,
+    decision: "approve",
+    reviewerId: AUTOMATION_ACTOR_ID,
+    reason: CANDIDATE_ADOPTION_AUTOMATION_REASON,
+  });
+  if ("error" in decision)
+    return { adopted: false, reason: "decision_not_recorded", gate: decision.gate ?? gate };
+  const selected = selectMediaCandidate(db, {
+    projectId: input.projectId,
+    candidateId: input.candidateId,
+  });
+  if ("error" in selected)
+    return { adopted: false, reason: "selection_refused", gate: selected.gate ?? decision.gate };
+  return { adopted: true, reason: null, gate: selected.gate };
+}
+
+/**
+ * 自动批准一条刚生成的视频候选的门（自动生产模式）。
+ *
+ * 与图片路径同一判据：策略允许且门没有硬失败 / 过期时，用 `createOrReuseDeliveryGateRun` +
+ * `recordManualDeliveryGateDecision` 记一条 `reviewerId` 为 {@link AUTOMATION_ACTOR_ID} 的批准；
+ * 之后调用方再用现有的 `updateTrack({ source: "task" })` 把候选设为轨的选中项——与门通过分支
+ * 同一条路径，本函数不写轨。失败静默降级；候选没有冻结快照 / 算不出指纹
+ * （`expectedFingerprint` 为空）时不新建门运行，保持未选中。
+ * 命令 owner 只接受 `actor: "user"` 的人工决定，因此这里用该 actor 调用；自动化身份由证据里的
+ * `reviewerId` 留痕，与真人审核者可区分。
+ * review 模式下策略判据先返回 false，函数不写任何表。
+ */
+export function autoAdoptVideoCandidateGate(
+  db: MuvkaDb,
+  input: AutoAdoptCandidateInput,
+): AutoCandidateAdoptionResult {
+  try {
+    return adoptVideoCandidateGateIfAutomated(db, input);
+  } catch {
+    // 同图片路径：自动采用失败不得影响已经完成的生成。
+    return { adopted: false, reason: "internal_error", gate: input.gate };
+  }
+}
+
+/** {@link autoAdoptVideoCandidateGate} 的实现体；抛错由外层折成降级结果。 */
+function adoptVideoCandidateGateIfAutomated(
+  db: MuvkaDb,
+  input: AutoAdoptCandidateInput,
+): AutoCandidateAdoptionResult {
+  const gate = input.gate;
+  if (!gate || gate.status === "fail" || gate.stale)
+    return { adopted: false, reason: "gate_not_adoptable", gate };
+  if (!policyAllowsCandidateAdoption(readAutomationPolicy(db), gate))
+    return { adopted: false, reason: "policy_not_automated", gate };
+  // 绑不到当前字节/快照指纹就没有可批准的门运行，宁可不采用也不伪造一条。
+  if (!gate.expectedFingerprint) return { adopted: false, reason: "gate_not_adoptable", gate };
+  const context = {
+    projectId: input.projectId,
+    actor: "user" as const,
+    source: "api" as const,
+    operationId: `auto-adopt:${input.candidateId}`,
+  };
+  let gateRunId = gate.runId;
+  if (!gateRunId) {
+    const created = createOrReuseDeliveryGateRun(db, context, {
+      candidateKind: "video_candidate",
+      candidateId: input.candidateId,
+      policyVersion: gate.policyVersion,
+      sourceFingerprint: gate.expectedFingerprint,
+    });
+    if (!created.ok) return { adopted: false, reason: "decision_not_recorded", gate };
+    gateRunId = created.value.id;
+  }
+  const decided = recordManualDeliveryGateDecision(db, context, gateRunId, {
+    decision: "approve",
+    reviewerId: AUTOMATION_ACTOR_ID,
+    reason: CANDIDATE_ADOPTION_AUTOMATION_REASON,
+  });
+  if (!decided.ok) return { adopted: false, reason: "decision_not_recorded", gate };
+  const facts = readGateRowFacts(db, {
+    projectId: input.projectId,
+    candidateKind: "video_candidate",
+    candidateId: input.candidateId,
+  });
+  const after = facts
+    ? resolveMediaCandidateGateEvidence(db, {
+        projectId: input.projectId,
+        candidateKind: "video_candidate",
+        candidateId: input.candidateId,
+        ...facts,
+      })
+    : gate;
+  return { adopted: true, reason: null, gate: after };
 }
 
 /**

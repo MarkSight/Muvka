@@ -625,23 +625,46 @@ const defaultRunCommand: FfmpegCommandRunner = async (command, args, options) =>
 
 let cachedProbe: Promise<FfmpegStatus> | null = null;
 
+/** 把执行结果的两个流拼成一段文本；非对象结果按空串处理。 */
+function outputOf(result: FfmpegCommandResult | unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const { stdout, stderr } = result as FfmpegCommandResult;
+  return `${String(stdout ?? "")}\n${String(stderr ?? "")}`;
+}
+
 /** 从 `-version` 输出里提版本号；两种流都扫，取不到就返回 `unknown`。 */
 function versionFrom(result: FfmpegCommandResult | unknown): string {
-  const output =
-    result && typeof result === "object"
-      ? `${String((result as FfmpegCommandResult).stdout ?? "")}\n${String((result as FfmpegCommandResult).stderr ?? "")}`
-      : "";
-  return output.match(/\bversion\s+([^\s]+)/i)?.[1] ?? "unknown";
+  return outputOf(result).match(/\bversion\s+([^\s]+)/i)?.[1] ?? "unknown";
 }
 
 /**
  * 探测结果一次调用同时验 ffmpeg 与 ffprobe：只验一个会让后面用另一个时报出无关错误。
  * 任一步失败都记 `ffmpeg_not_found`，且不重试。
+ *
+ * 真实系统二进制还要验两项**能力**：交付链路固定用 `-f lavfi` 造测试源、`-c:v libx264`
+ * 编码，而部分裁剪构建（如 Krita 自带的 ffmpeg）编译时去掉了 lavfi 输入与 libx264，
+ * `-version` 照样成功，却在第一次真正合成时才炸，所以宁可在这里判为不可用。
+ *
+ * `checkCapabilities` 只对真实执行器为真。注入 `runCommand` 的调用方（测试）已经用假
+ * runner 代表「工具可用」，再要求它实现 `-formats`/`-encoders` 只会把无关细节塞进业务测试。
  */
-async function probe(runCommand: FfmpegCommandRunner): Promise<FfmpegStatus> {
+async function probe(
+  runCommand: FfmpegCommandRunner,
+  checkCapabilities: boolean,
+): Promise<FfmpegStatus> {
   try {
     const ffmpeg = await runCommand("ffmpeg", ["-version"]);
     await runCommand("ffprobe", ["-version"]);
+    if (checkCapabilities) {
+      const formats = await runCommand("ffmpeg", ["-hide_banner", "-formats"]);
+      if (!/\blavfi\b/.test(outputOf(formats))) {
+        return { available: false, code: "ffmpeg_not_found" };
+      }
+      const encoders = await runCommand("ffmpeg", ["-hide_banner", "-encoders"]);
+      if (!/\blibx264\b/.test(outputOf(encoders))) {
+        return { available: false, code: "ffmpeg_not_found" };
+      }
+    }
     return { available: true, version: versionFrom(ffmpeg) };
   } catch {
     return { available: false, code: "ffmpeg_not_found" };
@@ -657,7 +680,10 @@ export function clearFfmpegProbeCache(): void {
 export function detectFfmpeg(
   options: { runCommand?: FfmpegCommandRunner } = {},
 ): Promise<FfmpegStatus> {
-  if (!cachedProbe) cachedProbe = probe(options.runCommand ?? defaultRunCommand);
+  if (!cachedProbe) {
+    const injected = options.runCommand;
+    cachedProbe = probe(injected ?? defaultRunCommand, injected === undefined);
+  }
   return cachedProbe;
 }
 

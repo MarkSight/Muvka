@@ -28,7 +28,7 @@ import {
   tool,
 } from "ai";
 import { createDsmlPreviewStream } from "./dsmlPreviewStream.js";
-import { LlmExecutionError } from "./llmExecution.js";
+import { LlmExecutionError, isContextWindowRejection } from "./llmExecution.js";
 import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
@@ -854,15 +854,28 @@ type ContextWindowDecision =
  * `recoveries` 是已经花掉的重试次数，写进文案让它与任务中心的 `will not retry (n/m)` 对得上；
  * 窗口与报告输入都来自 provider 原文，不改写成估算值。`windowFull` 说明这次请求连一个输出 token
  * 都没有空间，成因是输入本身。
+ *
+ * 有的 provider 只回一句「超上下文了」，不报任何数字（见 `isContextWindowRejection`）：
+ * 这时 `uncounted` 为真，文案改成不承诺具体窗口，但仍必须落成 `deterministic_input_error`——
+ * 否则它会退化成 `provider_error`，界面提示「换一个模型」，而真正要做的是把输入缩小。
  */
 function contextWindowFailure(
   error: unknown,
-  details: { window: number; reportedInput: number; recoveries: number; windowFull: boolean },
+  details: {
+    window?: number;
+    reportedInput?: number;
+    recoveries: number;
+    windowFull?: boolean;
+    uncounted?: boolean;
+  },
 ): never {
-  const { window, reportedInput, recoveries, windowFull } = details;
-  const cause = windowFull
-    ? `The request needs the whole ${window}-token context window for its input: the provider reports at least ${reportedInput} input tokens, leaving no room for output.`
-    : `The model rejected this request because the ${window}-token context window cannot hold it: the provider reports at least ${reportedInput} input tokens, and the requested output budget fills the rest.`;
+  const { recoveries } = details;
+  const cause =
+    details.uncounted || details.window === undefined || details.reportedInput === undefined
+      ? "The provider rejected this request because it exceeds the model's token context limit, and reported no window or input count."
+      : details.windowFull
+        ? `The request needs the whole ${details.window}-token context window for its input: the provider reports at least ${details.reportedInput} input tokens, leaving no room for output.`
+        : `The model rejected this request because the ${details.window}-token context window cannot hold it: the provider reports at least ${details.reportedInput} input tokens, and the requested output budget fills the rest.`;
   const failure = new LlmExecutionError(
     "deterministic_input_error",
     `${cause} Reducing the output budget cannot fix this, so it was not retried again (${recoveries}/${MAX_CONTEXT_WINDOW_RECOVERIES} recoveries used) and nothing was saved. Set a smaller per-call output limit for this model in Settings → Model Connections, or shorten the source before generating again.`,
@@ -1010,6 +1023,16 @@ async function runWithRequestRecovery<T>(
       if (!textProtocolFallback && input.tools.length > 0 && isMissingToolParserError(error)) {
         textProtocolFallback = true;
         continue;
+      }
+      // 不报数字的容量拒绝：降输出预算与重试都不会改变输入，直接落成容量失败。
+      // 放在最后，让带数字的、能降档恢复的路径先跑完，也避免抢走余额与协议回退的判定。
+      // 必须要求「原文里确实一个字面数字都没有」：带数字但计数不可用（0、越界、缺输入计数）
+      // 的拒绝归现有分类处理，不能借这条兜底改写它们。
+      if (
+        isContextWindowRejection(error) &&
+        !/\d/.test(error instanceof Error ? error.message : "")
+      ) {
+        contextWindowFailure(error, { recoveries: contextRecoveries, uncounted: true });
       }
       throw error;
     }

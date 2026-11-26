@@ -59,3 +59,4 @@ export * from "./documentImport.js";
 export * from "./referenceBreakdown.js";
 export * from "./outboundNetwork.js";
 export * from "./canvasNote.js";
+export * from "./automationPolicy.js";

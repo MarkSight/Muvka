@@ -9,6 +9,7 @@
 | [dev-rules/repo-map.md](dev-rules/repo-map.md) | A guided map of the code: where each kind of change belongs |
 | [product-rules/](product-rules/README.md) | Product principles and generation behavior |
 | [design-rules/](design-rules/README.md) | Visual, interaction and copy rules for the UI (`DESIGN.md`) |
+| [designs/](designs/) | Design records, including [autopilot and zero-confirmation generation](designs/2026-11-26-自动生产与零人工确认.md) |
 
 New here? Read the top-level [README](../README.md) first, then [CONTRIBUTING](../CONTRIBUTING.md).
 

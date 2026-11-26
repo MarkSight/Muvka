@@ -15,17 +15,8 @@ import {
   computeSeriesGainDb,
   seriesEpisodeOffsetsMs,
 } from "./ffmpeg";
+import { hasVideoTools } from "./mediaToolAvailability";
 import { parseEbur128Summary } from "./soundLibrary/soundMeasure";
-
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const dir = mkdtempSync(join(tmpdir(), "assembly-ffmpeg-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -99,7 +90,7 @@ function meanVolumeDb(file: string, start: number, length: number): number {
 const SIZE_W = 270;
 const SIZE_H = 480;
 
-describe.skipIf(!hasFfmpeg())("成片装配参数（真实 ffmpeg + ffprobe）", () => {
+describe.skipIf(!hasVideoTools())("成片装配参数（真实 ffmpeg + ffprobe）", () => {
   it("B-501 轨成片：768×1344 / 25 fps / 带 sine 音轨 → 画框精确、24 fps、SAR 1、无音轨", () => {
     const source = join(dir, "src.mp4");
     ffmpeg([

@@ -288,6 +288,13 @@ export interface ToolContext {
   sessionId: string;
   /** 本轮认证用户，由宿主注入；后台调用缺省，不能从工具参数推导。 */
   authenticatedActorId?: string;
+  /**
+   * 自动生产模式标志，由会话按 `SessionOptions.automationMode` 注入（默认 false）。
+   *
+   * 为 true 时工具不应向用户征求确认或选项，应改用推荐项 / 最合理默认值继续；主循环也不再
+   * 因 `request_user_feedback` 的结果暂停回合（见 `session.ts` 的自动模式改写）。
+   */
+  automationMode?: boolean;
   /** 注册表完成审批后填写的作者版本；工具参数不能指定。 */
   writeApprovalVersion?: string;
   approval?: ToolApprovalContext;

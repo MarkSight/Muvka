@@ -345,6 +345,29 @@ const en = {
   generating: "Generating…",
   empty: "Nothing here yet",
   loading: "Loading…",
+  // ── 自动生产策略 ──────────────────────────────────────────────────────────────
+
+  automationSection: "Automation",
+  automationAuto: "Automatic",
+  automationReview: "Review each step",
+  automationManual: "Manual",
+  automationAutoHint:
+    "In automatic mode, generated results move forward on their own. Results that fail a hard check still stop and wait for you.",
+  automationGateCandidateAdoption: "Adopt candidates",
+  automationGateCandidateAdoptionHint:
+    "Adopt generated images and videos unless the visual check fails.",
+  automationGateKeyframeApproval: "Approve keyframes",
+  automationGateKeyframeApprovalHint: "Approve a track's keyframes before its video is generated.",
+  automationGateContinuityAck: "Confirm continuity",
+  automationGateContinuityAckHint:
+    "Accept continuity warnings automatically; hard conflicts still stop generation.",
+  automationGateProductionDecision: "Production decisions",
+  automationGateProductionDecisionHint:
+    "Answer pending production decisions with the recommended default. Reserved for now: it takes effect once production decisions have a source.",
+  automationGateDeliveryReview: "Delivery review",
+  automationGateDeliveryReviewHint:
+    "Pass delivery review from measured media evidence when no human review exists.",
+  automationSaveFailed: "Failed to save automation settings",
   // `state_*` 的后缀是任务状态值：多数取自 `@muvka/shared` 的 `TaskState`；
   // `completed`、`completed_with_failures`、`stopping`、`stopped`、`blocked`、`waiting`、`approved`
   // 是批次与对账流程另外用的状态，只在这里补，`dictionaries.test.ts` 有专门用例盯这 7 个值三语齐全。
@@ -1165,6 +1188,8 @@ const en = {
     "This document cannot fit the selected model: it needs about {input} of the {window} the model can hold at once. Shorten the source, or lower this model's per-call output limit in Settings → Model Connections.",
   diagnosticCode_deterministic_input_error_window_full:
     "The source itself is larger than what the model can read in one request ({window}). Split the source or shorten it before generating.",
+  diagnosticCode_deterministic_input_error_uncounted:
+    "The request is longer than this model can read in one go. Shorten the source, or pick a model with a larger context window before generating.",
   diagnosticCode_budget_exhausted:
     "This generation used up its allowance before finishing. Try again later, or shorten the document and generate it in smaller pieces.",
   diagnosticCode_output_limit:
@@ -4845,6 +4870,26 @@ const zh: Dict = {
   generating: "生成中…",
   empty: "暂无内容",
   loading: "加载中…",
+  // ── 自动生产策略 ──────────────────────────────────────────────────────────────
+
+  automationSection: "自动化",
+  automationAuto: "自动",
+  automationReview: "逐项确认",
+  automationManual: "人工",
+  automationAutoHint:
+    "自动模式下，生成结果按下面的策略自己推进；硬校验不通过的结果仍会停下来等你处理。",
+  automationGateCandidateAdoption: "采用候选",
+  automationGateCandidateAdoptionHint: "视觉校验没有硬失败时，自动采用生成的图片与视频。",
+  automationGateKeyframeApproval: "批准关键帧",
+  automationGateKeyframeApprovalHint: "生成视频前自动批准该轨已采用的关键帧。",
+  automationGateContinuityAck: "连续性确认",
+  automationGateContinuityAckHint: "自动接受连续性告警；确定性冲突仍会阻断生成。",
+  automationGateProductionDecision: "生产决策",
+  automationGateProductionDecisionHint:
+    "用推荐默认值回答待决的生产事项。当前为预留项：待生产决策有产生来源后生效。",
+  automationGateDeliveryReview: "交付评审",
+  automationGateDeliveryReviewHint: "没有人工评审记录时，按媒体实测证据自动通过交付门。",
+  automationSaveFailed: "保存自动化设置失败",
   state_idle: "待处理",
   state_queued: "排队中",
   state_generating: "生成中",
@@ -5614,6 +5659,8 @@ const zh: Dict = {
     "这份文档放不进所选模型：它约需要 {input}，模型一次能容纳 {window}。请精简输入，或到 设置 → 模型连接 调低该模型的单次输出上限。",
   diagnosticCode_deterministic_input_error_window_full:
     "原文本身就超过模型一次能读入的容量（{window}），请拆分或精简原文后再生成。",
+  diagnosticCode_deterministic_input_error_uncounted:
+    "这次请求超出了该模型一次能读入的长度。请精简输入，或改选上下文更长的模型后再生成。",
   diagnosticCode_budget_exhausted:
     "这次生成在完成前用完了额度。请稍后重试，或把文档拆小、分次生成。",
   diagnosticCode_output_limit: "模型尚未完成就达到输出上限，请精简来源或分段生成后重试",
@@ -8680,6 +8727,30 @@ const ja: Dict = {
   generating: "生成中…",
   empty: "まだ何もありません",
   loading: "読み込み中…",
+  // ── 自動生産ポリシー ──────────────────────────────────────────────────────────
+
+  automationSection: "自動化",
+  automationAuto: "自動",
+  automationReview: "項目ごとに確認",
+  automationManual: "手動",
+  automationAutoHint:
+    "自動モードでは生成結果が下のポリシーに沿って自動で進みます。ハードチェックに失敗した結果は停止して確認を待ちます。",
+  automationGateCandidateAdoption: "候補の採用",
+  automationGateCandidateAdoptionHint:
+    "ビジュアルチェックが致命的な失敗でなければ、生成した画像と動画を自動で採用します。",
+  automationGateKeyframeApproval: "キーフレームの承認",
+  automationGateKeyframeApprovalHint:
+    "動画を生成する前に、そのトラックで採用済みのキーフレームを自動で承認します。",
+  automationGateContinuityAck: "連続性の確認",
+  automationGateContinuityAckHint:
+    "連続性の警告は自動で承認します。明確な競合は引き続き生成を停止します。",
+  automationGateProductionDecision: "制作上の判断",
+  automationGateProductionDecisionHint:
+    "保留中の制作判断には推奨の既定値で回答します。現在は予約項目で、制作判断の発生源が接続されてから有効になります。",
+  automationGateDeliveryReview: "納品レビュー",
+  automationGateDeliveryReviewHint:
+    "人的レビューの記録がない場合は、計測したメディアの証拠で納品ゲートを自動通過します。",
+  automationSaveFailed: "自動化設定の保存に失敗しました",
   state_idle: "待機中",
   state_queued: "キュー待ち",
   state_generating: "生成中",
@@ -9492,6 +9563,8 @@ const ja: Dict = {
     "このドキュメントは選択中のモデルに収まりません。約 {input} が必要で、モデルが一度に扱えるのは {window} です。入力を短くするか、設定 → モデル接続 でこのモデルの 1 回あたりの出力上限を下げてください。",
   diagnosticCode_deterministic_input_error_window_full:
     "原文そのものが、モデルが 1 回で読み込める量（{window}）を超えています。原文を分割するか短くしてから生成してください。",
+  diagnosticCode_deterministic_input_error_uncounted:
+    "このリクエストは、このモデルが一度に読み込める長さを超えています。入力を短くするか、より大きなコンテキストを持つモデルを選んでから生成してください。",
   diagnosticCode_budget_exhausted:
     "この生成は完了前に上限を使い切りました。しばらくしてから再試行するか、ドキュメントを小さく分けて生成してください。",
   diagnosticCode_output_limit:

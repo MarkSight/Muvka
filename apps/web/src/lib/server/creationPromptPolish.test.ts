@@ -48,7 +48,30 @@ describe("creation prompt polish", () => {
       "references/reference-prompt.md",
     ]);
     expect(polishSkillFor("seedance-2-5", "video", "text").name).toBe("seedance-prompting");
+    expect(polishSkillFor("kling-3-0", "video", "first").name).toBe("kling-prompting");
+    expect(polishSkillFor("vidu:viduq3-pro", "video", "reference").name).toBe("vidu-q3-prompting");
+    expect(polishSkillFor("wan-dashscope:wan2.6-i2v", "video", "first").name).toBe(
+      "wan-video-prompting",
+    );
+    expect(polishSkillFor("doubao-seedream-5-0-pro", "image", "reference").name).toBe(
+      "seedream-image-prompting",
+    );
+    expect(polishSkillFor("qwen-image-studio", "image", "first").name).toBe("qwen-image-prompting");
     expect(polishSkillFor("comfyui-image-local", "image", "text").name).toBe("image-gen-usage");
+  });
+
+  it("loads Kling, Vidu Q3, Wan, Seedream, and Qwen-Image dedicated prompting skills without tool scaffolding", () => {
+    for (const [familyId, modality, marker] of [
+      ["kling-3-0", "video", "可灵（Kling）"],
+      ["vidu:viduq3-pro", "video", "Vidu Q3"],
+      ["wan-dashscope:wan2.6-i2v", "video", "通义万相（Wan）"],
+      ["doubao-seedream-5-0-pro", "image", "Seedream"],
+      ["qwen-image-studio", "image", "Qwen-Image 2.1"],
+    ] as const) {
+      const text = loadPolishSkillText(polishSkillFor(familyId, modality, "text"));
+      expect(text).toContain(marker);
+      expect(text).not.toContain("## Runtime Tool Use");
+    }
   });
 
   it("injects the real H3 skill (without its tool section) plus the route's structure", () => {

@@ -96,7 +96,7 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 - `allowed-tools`：允许调用的工具；
 - `required-tools`：完成前必须成功提交的工具；
 - `completion=tool_commit`：必需工具首次成功后由宿主结束当前隔离 Skill，并把确认交回主 Agent；禁止模型再发同一写入或追加同类型捕获文本；
-- `completion`：文本完成、工具提交完成或等待用户输入；
+- `completion`：文本完成（`model_response`）或工具提交完成（`tool_commit`）；
 - 执行模式：主会话注入或隔离执行；
 - 轮次、调用和输出预算。
 
@@ -220,6 +220,29 @@ Skill、工具和持久化 owner；临时会话不进入聊天历史。route、w
 - 取消保留已提交检查点，不继续下一步骤。
 
 资产提取采用“事实提取 → 确定性提示词编译 → 批量事务写入”，不得对每个资产追加一次模型调用。可选语言润色失败时使用确定性结果，不得使整个提取失败。
+
+## 自动生产策略
+
+生成完成后的采用、关键帧批准、连续性确认与交付评审默认由**确定性的自动生产策略**完成，人工确认降级为可选模式。设计见 [自动生产与零人工确认](designs/2026-11-26-自动生产与零人工确认.md)。
+
+| 职责 | 唯一 owner |
+| --- | --- |
+| 策略 schema、默认值、门判据（哪些门状态允许自动） | `packages/shared/src/automationPolicy.ts` |
+| 策略读写（`settings` 表 `automation_policy` 行）与失败回退 | `apps/web/src/lib/server/automationPolicy.ts` |
+| 候选自动采用（图片 / 视频） | `apps/web/src/lib/server/mediaCandidates.ts`（helper）+ `workers.ts` 生成成功路径 |
+| 连续性自动确认 | `apps/web/src/lib/server/continuityGenerationConsumers.ts` |
+| 关键帧自动身份 / 角色设定板自动确认 | `tracks/generate/route.ts` + `automationSheetConfirmation.ts` |
+| 交付自动评审放行 | `apps/web/src/lib/server/deliveryGateAssertion.ts` |
+| Agent 自动模式（`request_user_feedback` 不停回合） | `packages/agent/src/session.ts`、`systemPrompt.ts` |
+| 设置入口 | `apps/web/src/components/settings/AutomationSection.tsx`、`/api/settings/automation` |
+
+不变量：
+
+- 自动决定只处理**已经生成出来的结果**与**没有硬失败的门**。视觉门 `fail`、指纹过期、连续性 `blocked` / `unavailable`、交付门 `fail` / `stale` / `unchecked` 永远不因策略放行；`review` 模式恢复逐项人工确认。
+- 自动决定写进既有证据表（候选门人工决定、连续性 ack、交付门人工决定），执行者固定为 `automation:auto-production`，理由带策略版本；不新增日志表、不改变读模型字段。
+- 生成成功是主事实，自动采用是旁路：旁路失败不把生成任务改为失败，候选保持未选中并保留人工采用入口。
+- 策略不允许自动发起新的计费生成、删除、替换或取消全部；这些仍走任务入口策略与人工审批。
+- 坏策略数据（非法 JSON / schema 不过）回退 `review`（fail-safe），不猜用户想要自动化。
 
 ## 单对象提示词生成
 

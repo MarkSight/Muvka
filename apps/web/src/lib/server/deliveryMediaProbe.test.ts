@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { clearDeliveryMediaProbeCache, probeDeliveryMedia } from "./deliveryMediaProbe";
 import type { FfmpegCommandRunner } from "./ffmpeg";
+import { hasVideoTools } from "./mediaToolAvailability";
 
 function probeJson(withAudio = true) {
   return JSON.stringify({
@@ -144,20 +145,10 @@ describe("probeDeliveryMedia measureLoudness（D-512）", () => {
   });
 });
 
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const dir = mkdtempSync(join(tmpdir(), "delivery-probe-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe.skipIf(!hasFfmpeg())("measureLoudness 真实 ffmpeg", () => {
+describe.skipIf(!hasVideoTools())("measureLoudness 真实 ffmpeg", () => {
   it("−20 dBFS 的 1 kHz 正弦：实测集成响度约 −19 LUFS，真峰值约 −20 dBTP", async () => {
     const file = join(dir, "tone.mp4");
     execFileSync(

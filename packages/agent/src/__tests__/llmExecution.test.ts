@@ -6,6 +6,7 @@ import {
   assertBudget,
   clampOutputTokens,
   errorCodeForFinishReason,
+  isContextWindowRejection,
   providerErrorAllowsRetry,
   retryDecision,
 } from "../llmExecution.js";
@@ -111,5 +112,53 @@ describe("provider 拒绝的重试分类", () => {
   it("非有限状态码不参与判定", () => {
     expect(providerErrorAllowsRetry(withStatus(Number.NaN))).toBe(true);
     expect(providerErrorAllowsRetry(withStatus(999))).toBe(true);
+  });
+});
+
+// 2026-11 改编策略生成失败：网关只回 `[code=context_length_exceeded] Input is too long…`，
+// 没有窗口与输入计数，旧逻辑认不出来，落成不可重试的 provider_error。
+describe("不报数字的容量拒绝", () => {
+  const gatewayMessage =
+    "[code=context_length_exceeded] Input is too long: the request exceeds the model's token context limit. Compact the conversation and retry. If compaction also exceeds the limit, shorten the history or start a new session.";
+
+  it.each([
+    gatewayMessage,
+    "This model's maximum context length is 262144 tokens.",
+    "context window exceeded",
+    "The prompt is too long for this model",
+    "input is too long",
+  ])("按文案认出来：%s", (message) => {
+    expect(isContextWindowRejection(new Error(message))).toBe(true);
+  });
+
+  it.each([
+    "Cannot connect to API: Connect Timeout Error",
+    "unknown model 'local-model'",
+    "401 invalid api key",
+    "rate limit exceeded",
+    "",
+  ])("不相干的失败不误判：%s", (message) => {
+    expect(isContextWindowRejection(new Error(message))).toBe(false);
+  });
+
+  it("容量拒绝是 400，但不得按瞬时故障重试", () => {
+    const error = Object.assign(new Error(gatewayMessage), {
+      name: "AI_APICallError",
+      statusCode: 400,
+    });
+    expect(providerErrorAllowsRetry(error)).toBe(false);
+    // 其它 400 仍然默认不重试，这条只影响容量类文案。
+    expect(
+      providerErrorAllowsRetry(
+        Object.assign(new Error("invalid request body"), {
+          name: "AI_APICallError",
+          statusCode: 400,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("没有状态码的容量拒绝同样不重试", () => {
+    expect(providerErrorAllowsRetry(new Error(gatewayMessage))).toBe(false);
   });
 });

@@ -360,12 +360,51 @@ describe("FileSkillSource", () => {
         "production-skills",
       ]),
     );
+    expect(names).toContain("audio-skills");
+    for (const name of [
+      "cinematic-staging-montage",
+      "director-camera-archetypes",
+      "spatial-blocking-geometry",
+      "vertical-drama-framing",
+      "comic-motion-directing",
+      "action-choreography-techniques",
+      "first-last-keyframe-techniques",
+      "character-sheet-consistency",
+      "scene-environment-mastering",
+      "video-track-assembly-pacing",
+      "continuity-audit-checklist",
+    ]) {
+      const skill = source.find(name);
+      expect(skill?.packagePath, name).toBe("production-skills");
+      expect(skill?.disableModelInvocation, name).toBe(false);
+    }
+    for (const name of ["short-drama-hook-pacing", "dialogue-subtext-polish"]) {
+      const skill = source.find(name);
+      expect(skill?.packagePath, name).toBe("story-skills");
+      expect(skill?.disableModelInvocation, name).toBe(false);
+    }
+    for (const name of ["voice-acting-tts-directing", "diegetic-sound-foley-design"]) {
+      const skill = source.find(name);
+      expect(skill?.packagePath, name).toBe("audio-skills");
+      expect(skill?.disableModelInvocation, name).toBe(false);
+    }
+    for (const name of [
+      "kling-prompting",
+      "vidu-q3-prompting",
+      "wan-video-prompting",
+      "seedream-image-prompting",
+      "qwen-image-prompting",
+    ]) {
+      const skill = source.find(name);
+      expect(skill?.packagePath, name).toBe("generation-prompting");
+      expect(skill?.disableModelInvocation, name).toBe(true);
+    }
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和模型契约。
-    // 模型索引是 27：source-only 组与场景工作流组全部索引隔离
-    // （前者靠 production_v1 source-only 标记，后者靠 disable-model-invocation）。
-    expect(names).toHaveLength(78);
-    expect(new Set(names).size).toBe(78);
-    const modelIndexCount = 27;
+    // 模型索引是 42：source-only 组与场景工作流组、生成提示词参考组全部索引隔离
+    // （前者靠 production_v1 source-only 标记，后两者靠 disable-model-invocation）。
+    expect(names).toHaveLength(99);
+    expect(new Set(names).size).toBe(99);
+    const modelIndexCount = 42;
     expect(source.index()).toHaveLength(modelIndexCount);
     expect(source.index().length).toBe(modelIndexCount);
     expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(

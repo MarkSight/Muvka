@@ -1,6 +1,6 @@
 ---
 name: story-skills
-description: Story genre skill collection
+description: Story genre and short-drama script craft skill collection
 allowed-tools: [invoke_skill]
 execution: inject
 disable-model-invocation: true
@@ -13,11 +13,11 @@ Use only the canonical runtime calls below. The runtime injects their current JS
 
 Any abbreviated examples later in this document describe intent only; issue the actual call with the exact object schema above.
 
-# Story Skills
+# Story Skills（题材策略与短剧编剧技法库）
 
-题材知识卡合集。每张卡对应一个项目题材值（`genre`），把该类型的节奏规律、人物模板、冲突引擎、事件取舍口径和导演规划 / 分镜表取向整理成可直接对照的表格，供故事骨架、改编策略、导演规划、分镜表等阶段按项目题材自动加载；技能路由矩阵的 `genre_pack` 槽位按 `genre-<题材>` 选中其中一张。
+包含 12 张题材知识卡与 2 项通用微短剧编剧技法。题材卡按项目的 `genre`经技能路由矩阵自动加载；编剧技法可在故事骨架、改编策略与单集剧本创作/润色阶段按需注入。
 
-## 成员（12）
+## 题材知识卡（12）
 
 | 技能名 | 题材 |
 |---|---|
@@ -33,3 +33,10 @@ Any abbreviated examples later in this document describe intent only; issue the 
 | genre-sweet-romance-novel | 甜宠言情 |
 | genre-urban-workplace-drama | 都市职场 |
 | genre-xianxia-fantasy | 仙侠奇幻 |
+
+## 短剧编剧通用技法（2）
+
+| 技能名 | 职责 |
+|---|---|
+| short-drama-hook-pacing | 微短剧四级卡点漏斗（开局钩 / 30 秒微反转 / 单集断章钩 / 商业付费大卡点）、压抑兑现比与废戏脱水四刀 |
+| dialogue-subtext-polish | 影视对白去网文化与潜台词打磨：砍断说明书长句、内心独白（OS）动作外化、潜台词博弈与角色语言指纹 |

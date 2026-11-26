@@ -181,6 +181,7 @@ import { assetMentionCatalog } from "./assetMentionCatalog";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { runAudioCandidateEdit } from "./audioEditWorker";
 import { auditOwner } from "./audit/auditOwner";
+import { autoConfirmCharacterSheetIfEligible } from "./automationSheetConfirmation";
 import {
   comfyProvidedReferenceImages,
   comfyRequiredReferenceImages,
@@ -302,6 +303,8 @@ import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
   type MediaCandidateGateEvidence,
   assessGeneratedCandidateContinuity,
+  autoAdoptMediaCandidate,
+  autoAdoptVideoCandidateGate,
   mediaCandidateBodyHash,
   recordMediaCandidate,
   resolveMediaCandidateGateEvidence,
@@ -5139,6 +5142,14 @@ export async function runImageGeneration(
             selectable: false,
           });
         }
+      } else {
+        // 自动生产：策略允许时自动批准门（warn / 暂无证据）并采用候选，失败静默降级；
+        // review 模式判据先返回，行为与改动前逐字节一致（不写任何表、保持未选中）。
+        autoAdoptMediaCandidate(db, {
+          projectId: task.projectId,
+          candidateId: candidate.id,
+          gate: assessed.gate,
+        });
       }
     } else {
       target.finish(resultUrl, select);
@@ -5161,6 +5172,11 @@ export async function runImageGeneration(
       }
     }
     recordDuplicateImageOutput(db, task, candidate.id);
+    // 自动生产：角色设定图生成成功后自动确认当前设定板（幂等、fail-soft；review 模式不写库）。
+    // 放在资产结果写回之后，确认的才是这次真正生成的设定图；失败只影响旁路，不影响已成功的生成。
+    if (targetKind === "asset") {
+      autoConfirmCharacterSheetIfEligible(db, { projectId: task.projectId, assetId: id });
+    }
     recordImageTaskProgress(db, task, "completed", {
       remoteJobId: submittedJobId,
       resultRef: generatedRef,
@@ -5964,6 +5980,37 @@ export async function runVideoGeneration(
             stale: assessed.gate?.stale ?? false,
             selectable: false,
           });
+        }
+      } else {
+        // 自动生产：策略允许时先给视频候选记自动批准，再走与门通过完全相同的 updateTrack 选中路径；
+        // 批准失败（review 模式 / 门 fail / 指纹过期 / 证据绑不上）静默降级，不改变轨的既有选中。
+        const adopted = autoAdoptVideoCandidateGate(db, {
+          projectId: task.projectId,
+          candidateId: finalCandidate.id,
+          gate: assessed.gate,
+        });
+        if (adopted.adopted) {
+          const updated = updateTrack(
+            db,
+            {
+              projectId: task.projectId,
+              actor: "worker",
+              source: "task",
+              operationId: newId("op"),
+            },
+            trackId,
+            { selectedCandidateId: finalCandidate.id },
+          );
+          if (!updated.ok) {
+            recordContinuitySelectionAudit({
+              candidateId: finalCandidate.id,
+              targetKind: "video_track",
+              gateStatus: adopted.gate?.status ?? null,
+              evaluationStatus: assessed.evaluationStatus,
+              stale: adopted.gate?.stale ?? false,
+              selectable: false,
+            });
+          }
         }
       }
     }

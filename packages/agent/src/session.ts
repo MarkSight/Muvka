@@ -127,6 +127,15 @@ export interface SessionOptions {
   skillStreamHandlers?: LlmStreamHandlers;
   approval?: ToolContext["approval"];
   /**
+   * 自动生产模式（默认 false）。
+   *
+   * 开启后：`request_user_feedback` 不再把回合停成待答问题（`waiting_input`），而是把工具结果
+   * 改写成「自动生产已开启：不要向用户提问，按推荐项或最合理默认值继续」；回合在既有轮次与
+   * token 预算内自动续跑，系统提示词同时追加自动执行指令段（`FrozenPrompt.withAutomationMode`）。
+   * 关闭时行为与改动前逐字节一致，`pendingUserQuestion` 的暂停语义不变。
+   */
+  automationMode?: boolean;
+  /**
    * 场景工作流模型，用于按场景路由（Phase 1.5）。传入后 Agent 用场景的 `stageGraph` 与
    * `capabilityBindings` 决定阶段与允许的任务类型。
    */
@@ -300,6 +309,13 @@ export class AgentSession {
   private readonly llmIdleTimeoutMs: number;
   private readonly maxTotalTokens: number;
   private readonly approval?: ToolContext["approval"];
+  /**
+   * 自动生产模式；构造时固定。
+   *
+   * 只影响两处：提示词追加自动执行段（见构造函数），以及 `request_user_feedback` 的工具结果
+   * 被改写成「继续执行」指令而不是暂停回合。审批等危险操作分支不受影响。
+   */
+  private readonly automationMode: boolean;
   /** 当前回合 id；不在回合中时为 null。审批续跑与工具调用都带上它做归属校验。 */
   private currentTurnId: string | null = null;
   private readonly flowGuard?: FlowGuardHook;
@@ -363,7 +379,9 @@ export class AgentSession {
   constructor(opts: SessionOptions) {
     this.sessionId = opts.sessionId;
     this.projectId = opts.projectId;
-    this.prompt = opts.prompt;
+    this.automationMode = opts.automationMode === true;
+    // 自动模式的指令段追加在提示词末尾；宿主若已在 `SystemPromptLayers` 开启，派生结果与之一致。
+    this.prompt = this.automationMode ? opts.prompt.withAutomationMode() : opts.prompt;
     this.llm = opts.llm;
     this.tools = opts.tools;
     this.skills = opts.skills;
@@ -797,7 +815,7 @@ export class AgentSession {
             throwIfAborted(opts.signal);
             const toolStartedAtMs = Date.now();
             this.emit({ type: "tool_call", call, startedAtMs: toolStartedAtMs });
-            const result = normalizeToolResult(
+            const executedResult = normalizeToolResult(
               await this.tools.execute(call.name, call.arguments, this.toolContext(), {
                 toolCallId: call.id,
                 turnId: this.currentTurnId ?? undefined,
@@ -805,6 +823,11 @@ export class AgentSession {
                 toolNames: this.lastCallToolNames,
               }),
             );
+            // 自动生产模式：把「待用户回答」改写成「不要提问、按推荐项继续」的普通工具结果。
+            // 改写后不再含 `pendingUserQuestion`，主循环因此继续下一轮工具调用而不是暂停回合；
+            // 轮次上限、token 预算与审批分支都照旧生效。非自动模式原样使用执行结果。
+            const feedback = this.automationMode ? automationFeedbackResult(executedResult) : null;
+            const result = feedback ?? executedResult;
             if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
             roundResults.push({ call, result });
             this.emit({
@@ -1590,6 +1613,8 @@ export class AgentSession {
       sessionId: this.sessionId,
       approval: this.approval,
       authenticatedActorId: this.turnAuthenticatedActorId,
+      // 工具可据此跳过确认、改用推荐项；本会话的主循环还额外改写待答问题结果。
+      automationMode: this.automationMode,
       state,
       enqueueInjection: (instructions, task, options, skill) => {
         this.pendingInjections.push({ instructions, task, options, skill });
@@ -1988,6 +2013,18 @@ function hashString(value: string): number {
  * `id` 用触发它的工具调用 id，便于前端去重。
  */
 function pendingQuestionFromResult(result: unknown, callId: string): UserQuestion | null {
+  const parsed = parsePendingQuestion(result);
+  return parsed ? { id: callId, ...parsed } : null;
+}
+
+/** `pendingUserQuestion` 的解析结果；`id` 由调用方按工具调用 id 补齐。 */
+interface ParsedPendingQuestion {
+  question: string;
+  choices: UserQuestion["choices"];
+}
+
+/** 解析工具结果里的待答问题，只做形状校验，不生成 `id`（可见历史与自动模式改写共用）。 */
+function parsePendingQuestion(result: unknown): ParsedPendingQuestion | null {
   const parsed = typeof result === "string" ? safeJson(result) : result;
   if (!parsed || typeof parsed !== "object") return null;
   const question = (parsed as { pendingUserQuestion?: unknown }).pendingUserQuestion;
@@ -2006,7 +2043,32 @@ function pendingQuestionFromResult(result: unknown, callId: string): UserQuestio
     : [];
   const text = (question as { question?: unknown }).question;
   if (typeof text !== "string" || !text.trim()) return null;
-  return { id: callId, question: text, choices };
+  return { question: text, choices };
+}
+
+/**
+ * 自动生产模式：把 `pendingUserQuestion` 工具结果改写成一条普通工具结果。
+ *
+ * 改写后的结果不含 `pendingUserQuestion`，主循环据此继续工具循环而不是发 `user_question`
+ * 事件、把回合停成 `waiting_input`；指令要求模型按推荐项（`choices` 第一项）或最合理默认值
+ * 继续，并在确实缺少必要输入时用最终回复说明阻塞，而不是再提问。返回 null 表示这不是
+ * 待答问题（调用方原样使用执行结果）；非自动模式不会调用本函数。
+ */
+function automationFeedbackResult(result: unknown): Record<string, unknown> | null {
+  const question = parsePendingQuestion(result);
+  if (!question) return null;
+  const recommended = question.choices[0];
+  return {
+    automationMode: "auto",
+    instruction:
+      "自动生产已开启：不要向用户提问，也不要停下等待人工确认。请按推荐选项（choices 第一项）" +
+      "或你认为最合理的默认值继续执行，并在最终汇报里列出这次自动决定。" +
+      "若确实缺少必要输入且没有安全默认值，请在最终回复里说明阻塞原因，不要再调用 request_user_feedback。" +
+      " AUTOMATION MODE IS ON: do not ask the user or wait for confirmation; continue with the" +
+      " recommended (first) choice or the most reasonable default.",
+    originalQuestion: question.question,
+    recommendedChoice: recommended ?? null,
+  };
 }
 
 /**

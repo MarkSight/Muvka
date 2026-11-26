@@ -220,7 +220,13 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   provider_error: {
     key: "diagnosticCode_provider_error",
     detailVariants: [
-      { pattern: /maximum context length/i, key: "diagnosticCode_provider_error_context" },
+      // 有的网关只回一句「超上下文了」而服务端没把它认成容量错误（历史失败行），
+      // 这里同样要给「输入超长」的白话，而不是「换一个模型」。
+      {
+        pattern:
+          /maximum context length|context_length_exceeded|Input is too long|token context limit|too long for (?:this|the selected) model/i,
+        key: "diagnosticCode_provider_error_context",
+      },
       {
         pattern: /Cannot connect|Connect Timeout|ECONNREFUSED|ENOTFOUND|fetch failed/i,
         key: "diagnosticCode_provider_error_connect",
@@ -235,6 +241,8 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
     ],
   },
   // 输入本身放不进模型（2026-10-11）：窗口与报告输入都在原文里，两种成因分开说。
+  // 不报数字的容量拒绝（网关只回一句「Input is too long」）没有可填的数字，单独一条通用句——
+  // 否则 base 里的 `{input}`/`{window}` 会原样留下花括号。
   deterministic_input_error: {
     key: "diagnosticCode_deterministic_input_error",
     numberParams: capacityNumbers,
@@ -242,6 +250,14 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
       {
         pattern: /needs the whole \d+-token context window for its input/i,
         key: "diagnosticCode_deterministic_input_error_window_full",
+      },
+      {
+        pattern: /\d+-token context window[\s\S]*?at least \d+ input tokens/i,
+        key: "diagnosticCode_deterministic_input_error",
+      },
+      {
+        pattern: /exceeds the model's token context limit|context_length_exceeded/i,
+        key: "diagnosticCode_deterministic_input_error_uncounted",
       },
     ],
   },

@@ -86,6 +86,7 @@ import { createApprovalContext } from "./approvalHost";
 import { assetMentionCatalog } from "./assetMentionCatalog";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
+import { automationActive } from "./automationPolicy";
 import { serverContext } from "./context";
 import { admitGenerationConsumer } from "./continuityGenerationConsumers";
 import {
@@ -168,12 +169,15 @@ import {
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { requestProductionDecision, resolveProductionDecision } from "./productionDecisions";
 import {
+  DEFAULT_SKELETON_STEP_PAGE_CHARS,
   capTaskRowsForAgentContext,
   listPageView,
   offsetPageView,
   parseListPageRequest,
+  skeletonStepPage,
   strategyFallback,
   summarizeEpisodeRows,
+  summarizeSkeletonWorkspace,
 } from "./projectStateContract";
 import { REPLACEABLE_TEXT_FIELDS } from "./projectTextFields";
 import { TextReplaceError, searchProjectText } from "./projectTextSearch";
@@ -895,7 +899,28 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             );
             if (fallback) return fallback;
           }
-          return row;
+          // 骨架的 `structured` 是分段检查点（含全部逐集正文），实测比正文大一个数量级：
+          // 整份回给模型会直接撑爆上下文窗口，所以只回目录，正文按 `stepKey/offset/limit` 分页取。
+          if (!row || k !== "skeleton") return row;
+          const stepKey = typeof query?.stepKey === "string" ? query.stepKey.trim() : "";
+          if (!stepKey) return summarizeSkeletonWorkspace(row);
+          const page = skeletonStepPage(row.structured, stepKey, {
+            offset: typeof query?.offset === "number" ? query.offset : 0,
+            limit:
+              typeof query?.limit === "number" ? query.limit : DEFAULT_SKELETON_STEP_PAGE_CHARS,
+          });
+          if (!page) {
+            return {
+              error: `Unknown skeleton stepKey: ${stepKey}. Read without stepKey first to get the step catalog.`,
+            };
+          }
+          return {
+            kind: "skeleton",
+            stepKey: page.stepKey,
+            content: page.chars.join(""),
+            total: page.total,
+            nextOffset: page.nextOffset,
+          };
         }
         case "script_episodes": {
           const ids = Array.isArray(query?.ids)
@@ -3433,11 +3458,17 @@ function createProjectAgentSession(
 
   registerProductionAgentTools(tools);
 
+  // 自动生产模式在会话创建时读一次：开启后系统提示词追加「全流程自动执行、不逐步征求确认」段，
+  // 且 `request_user_feedback` 不再把回合停成等待输入（见 packages/agent session 与设计文档
+  // docs/designs/2026-11-26-自动生产与零人工确认.md）。提示词与模式一起冻结，保证持久化比较一致。
+  const automationMode = automationActive(db);
+
   // 提示词在这里冻结——项目标题、风格、模型选择都刻意不进提示词（前缀缓存要稳定）。
   const prompt = new FrozenPrompt({
     rolePrompt: scenario.rolePrompt ?? DEFAULT_ROLE_PROMPT,
     basePrompt: DEFAULT_BASE_PROMPT,
     skillsIndex: skills.index(),
+    automationMode,
   });
   const baseState = auditedStateAccess(auditOwner, { ...stateAccess(projectId), ...stateOverride });
   const guardedState: ProjectStateAccess = writeGuard
@@ -3456,6 +3487,8 @@ function createProjectAgentSession(
     sessionId: resolvedSessionId,
     projectId,
     prompt,
+    // 自动生产模式下 `request_user_feedback` 不停回合，改为按推荐默认继续（宿主策略开关）。
+    automationMode,
     llm: buildRecordingLlmClient(db, projectId, "agent_chat"),
     tools,
     skills,
