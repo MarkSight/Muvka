@@ -24,6 +24,7 @@ import {
   mapSourceGateEvidence,
 } from "./deliveryTrackMaster";
 import { FfmpegAbortedError, type FfmpegCommandRunner } from "./ffmpeg";
+import { hasVideoTools } from "./mediaToolAvailability";
 
 const previousDataDir = process.env.MUVKA_DATA_DIR;
 let root = "";
@@ -511,17 +512,7 @@ function leftoverTemps(): string[] {
   return found;
 }
 
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-describe.skipIf(!hasFfmpeg())("轨成片端到端（真实 ffmpeg）", () => {
+describe.skipIf(!hasVideoTools())("轨成片端到端（真实 ffmpeg）", () => {
   it("768×1344 / 25 fps 带音轨的源 → 1080×1920 / 24 fps 无音轨轨成片 → 门 pass → 时间线接受它", async () => {
     const db = makeAssemblyDb();
     addTrack(db, 1);

@@ -33,15 +33,18 @@ Any abbreviated examples later in this document describe intent only; issue the 
 | 动作 | 调用 |
 |---|---|
 | 读当前故事骨架 | `read_project_state({ kind: "script_workspace", query: { kind: "skeleton" } })` |
+| 读骨架的某一段正文 | `read_project_state({ kind: "script_workspace", query: { kind: "skeleton", stepKey, offset, limit } })` |
 | 读当前改编策略 | `read_project_state({ kind: "script_workspace", query: { kind: "strategy" } })` |
 | 读事件表 | `read_project_state({ kind: "chapter_events", query: { offset, limit } })` |
 | 写入改编策略 | `write_project_state({ kind: "script_workspace", action: "upsert", data: { kind: "strategy", content: "改编策略内容" } })` |
+
+骨架工作区不带 `stepKey` 时只回正文 `content` 与分段目录 `stepCatalog`（每段的 `key`、`kind`、`characters` 与所覆盖集号），不会回每段的生成原文——那份检查点比正文大一个数量级，整份读会撑爆上下文。需要某一段的细节时按 `stepKey` 分页读，返回 `content`、`total`、`nextOffset`，`nextOffset` 有值就用它作 `offset` 继续。
 
 事件表按页返回 `{ items, total, nextOffset }`：`items` 是本页事件，`nextOffset` 有值说明还有下一页，用 `query: { offset: nextOffset, limit }` 继续读；没有值就是读完了。一次只读一页，不要把多页塞进同一次请求。
 
 ## 二、步骤
 
-1. 先按页读事件表（从 `offset: 0, limit: 200` 开始，按 `nextOffset` 往后翻），再读故事骨架。
+1. 先按页读事件表（从 `offset: 0, limit: 200` 开始，按 `nextOffset` 往后翻），再读故事骨架；骨架正文足够就不要再翻 `stepCatalog` 里的段。
 2. 依据第六节的格式，依次想清楚三块内容：核心改编原则（3 到 5 条，每条有优先级、正面指导、负面边界）；主要删除决策（删或压缩了什么、原因、对主线的影响）；世界观呈现策略（关键元素出场节奏、解释程度、角色态度锚点）。
 3. 这些思考在内部完成，不要单独输出规划说明。
 4. 只调用**一次**写入工具，把策略正文放进 `data.content`。

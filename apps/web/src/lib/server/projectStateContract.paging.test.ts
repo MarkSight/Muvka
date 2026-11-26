@@ -7,10 +7,13 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_STATE_PAGE_ITEMS,
+  MAX_SKELETON_STEP_PAGE_CHARS,
   MAX_STATE_PAGE_ITEMS,
   STATE_PAGE_TRUNCATED_WARNING,
   listPageView,
   parseListPageRequest,
+  skeletonStepPage,
+  summarizeSkeletonWorkspace,
 } from "./projectStateContract";
 
 const rows = (count: number) =>
@@ -104,5 +107,102 @@ describe("listPageView", () => {
   it("空列表不产生 keys 与 nextOffset", () => {
     const page = listPageView([], { offset: 0, limit: 10, explicit: true });
     expect(page).toEqual({ items: [], total: 0 });
+  });
+});
+
+// 2026-11 改编策略生成上下文超限：骨架 structured 里的分段检查点含全部逐集正文，
+// 整份回给模型会撑爆窗口。读取契约改成「目录 + 按段分页」。
+describe("骨架工作区的有界读取", () => {
+  const structured = {
+    skeletonGeneration: {
+      format: "skeleton-generation-v1",
+      inputHash: "in",
+      contentHash: "out",
+      completed: true,
+      total: 3,
+      attempts: { "source:0": { count: 2, reason: "context_limit" } },
+      steps: [
+        { key: "source:0", kind: "source", content: "源段".repeat(10) },
+        {
+          key: "plan_assignment",
+          kind: "plan_assignment",
+          content: "",
+          episodeSources: [{ episode: 1, chapterIds: ["chp_1"] }],
+        },
+        {
+          key: "episodes:1",
+          kind: "episodes",
+          content: "",
+          episodes: [
+            { episode: 1, content: "第1集".repeat(20) },
+            { episode: 2, content: "第2集".repeat(30) },
+          ],
+        },
+      ],
+    },
+    otherOwner: { keep: true },
+  };
+
+  it("目录只留元数据与每段体积，不透出任何段正文", () => {
+    const summary = summarizeSkeletonWorkspace({ content: "正文", structured });
+    const progress = summary.structured?.skeletonGeneration as Record<string, unknown>;
+    expect(progress).toMatchObject({ completed: true, total: 3, stepCount: 3 });
+    expect(progress.steps).toBeUndefined();
+    expect(progress.attempts).toBeUndefined();
+    expect(summary.structured?.otherOwner).toEqual({ keep: true });
+    expect(summary.content).toBe("正文");
+    // 段正文一律不进结果。
+    expect(JSON.stringify(summary)).not.toContain("第1集");
+    expect(JSON.stringify(summary)).not.toContain("源段");
+  });
+
+  it("目录逐段给出 key、kind、字符数与覆盖集号", () => {
+    const summary = summarizeSkeletonWorkspace({ content: "", structured });
+    expect(summary.stepCatalog).toEqual([
+      { key: "source:0", kind: "source", characters: 20 },
+      {
+        key: "plan_assignment",
+        kind: "plan_assignment",
+        characters: 0,
+        episodeSources: [{ episode: 1, chapterIds: ["chp_1"] }],
+      },
+      // 分集段的正文在 episodes[].content 里，两集都要计入（各 60 / 90 码点）。
+      { key: "episodes:1", kind: "episodes", characters: 150, episodes: [1, 2] },
+    ]);
+    expect(summary.stepsChars).toBe(170);
+  });
+
+  it("没有检查点时原样返回，不改写未知形状", () => {
+    const row = { content: "正文", structured: { something: 1 } };
+    expect(summarizeSkeletonWorkspace(row)).toBe(row);
+  });
+
+  it("按段读返回该段正文并支持翻页", () => {
+    // 两集正文各 60 / 90 码点，中间用空行连接，共 152 码点。
+    const first = skeletonStepPage(structured, "episodes:1", { offset: 0, limit: 30 });
+    expect(first).toMatchObject({ stepKey: "episodes:1", total: 152, nextOffset: 30 });
+    expect(first?.chars).toHaveLength(30);
+    const second = skeletonStepPage(structured, "episodes:1", { offset: 30, limit: 130 });
+    expect(second?.chars.join("")).toBe(
+      ["第1集".repeat(20), "第2集".repeat(30)].join("\n\n").slice(30),
+    );
+    expect(second?.nextOffset).toBeNull();
+  });
+
+  it("页长被夹在上限内，offset 越界给空页但 total 仍是真实长度", () => {
+    const page = skeletonStepPage(structured, "source:0", {
+      offset: 0,
+      limit: 1_000_000,
+    });
+    expect(page?.chars).toHaveLength(Math.min(20, MAX_SKELETON_STEP_PAGE_CHARS));
+    const beyond = skeletonStepPage(structured, "source:0", { offset: 999, limit: 10 });
+    expect(beyond?.chars).toEqual([]);
+    expect(beyond?.total).toBe(20);
+    expect(beyond?.nextOffset).toBeNull();
+  });
+
+  it("未知 stepKey 返回 null，由调用方报错", () => {
+    expect(skeletonStepPage(structured, "nope", { offset: 0, limit: 10 })).toBeNull();
+    expect(skeletonStepPage(null, "source:0", { offset: 0, limit: 10 })).toBeNull();
   });
 });

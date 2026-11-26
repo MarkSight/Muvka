@@ -206,3 +206,168 @@ function buildPage<T>(
 function isPlainObject(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/**
+ * 收窄版的 {@link isPlainObject}：返回类型谓词，供需要按属性名取值的地方用过之后再访问字段。
+ * 与上面那个判同一个条件，只是给 TypeScript 提供窄化信息。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value);
+}
+
+// ── 骨架工作区的有界读取 ─────────────────────────────────────────────
+
+/**
+ * 骨架工作区的 `structured` 是分段生成的检查点，不是给人读的文档。
+ *
+ * 背景（2026-11 改编策略生成上下文超限）：`structured.skeletonGeneration.steps[]` 保存着每个分段的
+ * 完整生成文本，包含全部逐集正文。实测一个 30 集项目这份检查点 1.03M 字符，而正文 `content` 只有
+ * 74K；模型照 SKILL.md 读一次 `script_workspace kind=skeleton` 就吃掉了 100 万 token 的窗口，
+ * 下一次调用直接被 provider 以 `context_length_exceeded` 拒绝，改编策略任务整轮失败。
+ *
+ * 所以读路径只回目录（哪些段、每段多大），正文按段分页取；模型要细节就显式翻页。
+ */
+export interface SkeletonStepSummary {
+  key: string;
+  kind: string;
+  /** 该段正文的字符数（Unicode 码点）；模型据此判断值不值得翻页。 */
+  characters: number;
+  /** 分段生成时分配到的集号；只有分集段有。 */
+  episodes?: number[];
+  /** 本段引用的章节 id 来源；只有规划/分配段有。 */
+  episodeSources?: unknown;
+}
+
+/** 骨架工作区里被投影掉的检查点字段名；其余 `structured` 字段原样透传。 */
+const SKELETON_PROGRESS_FIELD = "skeletonGeneration";
+
+/** 一次按段读取的最大页长（Unicode 码点）；与骨架生成阶段的 `SKELETON_READ_CHARACTERS` 同量级。 */
+export const MAX_SKELETON_STEP_PAGE_CHARS = 4000;
+
+/** 未显式给 `limit` 时的一页长度；给得再小也不会低于 1。 */
+export const DEFAULT_SKELETON_STEP_PAGE_CHARS = 2000;
+
+/**
+ * 把骨架工作区行压成有界摘要：正文 `content` 保留，`structured.skeletonGeneration` 换成目录。
+ *
+ * 契约：
+ *   1. 除 `skeletonGeneration` 外的 `structured` 字段一律原样保留（别的 owner 可能往里放东西）；
+ *   2. `skeletonGeneration` 只留进度元数据 + 分段目录，`steps[].content` 与 `steps[].episodes[].content`
+ *      不进结果——这是体积的来源；
+ *   3. 没有可解析的检查点时按原样返回，不改写未知形状。
+ */
+export function summarizeSkeletonWorkspace<
+  T extends {
+    content?: string;
+    structured?: Record<string, unknown> | null;
+  },
+>(row: T): T & { stepCatalog?: SkeletonStepSummary[]; stepsChars?: number } {
+  const structured = row.structured;
+  if (!isRecord(structured)) return row;
+  const progress = structured[SKELETON_PROGRESS_FIELD];
+  if (!isRecord(progress)) return row;
+
+  const steps = Array.isArray(progress.steps) ? progress.steps : [];
+  const catalog: SkeletonStepSummary[] = [];
+  let stepsChars = 0;
+  for (const step of steps) {
+    if (!isRecord(step)) continue;
+    const content = typeof step.content === "string" ? step.content : "";
+    const episodes = Array.isArray(step.episodes) ? step.episodes : [];
+    // 分集段的正文在 `episodes[].content` 里，`content` 可能为空；两者都要计入体积。
+    let characters = Array.from(content).length;
+    for (const episode of episodes) {
+      if (isRecord(episode) && typeof episode.content === "string")
+        characters += Array.from(episode.content).length;
+    }
+    stepsChars += characters;
+    catalog.push({
+      key: String(step.key ?? ""),
+      kind: String(step.kind ?? ""),
+      characters,
+      ...(episodes.length > 0
+        ? {
+            episodes: episodes
+              .map((episode) =>
+                isRecord(episode) && typeof episode.episode === "number" ? episode.episode : null,
+              )
+              .filter((value): value is number => value !== null),
+          }
+        : {}),
+      ...(step.episodeSources === undefined ? {} : { episodeSources: step.episodeSources }),
+    });
+  }
+
+  const {
+    steps: _steps,
+    // 以下三项都随分段/集数无界增长，目录里用不到：
+    // `stages` 是分段清单（每段带 refs），`attempts` 是段级重试记录。
+    stages: _stages,
+    attempts: _attempts,
+    ...progressMeta
+  } = progress as Record<string, unknown>;
+  return {
+    ...row,
+    structured: {
+      ...structured,
+      [SKELETON_PROGRESS_FIELD]: { ...progressMeta, stepCount: catalog.length },
+    },
+    stepCatalog: catalog,
+    stepsChars,
+  } as T & { stepCatalog?: SkeletonStepSummary[]; stepsChars?: number };
+}
+
+/** 一次按段读取的结果：`chunks` 是该段正文切出的页，`total` 是该段总字符数。 */
+export interface SkeletonStepPage {
+  stepKey: string;
+  chars: string[];
+  total: number;
+  nextOffset: number | null;
+}
+
+/**
+ * 按 `stepKey` 取一段骨架正文并切页。
+ *
+ * 与骨架生成阶段的读取契约（`skeletonGeneration.ts` 的 `stateOverride.read`）保持同一口径：
+ * 按 Unicode 码点计、返回 `nextOffset`（`null` 表示读完）；分集段的正文按集顺序拼接。
+ * 页长上限见 {@link MAX_SKELETON_STEP_PAGE_CHARS}，调用方传更大也只给一页。
+ * `stepKey` 不存在返回 `null`，由调用方决定报错还是退回目录。
+ */
+export function skeletonStepPage(
+  structured: Record<string, unknown> | null | undefined,
+  stepKey: string,
+  page: { offset: number; limit: number },
+): SkeletonStepPage | null {
+  if (!isRecord(structured)) return null;
+  const progress = structured[SKELETON_PROGRESS_FIELD];
+  if (!isRecord(progress)) return null;
+  const steps = Array.isArray(progress.steps) ? progress.steps : [];
+  const step = steps.find(
+    (candidate): candidate is Record<string, unknown> =>
+      isRecord(candidate) && candidate.key === stepKey,
+  );
+  if (!step) return null;
+
+  const episodes = Array.isArray(step.episodes) ? step.episodes : [];
+  const text =
+    episodes.length > 0
+      ? episodes
+          .map((episode) =>
+            isRecord(episode) && typeof episode.content === "string" ? episode.content : "",
+          )
+          .join("\n\n")
+      : typeof step.content === "string"
+        ? step.content
+        : "";
+
+  const offset = Math.max(0, Math.trunc(page.offset) || 0);
+  const limit = Math.max(1, Math.min(Math.trunc(page.limit) || 0, MAX_SKELETON_STEP_PAGE_CHARS));
+  const chars = Array.from(text);
+  const end = Math.min(chars.length, offset + limit);
+  return {
+    stepKey,
+    chars: chars.slice(offset, end),
+    total: chars.length,
+    nextOffset: end < chars.length ? end : null,
+  };
+}

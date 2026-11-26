@@ -39,17 +39,8 @@ import {
 import type { evaluateAndRecordDeliveryGate } from "./deliveryGateEvaluator";
 import { previewDeliveryTimeline, startDeliveryTimeline } from "./deliveryTimeline";
 import { mediaCandidateBodyHash } from "./mediaCandidates";
+import { hasVideoTools } from "./mediaToolAvailability";
 import { runExport } from "./workers";
-
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const dataRoot = mkdtempSync(join(tmpdir(), "assembly-e2e-"));
 const exportDirectory = join(dataRoot, "user-exports");
@@ -124,7 +115,7 @@ function passGateRun(db: ReturnType<typeof createDb>, candidateId: string, finge
   setDeliveryGateRunStatus(db, context, run.value.id, "pass");
 }
 
-describe.skipIf(!hasFfmpeg())("成片装配端到端（真实 ffmpeg）", () => {
+describe.skipIf(!hasVideoTools())("成片装配端到端（真实 ffmpeg）", () => {
   it("轨成片 → 集成片 → 合集 → 导出，每一步产物经 ffprobe 核对", async () => {
     const db = createDb(":memory:");
     runMigrations(db, migrations);

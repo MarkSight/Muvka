@@ -44,8 +44,10 @@ can read that state back whenever it needs it.
 - **Cache-first, state-outside-the-chat.** The system prompt is frozen at session creation; project
   state lives in SQLite and is read on demand through tools, which keeps long sessions cheap and
   predictable.
-- **Candidates, not overwrites.** Generation produces candidates you approve; destructive or
-  bulk actions go through confirmation; the agent never confirms creative decisions on your behalf.
+- **Autopilot by default.** Generation results are adopted, keyframes approved, continuity warnings
+  accepted and delivery reviews passed by a deterministic automation policy — no click-through after
+  an image or video finishes. Switch to review mode (globally or per gate) when you want to approve
+  every result yourself. Destructive or bulk-cost actions still ask first.
 - **A real task center.** Long-running generation jobs are queued, deduplicated, serialized where
   needed, retried, cancelled and recovered after restarts, and linked back to the object they belong to.
 - **Bring your own models.** Declarative provider definitions for OpenAI-compatible endpoints,

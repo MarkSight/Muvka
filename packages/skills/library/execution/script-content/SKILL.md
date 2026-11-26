@@ -41,6 +41,7 @@ Any abbreviated examples later in this document describe intent only; issue the 
 
 几点读取细则：
 
+- 骨架工作区不带 `stepKey` 时只回正文 `content` 与分段目录 `stepCatalog`，不会回每段的分段生成原文；需要某一段细节时按 `stepKey/offset/limit` 分页读。
 - `chapters` 与 `chapter_events` 分页返回 `{ items, total, nextOffset }`。`nextOffset` 有值就用它作下一页的 `offset` 继续，没有值就是读完了。只读本集覆盖的章节所在的那几页，不要一口气读完全部。
 - `chapters` 只给目录（id、序号、标题）；与剧情相关的来源依据在 `chapter_events` 的条目里（核心事件、人物、`sourceQuote` 等）。
 - `script_episodes` 带 `ids` 时，**只允许读取紧邻的上一集**，用来衔接剧情与角色状态；不要读更早的集，也不要读后面的集。

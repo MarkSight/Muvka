@@ -12,7 +12,7 @@
 ## 当前规则
 
 - [`core-product-principles.md`](core-product-principles.md)：首要目的、三条用户承诺、本地优先与缓存优先的产品本质、能力分层（Agent / Skill / Provider / Task）、Core 边界、国际版为主体的区域口径、多端连续性、产品非目标与新功能决策检查。
-- [`generation-behavior.md`](generation-behavior.md)：生成对象的状态五态、候选不覆盖、失败不显示旧图、取消与过期语义、审批与高危操作、费用可感知。
+- [`generation-behavior.md`](generation-behavior.md)：生成对象的状态五态、候选不覆盖、失败不显示旧图、取消与过期语义、审批与高危操作、自动生产与自动决定、费用可感知。
 
 ## 规则变更
 

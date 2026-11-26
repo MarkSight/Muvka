@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { hasMediaTools } from "../mediaToolAvailability";
 import {
   measureSoundFile,
   parseAstatsOverall,
@@ -54,16 +55,6 @@ describe("日志解析", () => {
   });
 });
 
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const dir = mkdtempSync(join(tmpdir(), "sound-measure-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -89,7 +80,7 @@ function render(name: string, filter: string, seconds: number): string {
   return out;
 }
 
-describe.skipIf(!hasFfmpeg())("真实 ffmpeg 测量", () => {
+describe.skipIf(!hasMediaTools())("真实 ffmpeg 测量", () => {
   it("1 kHz 正弦（峰值 -20 dBFS；sine 源默认幅度已是 -18 dB）：时长 / 采样率 / 质心 / 无削波", async () => {
     const file = render("sine.wav", "sine=f=1000:d=1,volume=-2dB", 1);
     const m = await measureSoundFile(file);

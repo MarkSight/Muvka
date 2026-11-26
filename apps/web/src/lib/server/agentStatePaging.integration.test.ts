@@ -14,10 +14,11 @@ import {
   novels,
   projects,
   runMigrations,
+  scriptWorkspaces,
   users,
 } from "@muvka/db";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { DEFAULT_STATE_PAGE_ITEMS } from "./projectStateContract";
+import { DEFAULT_STATE_PAGE_ITEMS, MAX_SKELETON_STEP_PAGE_CHARS } from "./projectStateContract";
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }));
 
@@ -127,6 +128,35 @@ function seed() {
       coreEvent: "别项目的事件",
     })
     .run();
+  // 分段生成的骨架：检查点里存着每段完整正文，正是把上下文撑爆的那部分。
+  db.insert(scriptWorkspaces)
+    .values({
+      id: "sws_skeleton",
+      projectId: "prj_1",
+      kind: "skeleton",
+      content: "骨架正文",
+      structured: {
+        skeletonGeneration: {
+          format: "skeleton-generation-v1",
+          inputHash: "in",
+          contentHash: "out",
+          completed: true,
+          total: 2,
+          steps: [
+            { key: "source:0", kind: "source", content: "源段分析".repeat(1500) },
+            {
+              key: "episodes:1",
+              kind: "episodes",
+              content: "",
+              episodes: [{ episode: 1, content: "第一集".repeat(1000) }],
+            },
+          ],
+        },
+      },
+      version: 1,
+      updatedAt: 1,
+    })
+    .run();
   return db;
 }
 
@@ -184,5 +214,68 @@ describe("read_project_state 的可增长列表分页", () => {
     expect(page.total).toBe(chapterCount);
     expect(page.items).toHaveLength(chapterCount);
     expect(page.items[0]).toEqual({ id: "chp_0", index: 0, title: "Chapter 1" });
+  });
+});
+
+describe("read_project_state 的骨架工作区读取", () => {
+  it("不带 stepKey 时只回正文与分段目录，不回检查点原文", async () => {
+    const result = (await stateAccess("prj_1").read("script_workspace", {
+      kind: "skeleton",
+    })) as {
+      content: string;
+      structured?: { skeletonGeneration?: Record<string, unknown> };
+      stepCatalog?: { key: string; characters: number }[];
+    };
+    expect(result.content).toBe("骨架正文");
+    expect(result.structured?.skeletonGeneration).toMatchObject({
+      completed: true,
+      stepCount: 2,
+    });
+    expect(result.structured?.skeletonGeneration?.steps).toBeUndefined();
+    // 1.2 万字符的源段分析不能出现在工具结果里——这正是撑爆窗口的部分。
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("源段分析");
+    expect(serialized).not.toContain("第一集");
+    expect(serialized.length).toBeLessThan(2000);
+    expect(result.stepCatalog).toEqual([
+      { key: "source:0", kind: "source", characters: 6000 },
+      { key: "episodes:1", kind: "episodes", characters: 3000, episodes: [1] },
+    ]);
+  });
+
+  it("带 stepKey 时按段分页，并把页长夹在上限内", async () => {
+    const first = (await stateAccess("prj_1").read("script_workspace", {
+      kind: "skeleton",
+      stepKey: "source:0",
+      offset: 0,
+      limit: 100,
+    })) as { content: string; total: number; nextOffset: number | null; stepKey: string };
+    expect(first).toMatchObject({ stepKey: "source:0", total: 6000, nextOffset: 100 });
+    expect(Array.from(first.content)).toHaveLength(100);
+
+    const clamped = (await stateAccess("prj_1").read("script_workspace", {
+      kind: "skeleton",
+      stepKey: "source:0",
+      limit: 1_000_000,
+    })) as { content: string };
+    expect(Array.from(clamped.content).length).toBeLessThanOrEqual(MAX_SKELETON_STEP_PAGE_CHARS);
+  });
+
+  it("未知 stepKey 回错误并指向目录读法", async () => {
+    const result = (await stateAccess("prj_1").read("script_workspace", {
+      kind: "skeleton",
+      stepKey: "nope",
+    })) as { error?: string };
+    expect(result.error).toContain("Unknown skeleton stepKey");
+    expect(result.error).toContain("step catalog");
+  });
+
+  it("其它工作区（strategy）维持原样返回", async () => {
+    const result = (await stateAccess("prj_1").read("script_workspace", {
+      kind: "strategy",
+    })) as { stepCatalog?: unknown; note?: string };
+    // 空策略读的既有语义：骨架已完成时给出「策略内嵌在骨架里」的说明。
+    expect(result.stepCatalog).toBeUndefined();
+    expect(result.note).toContain("内嵌");
   });
 });

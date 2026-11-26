@@ -19,9 +19,10 @@ describe("openSettings channel (D-1401 / D-1402)", () => {
   });
 
   describe("D-1401 分区值域校验与归一", () => {
-    it("包含全仓 12 个合法设置分区", () => {
+    it("包含全仓 13 个合法设置分区", () => {
       expect(SETTINGS_SECTIONS).toEqual([
         "general",
+        "automation",
         "project",
         "persona",
         "memory",

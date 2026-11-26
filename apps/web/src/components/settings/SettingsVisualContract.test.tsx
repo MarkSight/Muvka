@@ -348,20 +348,20 @@ describe("settings dialog width contract (§5.6)", () => {
     expect(column?.className ?? "").toContain("[scrollbar-gutter:stable]");
   });
 
-  it("keeps the settings shell scrollable so a 12-section panel is not clipped", () => {
+  it("keeps the settings shell scrollable so a 13-section panel is not clipped", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
     // §5.6「主体可滚动」：滚动容器是分区列。
     expect(container.querySelector(".overflow-y-auto")).not.toBeNull();
-    // 宽度收窄后所有管理分区仍要可达——不能悄悄丢导航项。没有 projectId 时管理导航共 8 项：
-    // general、connections、account、commerce、services、scenarios、skillRoutes、storage 各一项。
+    // 宽度收窄后所有管理分区仍要可达——不能悄悄丢导航项。没有 projectId 时管理导航共 9 项：
+    // general、automation、connections、account、commerce、services、scenarios、skillRoutes、storage 各一项。
     const nav = container.querySelector("nav");
     expect(nav).not.toBeNull();
     const labels = Array.from(nav?.querySelectorAll("button") ?? []).map(
       (b) => b.textContent ?? "",
     );
-    expect(labels).toHaveLength(8);
+    expect(labels).toHaveLength(9);
     // 分区列表仍然点名每个管理界面（「设置」标题本身是兄弟 `<span>`，不是 nav 按钮）。
-    for (const label of ["通用", "API 连接", "模型服务", "场景", "技能路由", "存储"]) {
+    for (const label of ["通用", "自动化", "API 连接", "模型服务", "场景", "技能路由", "存储"]) {
       expect(labels.some((l) => l.includes(label))).toBe(true);
     }
   });

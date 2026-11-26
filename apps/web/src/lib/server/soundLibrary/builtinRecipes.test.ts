@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { hasMediaTools } from "../mediaToolAvailability";
 import { BUILTIN_SOUND_RECIPES, LOOP_CROSSFADE_MS, buildBuiltinSoundArgs } from "./builtinRecipes";
 import { DEFAULT_SOUND_ASSET_QA_THRESHOLDS, judgeSoundAsset } from "./soundAssetQa";
 import { measureSoundFile } from "./soundMeasure";
@@ -122,20 +123,10 @@ describe("B-412-args", () => {
   });
 });
 
-function hasFfmpeg(): boolean {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const dir = mkdtempSync(join(tmpdir(), "sound-recipes-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe.skipIf(!hasFfmpeg())("B-412-render（真实 ffmpeg 渲染全部配方）", () => {
+describe.skipIf(!hasMediaTools())("B-412-render（真实 ffmpeg 渲染全部配方）", () => {
   it.each(BUILTIN_SOUND_RECIPES.map((recipe) => [recipe.id, recipe] as const))(
     "%s",
     async (_id, recipe) => {
@@ -218,7 +209,7 @@ function lowBandRmsDb(file: string, startSec: number, lengthSec: number): number
   return Number(rms);
 }
 
-describe.skipIf(!hasFfmpeg())("B-412-render 补充断言", () => {
+describe.skipIf(!hasMediaTools())("B-412-render 补充断言", () => {
   it("同一配方两次渲染逐字节一致（同一 ffmpeg 构建下可复现）", () => {
     const recipe = BUILTIN_SOUND_RECIPES.find((r) => r.id === "sfx.paper.flip");
     if (!recipe) throw new Error("recipe_missing");

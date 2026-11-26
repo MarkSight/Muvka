@@ -20,9 +20,29 @@ export interface SystemPromptLayers {
   basePrompt: string;
   /** 本次会话可见技能的短索引：名字 + 一句话描述，取自技能源的 `index()`。 */
   skillsIndex: { name: string; description: string }[];
+  /**
+   * 自动生产模式：开启后在提示词末尾追加 `AUTOMATION_MODE_PROMPT`。
+   *
+   * 会话也可以只在 `SessionOptions.automationMode` 上开启（见 `FrozenPrompt.withAutomationMode`），
+   * 两条路径等价且不会重复追加。默认 false，交互模式的提示词逐字节不变。
+   */
+  automationMode?: boolean;
 }
 
 const SEP = "=".repeat(80);
+
+/**
+ * 自动生产模式（`automationMode`）追加到 system prompt 末尾的指令段。
+ *
+ * 追加位置固定在技能索引之后，既有文本前缀逐字节不变：交互模式的提示词与缓存前缀不受影响。
+ * 边界：删除、覆盖已批准产出、取消正在运行的任务这类不可恢复操作仍然要停下，不允许自动执行。
+ */
+export const AUTOMATION_MODE_PROMPT = `AUTOMATION MODE IS ON (全自动生产模式已开启):
+- Execute the whole production flow end to end: plan, invoke the matching skills, run every stage, and keep going in the same turn without asking the user to confirm each step.
+- This supersedes the request_user_feedback choice rule above: do NOT ask for stage-by-stage confirmation and do NOT call request_user_feedback to offer choices. Pick the recommended option (the first choice) or the most reasonable default, state that decision briefly, and continue with the work.
+- Only when no safe default exists and required input is genuinely missing may you stop; then report the blocking reason in your final answer instead of asking a question.
+- Hard boundary stays: STOP and do not execute destructive or irreversible operations (deleting project data, overwriting approved assets, canceling running tasks) unless the user explicitly requested that exact operation.
+- When the work is complete, report the result plus a short list of the automatic decisions you made.`;
 
 /**
  * 按「角色 → 行为规则 → 技能索引」顺序拼接 prompt 文本，空层直接跳过。
@@ -53,6 +73,9 @@ export function buildSystemPrompt(layers: SystemPromptLayers): string {
     );
   }
 
+  // 追加在末尾：既有各段文本前缀逐字节不变，交互模式的 provider 前缀缓存不受影响。
+  if (layers.automationMode) parts.push(AUTOMATION_MODE_PROMPT);
+
   return parts.join("\n\n");
 }
 
@@ -64,9 +87,25 @@ export function buildSystemPrompt(layers: SystemPromptLayers): string {
  */
 export class FrozenPrompt {
   readonly text: string;
+  /** 构造输入的浅拷贝；`withAutomationMode` 靠它派生带自动模式段的提示词。 */
+  private readonly layers: SystemPromptLayers;
+
   constructor(layers: SystemPromptLayers) {
-    this.text = buildSystemPrompt(layers);
+    this.layers = { ...layers };
+    this.text = buildSystemPrompt(this.layers);
     Object.freeze(this);
+  }
+
+  /**
+   * 返回追加了自动生产指令段的派生提示词；构造时已经开启则返回自身。
+   *
+   * 会话在 `automationMode` 下调用它，因此宿主只传 `SessionOptions.automationMode` 也能得到
+   * 对应提示词；宿主也可以直接在 `SystemPromptLayers` 里传 `automationMode`，两条路径等价，
+   * 不会重复追加。
+   */
+  withAutomationMode(): FrozenPrompt {
+    if (this.layers.automationMode) return this;
+    return new FrozenPrompt({ ...this.layers, automationMode: true });
   }
 }
 

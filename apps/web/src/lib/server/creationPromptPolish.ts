@@ -53,7 +53,18 @@ export function polishSkillFor(
     };
   }
   if (familyId.startsWith("seedance")) return { name: "seedance-prompting", resources: [] };
-  if (modality === "image") return { name: "image-gen-usage", resources: [] };
+  if (familyId.startsWith("kling")) return { name: "kling-prompting", resources: [] };
+  if (familyId.startsWith("vidu")) return { name: "vidu-q3-prompting", resources: [] };
+  if (familyId.startsWith("wan")) return { name: "wan-video-prompting", resources: [] };
+  if (modality === "image") {
+    if (familyId.startsWith("doubao-seedream") || familyId.startsWith("seedream")) {
+      return { name: "seedream-image-prompting", resources: [] };
+    }
+    if (familyId.startsWith("qwen-image")) {
+      return { name: "qwen-image-prompting", resources: [] };
+    }
+    return { name: "image-gen-usage", resources: [] };
+  }
   return { name: "video-gen-prompting", resources: [] };
 }
 

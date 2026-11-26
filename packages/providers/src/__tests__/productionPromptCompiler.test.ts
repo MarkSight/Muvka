@@ -393,6 +393,11 @@ Context: ${slice.contextNotes}`);
 
   it("keeps the active model skills and resources as compiler-facing fixtures", () => {
     const seedance = skillResource("generation-prompting/seedance-prompting/SKILL.md");
+    const kling = skillResource("generation-prompting/kling-prompting/SKILL.md");
+    const vidu = skillResource("generation-prompting/vidu-q3-prompting/SKILL.md");
+    const wan = skillResource("generation-prompting/wan-video-prompting/SKILL.md");
+    const seedream = skillResource("generation-prompting/seedream-image-prompting/SKILL.md");
+    const qwenImage = skillResource("generation-prompting/qwen-image-prompting/SKILL.md");
     const universal = skillResource("generation-prompting/video-gen-prompting/SKILL.md");
     const h3 = skillResource("generation-prompting/minimax-h3/SKILL.md");
     const base = skillResource("generation-prompting/minimax-h3/references/base-prompt.md");
@@ -400,7 +405,7 @@ Context: ${slice.contextNotes}`);
       "generation-prompting/minimax-h3/references/reference-prompt.md",
     );
 
-    for (const skill of [seedance, universal, h3]) {
+    for (const skill of [seedance, kling, vidu, wan, seedream, qwenImage, universal, h3]) {
       expect(skill).toContain("productionPromptCompiler");
       expect(skill).toContain("## Runtime Tool Use");
       expect(skill).toContain("read_project_state({");

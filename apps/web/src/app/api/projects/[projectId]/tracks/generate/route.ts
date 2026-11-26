@@ -1,10 +1,3 @@
-import { serverContext } from "@/lib/server/context";
-import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
-import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
-import { clampTracksDurationToModel } from "@/lib/server/dataObjects/trackCommands";
-import { defaultModelRefForKind } from "@/lib/server/defaultModels";
-import { requireProject } from "@/lib/server/guard";
-import { approveTrackKeyframesForGeneration } from "@/lib/server/mediaCandidates";
 /**
  * 视频轨生成入口（单条或批量），每条轨建一个 `video_generation` 任务。
  *
@@ -15,6 +8,14 @@ import { approveTrackKeyframesForGeneration } from "@/lib/server/mediaCandidates
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：必须保留
  * `assertTaskEntrypoint`、`resolveProjectTaskBinding` 与 `workflowBinding` 的调用形态。
  */
+import { readAutomationPolicy } from "@/lib/server/automationPolicyStore";
+import { serverContext } from "@/lib/server/context";
+import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
+import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
+import { clampTracksDurationToModel } from "@/lib/server/dataObjects/trackCommands";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
+import { requireProject } from "@/lib/server/guard";
+import { approveTrackKeyframesForGeneration } from "@/lib/server/mediaCandidates";
 import {
   resolveModelParameterSpecsForProject,
   trackModelParameterConflicts,
@@ -28,14 +29,29 @@ import { routeTrackVideoModel } from "@/lib/server/trackVideoModelRouting";
 import { resolveComfyWorkflow, resolveJobProvider } from "@/lib/server/workers";
 import { storyboards, videoTracks } from "@muvka/db";
 import {
+  AUTOMATION_ACTOR_ID,
   type GenerationCapabilityConflict,
   ModelParameterValuesSchema,
   appliedModelParameters,
+  isGateAutomated,
   newId,
 } from "@muvka/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+
+/**
+ * 这次关键帧批准是否由自动生产策略代劳：命中 `keyframeApproval` 门时用固定自动化身份
+ * `AUTOMATION_ACTOR_ID` 留痕，候选门证据里就能区分「策略自动批」与「用户点击生成」。
+ * 策略读失败按未自动化处理（fail-safe），保持旧的人工批准路径不变。
+ */
+function keyframeApprovalAutomated(db: ReturnType<typeof serverContext>["db"]): boolean {
+  try {
+    return isGateAutomated(readAutomationPolicy(db), "keyframeApproval");
+  } catch {
+    return false;
+  }
+}
 
 const Body = z.object({
   trackIds: z.array(z.string()).min(1),
@@ -127,7 +143,8 @@ function videoDurationLimits(
  * （参数与所选模型规格冲突，附 `conflicts`，整批不建任务）；409 `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
  * 让界面按轨展示。
  * 副作用：准入前按分镜当前选中图与挂接资产重算轨道参考（`syncTrackReferences`，内容不变不写库）；
- * 点击生成通过既有候选 owner 批准当前首尾帧，已有有效批准复用；
+ * 点击生成通过既有候选 owner 批准当前首尾帧，已有有效批准复用；自动生产模式下该批准以
+ * `AUTOMATION_ACTOR_ID` 留痕（策略命中 `keyframeApproval` 门时）；
  * 新建 `video_generation` 任务并把对应轨迁到 `queue`；`createOrReuseActive` 按轨 id 判重，
  * 命中活动任务时复用、不再迁移状态。
  */
@@ -219,6 +236,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   });
   const admitted = new Set<string>();
   const modelsByTrack = new Map<string, string | null>();
+  // 策略是全局配置，一个请求内只读一次；自动模式下关键帧批准改用自动化身份留痕。
+  const automatedKeyframeApproval = keyframeApprovalAutomated(db);
   for (const row of rows) {
     // 采用 / 批准分镜图或改挂接都发生在提示词生成之后，轨道参考会过期；准入前按分镜当前状态重算（幂等）。
     // 重算失败不拦请求，由随后的连续性准入给出权威结论。
@@ -230,7 +249,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     const approval = approveTrackKeyframesForGeneration(db, {
       projectId,
       trackId: row.id,
-      reviewerId: project.userId,
+      reviewerId: automatedKeyframeApproval ? AUTOMATION_ACTOR_ID : project.userId,
     });
     if (!approval.ok) {
       failures.push({ trackId: row.id, code: approval.code, message: approval.code });
