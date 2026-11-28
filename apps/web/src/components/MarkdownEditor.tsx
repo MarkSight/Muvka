@@ -107,6 +107,7 @@ export function MarkdownEditor({
   heightClass = "min-h-[55vh]",
   toolbar,
   viewToolbar,
+  viewHeader,
   mentionProjectId,
   streaming,
   rewrite,
@@ -129,6 +130,8 @@ export function MarkdownEditor({
   toolbar?: ReactNode;
   /** 只在查看态显示的控件（如生成入口），避免出现在未保存草稿旁。 */
   viewToolbar?: ReactNode;
+  /** Actions for the saved document. Hidden while the creator is editing a draft. */
+  viewHeader?: ReactNode;
   /** 传入后 `@` 会打开项目资产提及建议。 */
   mentionProjectId?: string;
   /** 有活跃流时用只读实时文本代替保存内容，且不显示编辑入口。 */
@@ -229,9 +232,16 @@ export function MarkdownEditor({
     }
   };
 
+  const savedView = (body: ReactNode) => (
+    <>
+      {viewHeader}
+      {body}
+    </>
+  );
+
   // 生成中且不在编辑态时整块只读：显示实时流（还没出字就先显示保存内容），不给编辑入口。
   if (streaming?.active && !editing) {
-    return (
+    return savedView(
       <div className={`panel result-surface p-4 shrink-0 ${heightClass}`}>
         {headingText && (
           <div className="mb-3 border-b border-line pb-2">
@@ -241,7 +251,7 @@ export function MarkdownEditor({
           </div>
         )}
         <StreamingTextView text={streamedContent} plain />
-      </div>
+      </div>,
     );
   }
 
@@ -249,7 +259,7 @@ export function MarkdownEditor({
     // 查看态去掉与标题重复的首行；保存内容本身不动。
     const displayContent = withoutDuplicateLeadingTitle(content, title);
 
-    return (
+    return savedView(
       <div className={`panel result-surface p-4 shrink-0 ${heightClass}`}>
         <div className="mb-3 flex items-center gap-3 border-b border-line pb-2">
           {headingText && (
@@ -317,7 +327,7 @@ export function MarkdownEditor({
           <RewriteSuggestionView suggestion={rewrite.suggestion} rewrite={rewrite} />
         )}
         {generationContext && <GenerationContextPanel {...generationContext} />}
-      </div>
+      </div>,
     );
   }
 

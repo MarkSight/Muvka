@@ -8,7 +8,7 @@
  *   baseUrl 由调用方从 provider 配置行取出（个人连接优先，回退系统连接）。
  * 请求参数：像素尺寸总是按项目画幅覆盖 workflow 自带值，时长并入帧数换算；负向提示只有探测到
  *   `negativePromptPath` 时才写进图，H3 的 `weight_dtype` 只在 H3 任务上注入。
- * 超时语义：单请求 30s 上限（`MUVKA_COMFY_REQUEST_TIMEOUT_MS`），轮询执行预算 20 分钟（明确排队不计入）
+ * 超时语义：控制请求默认 30 秒，参考素材上传默认 10 分钟；均可配置。轮询执行预算 20 分钟（明确排队不计入）
  *   （`MUVKA_COMFY_POLL_TIMEOUT_MS`）。轮询超时只表示本地等不到结果，远端任务可能仍在跑，
  *   不代表生成失败——恢复路径见 `pollComfyJobResult`。
  * 连接失败的用户可见后果：抛出 `ComfyConnectionError`，其中文消息直接成为任务失败原因，
@@ -46,9 +46,21 @@ const POLL_FAST_ROUNDS = 10;
 // 远端 H3 over Tailscale：光冷启动就要约 5 分钟才进生成，所以默认预算 20 分钟（部署指引要求
 // 至少 15 分钟）；可用环境变量覆盖。
 const POLL_TIMEOUT_MS = Number(process.env.MUVKA_COMFY_POLL_TIMEOUT_MS ?? 20 * 60_000);
-/** 单请求上限：提交/上传/轮询超过这个时间没响应，就当作连接卡死并中止——这样死掉的
- * keep-alive socket 不会把并发度为 1 的 ComfyUI 池永久占住。 */
-const REQUEST_TIMEOUT_MS = Number(process.env.MUVKA_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
+// Node 的计时器超过 32 位有符号整数会退回 1ms。
+function configuredTimeout(raw: string | undefined): number | undefined {
+  const ms = Number(raw);
+  return Number.isInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? ms : undefined;
+}
+const configuredRequestTimeout = configuredTimeout(process.env.MUVKA_COMFY_REQUEST_TIMEOUT_MS);
+const REQUEST_TIMEOUT_MS = configuredRequestTimeout ?? 30_000;
+// 既有部署显式指定的通用时限继续涵盖上传，专属配置优先。
+function uploadTimeoutMs(): number {
+  return (
+    configuredTimeout(process.env.MUVKA_COMFY_UPLOAD_TIMEOUT_MS) ??
+    configuredRequestTimeout ??
+    600_000
+  );
+}
 const H3_PIXEL_LIMIT_ENV = "MUVKA_H3_MAX_PIXELS";
 const H3_WEIGHT_DTYPE_ENV = "MUVKA_H3_WEIGHT_DTYPE";
 const H3_WEIGHT_DTYPES: ReadonlySet<H3WeightDType> = new Set([
@@ -186,32 +198,43 @@ async function comfyFetch(
   url: string,
   init: RequestInit,
   signal?: AbortSignal,
-  retryScope: "any_transient" | "connect_only" = "any_transient",
+  operation: "request" | "upload" | "submit" = "request",
 ): Promise<Response> {
+  const timeoutMs = operation === "upload" ? uploadTimeoutMs() : REQUEST_TIMEOUT_MS;
   let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_CONNECT_RETRIES; attempt++) {
     throwIfAborted(signal);
     const ctrl = new AbortController();
     const onAbort = () => ctrl.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       return await fetchWithOutboundPolicy(url, {
         purpose: "provider",
         init,
         signal: ctrl.signal,
-        timeoutMs: REQUEST_TIMEOUT_MS,
+        timeoutMs,
       });
     } catch (err) {
       // 用户/调度器的主动取消不算连接失败。
       if (signal?.aborted) throw new Error("cancelled");
       lastErr = err;
+      if (
+        operation === "upload" &&
+        (ctrl.signal.aborted || (err instanceof Error && err.name === "TimeoutError"))
+      ) {
+        // 已经等完整个上传窗口。外层任务负责下一次尝试，避免在同一轮重传数遍大文件。
+        throw new Error(
+          `参考素材上传超时（${timeoutMs / 1000} 秒）。生成任务尚未提交到 ComfyUI。`,
+          { cause: err },
+        );
+      }
       // 自家超时触发（AbortError 但任务 signal 未中止）或瞬时 socket 错误——小退避后重试，
       // 否则抛出可读错误。
-      // `connect_only`（`/prompt` 提交）：只有「连接没建立」才重试。其余失败可能已把任务送到
+      // `/prompt` 提交只有「连接没建立」才重试。其余失败可能已把任务送到
       // 网关，再发一次会在 ComfyUI 里悄悄排两份重复任务。
       const retryable =
-        retryScope === "connect_only"
+        operation === "submit"
           ? isConnectNotEstablished(err)
           : isTransientConnectionError(err) || (err instanceof Error && err.name === "AbortError");
       if (retryable && attempt < MAX_CONNECT_RETRIES) {
@@ -312,6 +335,7 @@ async function uploadImage(
       `${trimBase(baseUrl)}/upload/image`,
       { method: "POST", body: form },
       undefined,
+      "upload",
     );
     throwIfAborted(signal);
     if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
@@ -347,7 +371,7 @@ async function queuePrompt(
         body: JSON.stringify({ prompt: graph, client_id: clientId }),
       },
       signal,
-      "connect_only",
+      "submit",
     );
   } catch (err) {
     if (!(err instanceof ComfyConnectionError)) throw err;

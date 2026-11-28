@@ -12,27 +12,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assets,
+  comfyApiFiles,
   createDb,
   deliveryGateRuns,
   mediaAssetVersions,
   mediaCandidates,
+  modelBindings,
   projects,
   providerConfigs,
   runMigrations,
+  scriptEpisodes,
   storyboardAssets,
   storyboards,
+  tasks,
   users,
 } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import { TaskCenter, type TaskRow } from "@muvka/tasks";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { planAssetGeneration } from "./assetGenerationPolicy";
+import * as comfyClient from "./comfyClient";
 import type {
   ContinuityFrameObservation,
   ContinuityVisionAnalyzer,
 } from "./continuityQualityEvaluator";
-import { encodeModelRef } from "./llm";
+import * as llm from "./llm";
 import { selectMediaCandidate } from "./mediaCandidates";
+import { encodeModelRef } from "./modelRef";
+import { retryTaskWithCurrentModel } from "./taskRetry";
 import { runImageGeneration } from "./workers";
 
 const migrationsDirectory = join(
@@ -166,6 +174,139 @@ function submitBody() {
     (request) => request.method === "POST" && request.url.endsWith("/v1/images/generations"),
   )?.body;
 }
+
+describe("regression: Studio 图片任务在出图前报 prompt_target_profile_missing（2026-11-28）", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(["asset", "storyboard"] as const)(
+    "新建资产、重试分镜均按任务选定的工作流出图：%s",
+    async (kind) => {
+      const db = makeDb();
+      const projectId = "prj_1";
+      db.update(projects)
+        .set({ artStyle: "2d_flat_design" })
+        .where(eq(projects.id, projectId))
+        .run();
+      const textToImageModel = "comfyui-studio-image-t2i";
+      const composeModel = "comfyui-studio-image-compose1";
+      const defaultPin = `${textToImageModel}:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;
+      const selectedModel = kind === "asset" ? textToImageModel : composeModel;
+      const workflowId =
+        kind === "asset"
+          ? COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i
+          : COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose1;
+      const ref = encodeModelRef("comfyui", `${selectedModel}:${workflowId}`);
+      db.insert(providerConfigs)
+        .values([
+          {
+            id: "pc_comfy",
+            providerId: "comfyui",
+            userId: "usr_1",
+            enabled: true,
+            inputValues: { baseUrl: "http://fake.provider.test" },
+            enabledModels: [],
+          },
+          {
+            id: "pc_text",
+            providerId: "openai-compatible",
+            userId: "usr_1",
+            enabled: true,
+            inputValues: { apiKey: "test", baseUrl: "http://text.test" },
+            enabledModels: ["custom"],
+          },
+        ])
+        .run();
+      db.insert(modelBindings)
+        .values({
+          id: "bnd_image",
+          kind: "image",
+          slot: "default",
+          providerId: "comfyui",
+          modelName: defaultPin,
+        })
+        .run();
+      const graph = JSON.stringify({ title: selectedModel });
+      db.insert(comfyApiFiles)
+        .values({ id: workflowId, name: selectedModel, kind: "image", json: graph, createdAt: 1 })
+        .run();
+      const targetId = kind === "asset" ? "prop" : "shot_gate";
+      if (kind === "asset") {
+        db.insert(assets)
+          .values({
+            id: targetId,
+            projectId,
+            type: "prop",
+            name: "断刀",
+            description: "刀尖断裂",
+            createdAt: 1,
+            updatedAt: 1,
+          })
+          .run();
+      } else {
+        seedGatedStoryboard(db, null);
+        db.insert(scriptEpisodes)
+          .values({
+            id: "episode",
+            projectId,
+            episode: 1,
+            name: "第一集",
+            content: "雨中进站",
+            createdAt: 1,
+            updatedAt: 1,
+          })
+          .run();
+        db.update(storyboards)
+          .set({ scriptEpisodeId: "episode", videoDesc: { visual: "车站入口" } })
+          .where(eq(storyboards.id, targetId))
+          .run();
+      }
+
+      const call = vi.fn().mockResolvedValue({
+        text: kind === "asset" ? "磨损的刀柄上缠着麻绳。" : "@图1 走进雨中的车站。",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1 },
+      });
+      vi.spyOn(llm, "buildRecordingLlmClient").mockReturnValue({ call });
+      const submit = vi
+        .spyOn(comfyClient, "runComfyJob")
+        .mockResolvedValue("http://fake.provider.test/files/result.png");
+      const center = new TaskCenter(db);
+      const type = kind === "asset" ? "asset_image_generation" : "storyboard_image_generation";
+      center.registerWorker(type, (task) => runImageGeneration(db, task, kind));
+      const row = center.create({
+        projectId,
+        type,
+        relatedObject: { kind, id: targetId },
+        model: ref,
+        payload: { promptMode: "regenerate" },
+      });
+      if (kind === "storyboard") {
+        db.update(tasks)
+          .set({ state: "failed", failureReason: "[prompt_target_profile_missing]" })
+          .where(eq(tasks.id, row.id))
+          .run();
+        expect(retryTaskWithCurrentModel(db, center, row.id)).toMatchObject({
+          state: "pending",
+          model: ref,
+          retryCount: 1,
+        });
+      }
+      await center.tick();
+      expect(center.get(row.id)).toMatchObject({ state: "succeeded", failureReason: null });
+      expect(call).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: "openai-compatible::custom",
+          system: expect.stringContaining(`"modelName":"${selectedModel}"`),
+        }),
+      );
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit.mock.calls[0]?.[1]).toBe(graph);
+      expect(db.select().from(mediaCandidates).all()).toEqual([
+        expect.objectContaining({ state: "succeeded", model: selectedModel, targetId }),
+      ]);
+    },
+  );
+});
 
 describe("image worker continuity manifest", () => {
   it("sends character, scene and prop selected by the compiled carrier and freezes the same refs", async () => {

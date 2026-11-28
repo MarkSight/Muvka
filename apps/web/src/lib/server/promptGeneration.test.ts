@@ -18,6 +18,7 @@ import {
   derivedAssets,
   episodeProductionWorkspaces,
   mediaAssetVersions,
+  modelBindings,
   projects,
   providerConfigs,
   referenceBreakdownShots,
@@ -33,6 +34,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@muvka/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@muvka/providers";
 import {
   type CapabilityProfile,
   type LightingSpec,
@@ -175,6 +177,63 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(ids).not.toContain("base_asset");
     expect(resolved.source).toContain("图片画布必须是 16:9");
     expect(resolved.source).not.toContain("第二集暴雨");
+  });
+
+  it("regression: Studio 文生图工作流导致资产提示词立即报模型缺失（2026-11-28）", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "prop",
+        projectId: "prj_1",
+        type: "prop",
+        name: "断刀",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "pc_comfy",
+        providerId: "comfyui",
+        enabled: true,
+        inputValues: {},
+        enabledModels: [],
+      })
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "binding",
+        kind: "image",
+        slot: "default",
+        providerId: "comfyui",
+        modelName: `comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`,
+      })
+      .run();
+    const preview = () => previewObjectPromptBasis(db, "prj_1", { kind: "asset", id: "prop" });
+    const profile = preview().manifest.nodes.find((node) => node.id === "target_profile");
+    expect(JSON.parse(profile?.summary ?? "null")).toMatchObject({
+      providerId: "comfyui",
+      modelName: "comfyui-studio-image-t2i",
+      modes: ["text"],
+    });
+
+    db.update(providerConfigs)
+      .set({ enabled: false })
+      .where(eq(providerConfigs.id, "pc_comfy"))
+      .run();
+    expect(preview).toThrowError(
+      expect.objectContaining({ code: "prompt_target_profile_missing" }),
+    );
+    db.update(providerConfigs)
+      .set({ enabled: true })
+      .where(eq(providerConfigs.id, "pc_comfy"))
+      .run();
+    for (const modelName of ["comfyui-unknown:cwf_test", "comfyui-video:cwf_test"]) {
+      db.update(modelBindings).set({ modelName }).where(eq(modelBindings.id, "binding")).run();
+      expect(preview).toThrowError(
+        expect.objectContaining({ code: "prompt_target_profile_missing" }),
+      );
+    }
   });
 
   it("衍生资产把基础身份与变化量同时纳入闭包，基础资产缺失时拒绝执行", () => {
@@ -1689,9 +1748,21 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     expect(resolved.manifest.nodes.some((node) => node.id.startsWith("promo_"))).toBe(false);
   });
 
-  it("动态 ComfyUI 工作流引用按规范模型能力解析提示词方言", () => {
+  it.each([
+    ["comfyui::comfyui-video:cwf_72aa70d78cb04e1b8ebc", "comfyui-video", "first_frame"],
+    [
+      `comfyui::comfyui-minimax-h3-studio-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoI2v}`,
+      "comfyui-minimax-h3-studio-i2v",
+      "minimax_h3_basic",
+    ],
+    [
+      `comfyui-minimax-h3-studio-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoI2v}`,
+      "comfyui-minimax-h3-studio-i2v",
+      "minimax_h3_basic",
+    ],
+  ])("动态 ComfyUI 工作流引用 %s 按规范模型能力解析提示词方言", (ref, name, format) => {
     const db = makeTrackFixture({
-      model: "comfyui::comfyui-video:cwf_72aa70d78cb04e1b8ebc",
+      model: ref,
       firstImagePath: "objects/sb_1.png",
     });
     db.insert(providerConfigs)
@@ -1700,7 +1771,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
         providerId: "comfyui",
         enabled: true,
         inputValues: { baseUrl: "http://127.0.0.1:8188" },
-        enabledModels: ["comfyui-video:cwf_72aa70d78cb04e1b8ebc"],
+        enabledModels: [],
       })
       .run();
 
@@ -1708,7 +1779,12 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       kind: "video_track",
       id: "trk_1",
     });
-    expect(resolved.manifest.nodes.map((node) => node.id)).toContain("target_profile");
+    const profile = resolved.manifest.nodes.find((node) => node.id === "target_profile");
+    expect(JSON.parse(profile?.summary ?? "null")).toMatchObject({
+      providerId: "comfyui",
+      modelName: name,
+      promptFormat: format,
+    });
   });
 
   it("first_frame 模型缺首帧图片时入队被拒绝，不创建注定失败的任务", () => {

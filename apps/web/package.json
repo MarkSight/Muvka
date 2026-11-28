@@ -18,7 +18,8 @@
     "start": "node ../../scripts/next-serve.mjs start",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
-    "test:e2e:home": "playwright test --config playwright.home.config.ts"
+    "test:e2e:home": "playwright test --config playwright.home.config.ts",
+    "test:e2e:production": "playwright test --config playwright.production.config.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.0",

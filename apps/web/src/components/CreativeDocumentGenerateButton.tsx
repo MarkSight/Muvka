@@ -24,7 +24,7 @@ import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 /** 可生成的创作文档类型；与 worker 的 `payload.target` 取值一一对应。 */
 export type CreativeDocumentTarget =
@@ -64,6 +64,21 @@ export function CreativeDocumentGenerateButton({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const refreshResult = useCallback(() => {
+    if (!episodeId) return;
+    if (target === "shooting_plan") {
+      void queryClient.invalidateQueries({
+        queryKey: ["episode-workspace", projectId, episodeId, target],
+      });
+    } else if (target === "derived_assets") {
+      void queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episodeId] });
+    } else if (target === "storyboard_table") {
+      void queryClient.invalidateQueries({
+        queryKey: ["episode-storyboard-table", projectId, episodeId],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
+    }
+  }, [target, projectId, episodeId, queryClient]);
   const tasks = useQuery({
     queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
@@ -82,20 +97,16 @@ export function CreativeDocumentGenerateButton({
       }),
     onSuccess: () => {
       invalidateTasksQuery(queryClient, projectId);
+      refreshResult();
     },
   });
   const taskRows = tasks.data?.tasks ?? [];
   const active = isCreativeDocumentTaskActive(taskRows, target, episodeId);
   const previousActive = useRef(false);
   useEffect(() => {
-    if (mode === "repair" && previousActive.current && !active) {
-      void queryClient.invalidateQueries({
-        queryKey: ["episode-storyboard-table", projectId, episodeId],
-      });
-      void queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
-    }
+    if (previousActive.current && !active) refreshResult();
     previousActive.current = active;
-  }, [active, mode, projectId, episodeId, queryClient]);
+  }, [active, refreshResult]);
   const state = taskButtonState({
     label: label ?? (mode === "repair" ? t.autoRepairStoryboard : t.generateCurrentContent),
     activeLabel: mode === "repair" ? t.repairingStoryboard : t.generating,

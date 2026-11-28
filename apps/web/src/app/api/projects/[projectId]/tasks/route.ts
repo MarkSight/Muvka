@@ -12,15 +12,14 @@ import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
 import { deleteTaskBatch, retryFailedBatch } from "@/lib/server/taskRetry";
 import { resolveTaskThumbnails } from "@/lib/server/taskThumbnail";
+import { TASK_BATCH_MAX_IDS } from "@/lib/taskBatch";
 import { videoTracks } from "@muvka/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
-const BATCH_ACTIONS_MAX_IDS = 50;
-
 /** Shared request guard for the id-list batch actions (retry_batch / delete_batch). */
 function readBatchTaskIds(value: unknown): string[] | null {
-  if (!Array.isArray(value) || value.length < 1 || value.length > BATCH_ACTIONS_MAX_IDS) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > TASK_BATCH_MAX_IDS) {
     return null;
   }
   const valid = value.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
@@ -128,9 +127,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
  * 鉴权与隔离：`requireProject`；`retry_batch` 把 `projectId` 一起交给 `retryFailedBatch` 逐个复查归属，
  * `cancel_unfinished` 只影响本项目。
  * 输入：body 形如 `{action, taskIds}`，没有 zod schema——`taskIds` 手写校验（必须是数组、1 到 50 个、
- * 每个都是去空白后非空的字符串），`action` 只认 `retry_batch` 与 `cancel_unfinished`。
+ * 每个都是去空白后非空的字符串）。`delete_batch` 与 `retry_batch` 共用这个上限。
  * 输出：`retry_batch` 返回 `{retried, skipped}`——`retried` 是重排后的任务行，`skipped` 逐条给出
- * `reason`（`not_found` | `not_failed_at_retry_time`）；`cancel_unfinished` 返回 `{cancelled}`，是取消条数。
+ * `reason`（`not_found` | `not_failed_at_retry_time`）；`delete_batch` 返回 `{deleted, skipped}`；
+ * `cancel_unfinished` 返回 `{cancelled}`，是取消条数。
  * 错误：404 `not_found`；400 `invalid_input`（`taskIds` 不合法）或 `unsupported_action`（未知动作）。
  * 副作用：`retry_batch` 逐个重排失败任务（非失败态、找不到或不属于本项目的跳过并列原因）；
  * `cancel_unfinished` 取消本项目全部 pending/running 任务。批量重试不是事务性的，中途出错时已重排的保持重排。

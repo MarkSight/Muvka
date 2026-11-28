@@ -48,7 +48,7 @@ import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { batchRetryMessage } from "@/lib/client/retryPolicy";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
-import { type TaskRow, tasksQueryKey } from "@/lib/client/taskQueueStore";
+import { type TaskRow, deleteSelectedTasks, tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -553,10 +553,9 @@ export default function TasksPage() {
 }
 
 /**
- * 失败任务的批量操作栏：全选/清空 + 批量重试，报价取自选中任务共享的类型。
+ * 失败任务的批量操作栏：全选/清空、重试和删除，报价取自选中任务共享的类型。
  *
- * 一条失败任务都没有时整条栏不渲染（`return null`）。重试要先过确认弹窗，确认后才发 `retry_batch`；
- * 请求失败只在本栏里显示提示，不影响表格。`busy` 与 `failed` 都是本栏的局部状态。
+ * 没有失败任务时隐藏。重试与删除均需确认，删除分批提交，中途失败也刷新列表。
  */
 function FailedBatchActions({
   projectId,
@@ -591,7 +590,7 @@ function FailedBatchActions({
   const selectedIds = selectedTasks.map((task) => task.id);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (tasks.length === 0) return null;
 
@@ -608,7 +607,7 @@ function FailedBatchActions({
     });
     if (!approved) return;
     setBusy(true);
-    setFailed(false);
+    setErrorMessage(null);
     try {
       await api(`/api/projects/${projectId}/tasks`, {
         method: "POST",
@@ -616,7 +615,7 @@ function FailedBatchActions({
       });
       await onChanged();
     } catch {
-      setFailed(true);
+      setErrorMessage(t.operationFailed);
     } finally {
       setBusy(false);
     }
@@ -632,17 +631,14 @@ function FailedBatchActions({
     });
     if (!approved) return;
     setDeleting(true);
-    setFailed(false);
+    setErrorMessage(null);
     try {
-      await api(`/api/projects/${projectId}/tasks`, {
-        method: "POST",
-        json: { action: "delete_batch", taskIds: selectedIds },
-      });
+      await deleteSelectedTasks(projectId, selectedIds);
       selection.clear();
-      await onChanged();
     } catch {
-      setFailed(true);
+      setErrorMessage(t.queueDeleteInterrupted);
     } finally {
+      await onChanged();
       setDeleting(false);
     }
   };
@@ -688,9 +684,9 @@ function FailedBatchActions({
         {t.queueDeleteSelected}
       </button>
       <span className="text-fg-subtle">{summary.loading ? t.loading : ""}</span>
-      {failed && (
+      {errorMessage && (
         <p role="alert" className="text-status-danger-fg">
-          {t.operationFailed}
+          {errorMessage}
         </p>
       )}
       {dialog}

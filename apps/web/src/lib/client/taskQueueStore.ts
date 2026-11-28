@@ -16,12 +16,34 @@
  */
 
 import { api } from "@/lib/api";
+import { TASK_BATCH_MAX_IDS } from "@/lib/taskBatch";
 import type { TaskState, TaskType } from "@muvka/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
 /** 兜底轮询间隔，单位毫秒。 */
 export const TASK_QUEUE_REFETCH_INTERVAL_MS = 30_000;
+
+/** 顺序提交本次确认的任务，汇总服务端实际删除、跳过的条数。请求失败即停。 */
+export async function deleteSelectedTasks(projectId: string, selectedIds: readonly string[]) {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/tasks`;
+  let deleted = 0;
+  let skipped = 0;
+  for (let offset = 0; offset < selectedIds.length; offset += TASK_BATCH_MAX_IDS) {
+    const taskIds = selectedIds.slice(offset, offset + TASK_BATCH_MAX_IDS);
+    const batch = await api<{ deleted: string[]; skipped: { id: string; reason: string }[] }>(
+      path,
+      {
+        method: "POST",
+        json: { action: "delete_batch", taskIds },
+      },
+    );
+    deleted += batch.deleted.length;
+    skipped += batch.skipped.length;
+  }
+  return { deleted, skipped };
+}
+
 /**
  * 轮询选项：默认只在页面可见时轮询；调用方（系统通知）在窗口未激活且还有活动任务时传 true，
  * 让后台页面也保持 30 秒轮询——后台页面的项目事件流 30 秒后会断开，不轮询就看不到任务结束。

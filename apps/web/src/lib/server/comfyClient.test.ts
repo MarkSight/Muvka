@@ -641,6 +641,69 @@ describe("D-210 提交阶段分类", () => {
 
   const uploadOk = () => Response.json({ name: "ref.png" });
 
+  // docs/fixlog/2026-11-28-ComfyUI参考素材上传超时.md
+  it.each([
+    { label: "慢上传成功后只入队一次", elapsed: 45_000, limit: undefined },
+    { label: "超过配置的上传时限时明确未送达", elapsed: 45_000, limit: "35000" },
+  ])("regression: $label（2026-11-28）", async ({ elapsed, limit }) => {
+    vi.stubEnv("MUVKA_COMFY_UPLOAD_TIMEOUT_MS", limit);
+    vi.useFakeTimers();
+    let started!: () => void;
+    const uploading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const paths: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path === "/upload/image") {
+        started();
+        return new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(uploadOk()), elapsed);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(init.signal?.reason);
+            },
+            { once: true },
+          );
+        });
+      }
+      if (path === "/prompt") return Response.json({ prompt_id: "slow-ref" });
+      if (path === "/history/slow-ref")
+        return Response.json({
+          "slow-ref": { outputs: { "110": { videos: [{ filename: "out.mp4", type: "output" }] } } },
+        });
+      throw new Error(`unexpected URL: ${path}`);
+    });
+    try {
+      const result = runComfyJob(
+        "http://workflow.test",
+        JSON.stringify(videoGraph),
+        intent(),
+      ).catch((error: unknown) => error);
+      // 先等真实磁盘读取结束、fetch 已收到 multipart，再推进虚拟时钟。
+      await uploading;
+      await vi.runAllTimersAsync();
+      if (limit) {
+        expect(await result).toMatchObject({
+          classification: "not_accepted",
+          stage: "upload",
+          message: expect.stringContaining("上传超时"),
+        });
+      } else {
+        expect(await result).toContain("out.mp4");
+      }
+      expect(paths).toEqual(
+        limit ? ["/upload/image"] : ["/upload/image", "/prompt", "/history/slow-ref"],
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("参考图上传阶段连接失败 → not_accepted，且 /prompt 从未发出", async () => {
     const calls: string[] = [];
     const error = await failureOf(

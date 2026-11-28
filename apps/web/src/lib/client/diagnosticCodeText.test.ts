@@ -5,6 +5,7 @@ import {
   DIAGNOSTIC_CODES,
   diagnosticCodeText,
   diagnosticGateStatusText,
+  diagnosticReasonDetailsText,
   diagnosticReasonText,
   findDiagnosticCode,
   knownDiagnosticCodeText,
@@ -799,6 +800,16 @@ describe("D-213 ComfyUI 提交失败码白话", () => {
       "[comfy_submission_error] [comfy_submission_not_delivered] The generation service is still unreachable; will retry (1/2)";
     const exhausted =
       "[comfy_submission_error] [comfy_submission_not_delivered] The generation service is still unreachable; will not retry (2/2)";
+
+    it.each([retrying, exhausted])(
+      "regression: 展开提交失败保留服务详情，正确显示重试次数（2026-11-28）",
+      (reason) => {
+        const t = DICTIONARIES.zh;
+        expect(diagnosticReasonDetailsText(reason, t)).toBe(
+          `${diagnosticReasonText(reason, t)}\n\nThe generation service is still unreachable`,
+        );
+      },
+    );
 
     it.each(LOCALES)("%s：显示第 N 次自动重提与预占已释放，不露原码与 will retry", (locale) => {
       const t = DICTIONARIES[locale];
