@@ -15,6 +15,7 @@ export function productionModelKindForTab(tab: string): ProductionModelKind | nu
   switch (tab) {
     case "asset_list":
     case "shooting_plan":
+    case "material_images":
     case "storyboard_table":
       return "image";
     case "video_tracks":

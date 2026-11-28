@@ -24,7 +24,11 @@ import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { batchRetryMessage } from "@/lib/client/retryPolicy";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
-import { type TaskQueueFilter, useTaskQueue } from "@/lib/client/taskQueueStore";
+import {
+  type TaskQueueFilter,
+  deleteSelectedTasks,
+  useTaskQueue,
+} from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ListTodo, Loader2, Trash2 } from "lucide-react";
@@ -46,11 +50,6 @@ type BatchRetryResponse = {
   skipped: { id: string; reason: string }[];
 };
 
-type BatchDeleteResponse = {
-  deleted: string[];
-  skipped: { id: string; reason: string }[];
-};
-
 /** 面板暴露的三个过滤器；进行中的任务只在「全部」里看。 */
 const FILTERS: readonly TaskQueueFilter[] = ["all", "succeeded", "failed"];
 
@@ -62,7 +61,7 @@ function interpolate(template: string, values: Record<string, number>): string {
 /**
  * 渲染队列面板：气泡态只显示活动任务数，展开后是过滤器、批量区与任务列表。
  *
- * 失败集合变化时用 `replaceAll` 重置勾选（用 ref 记住已初始化的 key，避免每次渲染都覆盖用户选择）；
+ * 新出现的失败任务默认勾选，刷新时保留用户已取消的勾选；
  * 只有选中单一任务类型时才有批量重试入口，混合类型在这里整块不渲染。
  */
 export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWidgetProps) {
@@ -77,16 +76,15 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   const [feedback, setFeedback] = useState<string | null>(null);
   const failedTasks = queue.byFilter("failed") as QueueTask[];
   const failedIds = useMemo(() => failedTasks.map((task) => task.id), [failedTasks]);
-  const failedIdsKey = failedIds.join(",");
-  const selectionInitializedFor = useRef<string | null>(null);
-  const { selected, toggle, replaceAll, clear } = useSelection(failedIds);
+  const previousFailedIds = useRef(new Set<string>());
+  const { selected, toggle, replaceAll, clear, addMany } = useSelection(failedIds);
 
-  // 只有失败集合真的变了才重置勾选：集合不变时保留用户的逐个勾选
+  // 删除一批后列表会缩短；重试剩余批次时，用户排除的旧记录应继续未选中。
   useEffect(() => {
-    if (selectionInitializedFor.current === failedIdsKey) return;
-    selectionInitializedFor.current = failedIdsKey;
-    replaceAll(failedIds);
-  }, [failedIds, failedIdsKey, replaceAll]);
+    const added = failedIds.filter((id) => !previousFailedIds.current.has(id));
+    previousFailedIds.current = new Set(failedIds);
+    if (added.length > 0) addMany(added);
+  }, [failedIds, addMany]);
 
   // 客户端分页：只渲染已加载的部分，其余靠「加载更多」追加
   const visibleTasks = queue.byFilter(filter).slice(0, visibleCount) as QueueTask[];
@@ -161,21 +159,10 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   });
 
   const deleteBatch = useMutation({
-    mutationFn: (taskIds: string[]) =>
-      api<BatchDeleteResponse>(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
-        method: "POST",
-        json: { action: "delete_batch", taskIds },
-      }),
-    onSuccess: (result) => {
-      invalidateTasksQuery(queryClient, projectId);
-      setFeedback(
-        interpolate(t.queueDeleteResult, {
-          deleted: result.deleted.length,
-          skipped: result.skipped.length,
-        }),
-      );
-    },
-    onError: () => setFeedback(t.operationFailed),
+    mutationFn: (taskIds: string[]) => deleteSelectedTasks(projectId, taskIds),
+    onSuccess: (result) => setFeedback(interpolate(t.queueDeleteResult, result)),
+    onError: () => setFeedback(t.queueDeleteInterrupted),
+    onSettled: () => invalidateTasksQuery(queryClient, projectId),
   });
 
   const navigateToTask = (task: QueueTask) => {

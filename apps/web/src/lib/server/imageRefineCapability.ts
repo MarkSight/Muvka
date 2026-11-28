@@ -13,6 +13,7 @@ import {
 } from "@muvka/providers";
 import type { InputContract } from "@muvka/shared";
 import { eq } from "drizzle-orm";
+import { parseMediaModelRef } from "./modelRef";
 import { resolveJobProvider } from "./workers";
 
 export type RefineMode = "inpaint" | "mark_edit" | "view_relight";
@@ -30,12 +31,6 @@ export interface RefineCapabilities {
   /** identity_ref 槽位上限；未解析时为 0。 */
   referenceLimit: number;
   modes: Record<RefineMode, { available: boolean; reason: RefineUnavailableReason | null }>;
-}
-
-/** 与 `workers.ts` 的模型引用解析同形态：可带 `provider::` 前缀，ComfyUI 模型可带 `:<工作流 id>` 后缀。 */
-function requestedModelName(modelRef: string): string {
-  const rest = modelRef.includes("::") ? modelRef.slice(modelRef.indexOf("::") + 2) : modelRef;
-  return /^(comfyui-[a-z0-9-]+):.+$/.exec(rest)?.[1] ?? rest;
 }
 
 function allUnavailable(
@@ -76,7 +71,11 @@ export function resolveImageRefineCapabilities(
     );
     if (!model || model.kind !== "image") return allUnavailable(modelRef, "model_unresolved");
     // 请求的模型与实际落到的模型不一致（连接失效后落到别的模型）时不替用户换模型。
-    if (requestedModelName(modelRef) !== resolved.modelName) {
+    const requested = parseMediaModelRef(modelRef);
+    if (
+      requested.modelName !== resolved.modelName ||
+      (requested.providerId && requested.providerId !== resolved.def.id)
+    ) {
       return allUnavailable(modelRef, "model_unresolved");
     }
 

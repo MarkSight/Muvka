@@ -126,6 +126,15 @@ describe("imageModelReferenceLimit", () => {
     expect(imageModelReferenceLimit(db, PROJECT, "personal_fire::doubao-seedream-5.0-pro")).toBe(8);
   });
 
+  it("个人连接显式引用含冒号的模型名时按该连接的完整声明查找", () => {
+    const db = makeDb();
+    const modelName = "comfyui-studio-image-t2i:custom";
+    definePersonalImageModel(db, "personal_fire", modelName, ["multi_reference"]);
+    connect(db, "personal_fire");
+    connect(db, "comfyui");
+    expect(imageModelReferenceLimit(db, PROJECT, `personal_fire::${modelName}`)).toBe(8);
+  });
+
   it("内置 Seedream 的声明容量是 8", () => {
     const db = makeDb();
     connect(db, "doubao-seedream");

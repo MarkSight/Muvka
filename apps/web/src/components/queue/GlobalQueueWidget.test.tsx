@@ -116,7 +116,7 @@ describe("GlobalQueueWidget queue card contract", () => {
       "utf8",
     );
     expect(source).toContain('json: { action: "retry_batch", taskIds }');
-    expect(source).toContain('json: { action: "delete_batch", taskIds }');
+    expect(source).toContain("deleteSelectedTasks(projectId, taskIds)");
     // A batch delete is irreversible — it must be gated behind a destructive
     // confirm and must reuse the shared count message.
     expect(source).toContain("queueDeleteSelectedConfirm");

@@ -96,6 +96,14 @@ describe("D-021 generation-capabilities 只读投影", () => {
     expect(body.videoModels.every((m) => m.ref.includes("::") && m.name.length > 0)).toBe(true);
   });
 
+  it("分镜默认的 Studio 文生图工作流能够显示模型声明的负面提示词控件", async () => {
+    mocks.defaultModelRefForKind.mockReturnValue("comfyui::comfyui-studio-image-t2i:cwf_test");
+    const response = await GET(request("prj_1", { kind: "storyboard", id: "sb_1" }), {
+      params: Promise.resolve({ projectId: "prj_1" }),
+    });
+    expect(await response.json()).toMatchObject({ supportsNegativePrompt: true });
+  });
+
   it("image 目标类型不返回 videoModels", async () => {
     mocks.defaultModelRefForKind.mockReturnValue("hailuo-minimax::MiniMax-Text-01");
     const response = await GET(request("prj_1", { kind: "asset", id: "a_1" }), {

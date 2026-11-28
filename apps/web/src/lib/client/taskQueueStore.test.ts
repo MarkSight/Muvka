@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TASK_QUEUE_REFETCH_INTERVAL_MS,
+  deleteSelectedTasks,
   deriveTaskQueue,
   taskQueueRefetchOptions,
   tasksQueryKey,
@@ -76,5 +77,36 @@ describe("task queue store logic", () => {
       refetchInterval: 30_000,
       refetchIntervalInBackground: true,
     });
+  });
+});
+
+describe("deleteSelectedTasks", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sums actual deletions and skips across two full batches", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `id-${i}`);
+    const fetchBatch = vi.fn(async (_path: string, init: RequestInit) => {
+      const { taskIds } = JSON.parse(String(init.body)) as { taskIds: string[] };
+      return Response.json({
+        deleted: taskIds.slice(1),
+        skipped: [{ id: taskIds[0], reason: "not_found" }],
+      });
+    });
+    vi.stubGlobal("fetch", fetchBatch);
+    await expect(deleteSelectedTasks("project", ids)).resolves.toEqual({ deleted: 98, skipped: 2 });
+    expect(fetchBatch).toHaveBeenCalledTimes(2);
+    const sent = fetchBatch.mock.calls.flatMap(([, init]) => JSON.parse(String(init.body)).taskIds);
+    expect(sent).toEqual(ids);
+  });
+
+  it("stops sending further batches after a request fails", async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `id-${i}`);
+    const fetchBatch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ deleted: ids.slice(0, 50), skipped: [] }))
+      .mockRejectedValueOnce(new Error("connection lost"));
+    vi.stubGlobal("fetch", fetchBatch);
+    await expect(deleteSelectedTasks("project", ids)).rejects.toThrow("network_unreachable");
+    expect(fetchBatch).toHaveBeenCalledTimes(2);
   });
 });

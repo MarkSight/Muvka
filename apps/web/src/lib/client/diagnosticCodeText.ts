@@ -738,7 +738,18 @@ export function diagnosticReasonDetailsText(
   const code = findDiagnosticCode(reason);
   if (!code) return reason;
   const explanation = diagnosticReasonText(reason, t, params);
-  const detail = reason
+  // 任务中心可在提交分类外再包一层码。只剥离这个已知前缀，保留服务原文中的方括号。
+  let source = reason;
+  if (code.startsWith("comfy_submission_")) {
+    source = source.replace(/^(\s*(?:Error:\s*)?)\[comfy_submission_error\]\s*/, "$1");
+    if (DIAGNOSTIC_ENTRIES[code]?.retryKeys) {
+      source = source.replace(
+        /; will (?:not )?retry \(\d+\/\d+\)(?:; next action: [\w_]+)?\s*$/,
+        "",
+      );
+    }
+  }
+  const detail = source
     .replace(code, "")
     .replace(/^\s*Error:\s*/i, "")
     .replace(/^\s*\[\]\s*/, "")

@@ -89,20 +89,13 @@ function optionList(values: string[]): ClipPlanOption[] {
   return values.map((id) => ({ id, label: id }));
 }
 
-/** 渲染三段策划卡片；`clipPlanOnly` 只保留片段计划段（批量页用的窄视图）。 */
-export function PromoPlanningFlow({
-  projectId,
-  clipPlanOnly = false,
-}: {
-  projectId: string;
-  clipPlanOnly?: boolean;
-}) {
+/** 渲染三段策划卡片：世界圣经 → 叙事策略 → 片段计划。买量（`game_promo`）剧本页的整页内容。 */
+export function PromoPlanningFlow({ projectId }: { projectId: string }) {
   // 骨架 / 策略生成任务结束后失效文档查询，页面不再停在 v0。
   useWorkspaceTaskRefresh(projectId);
-  const visibleKinds = clipPlanOnly ? kinds.filter((spec) => spec.kind === "clip_plan") : kinds;
   return (
     <div className="space-y-4" data-testid="promo-planning-flow">
-      {visibleKinds.map((spec) => (
+      {kinds.map((spec) => (
         <PromoPlanningCard key={spec.kind} projectId={projectId} spec={spec} />
       ))}
     </div>

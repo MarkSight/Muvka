@@ -257,14 +257,26 @@ export async function approveCandidateGate(
  * 按 `targetId`（缺省取 `id`）去重并保序；其余失败原样返回。
  */
 export function splitMissingKeyframeFailures<
-  F extends { id?: string; targetId?: string; code?: string; error?: string; message?: string },
+  F extends {
+    id?: string;
+    targetId?: string;
+    trackId?: string;
+    code?: string;
+    error?: string;
+    message?: string;
+  },
 >(failures: readonly F[]): { missingKeyframeTrackIds: string[]; otherFailures: F[] } {
   const missingKeyframeTrackIds: string[] = [];
   const otherFailures: F[] = [];
   for (const failure of failures) {
     const raw = `${failure.code ?? ""} ${failure.error ?? ""} ${failure.message ?? ""}`;
-    const trackId = failure.targetId ?? failure.id;
-    if (raw.includes("reference_capacity_insufficient") && trackId) {
+    const trackId = failure.targetId ?? failure.trackId ?? failure.id;
+    if (
+      trackId &&
+      /reference_capacity_insufficient|video_track_(?:first_frame|keyframes)_missing|video_keyframe_approval_required/.test(
+        raw,
+      )
+    ) {
       if (!missingKeyframeTrackIds.includes(trackId)) missingKeyframeTrackIds.push(trackId);
     } else {
       otherFailures.push(failure);

@@ -27,3 +27,16 @@ export function parseModelRef(modelRef?: string | null): {
     modelName: modelRef.slice(index + MODEL_REF_SEPARATOR.length) || null,
   };
 }
+
+/** 媒体模型按名称查能力，ComfyUI 派发另外使用绑定的工作流 ID。旧任务可省略 provider 前缀。 */
+export function parseMediaModelRef(modelRef?: string | null): {
+  providerId: string | null;
+  modelName: string | null;
+  workflowFileId?: string;
+} {
+  const ref = parseModelRef(modelRef);
+  if (ref.providerId && ref.providerId !== "comfyui") return ref;
+  const workflow = ref.modelName?.match(/^(comfyui-[a-z0-9-]+):(.+)$/u);
+  if (!workflow?.[1]) return ref;
+  return { providerId: "comfyui", modelName: workflow[1], workflowFileId: workflow[2] };
+}

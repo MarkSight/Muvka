@@ -13,6 +13,7 @@ import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { resolveModelParameterSpecsForProject } from "@/lib/server/modelParameterSpecs";
+import { parseMediaModelRef } from "@/lib/server/modelRef";
 import { resolveOwnerIdForProject } from "@/lib/server/providerConfigResolution";
 import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
 import { PromptTargetKind, visibleModelParameterSpecs } from "@muvka/shared";
@@ -44,9 +45,7 @@ function findDeclaredModel(
   modelRef: string,
   kind: ModelKind,
 ): { provider: ProviderDef; model: CapabilityModel } | null {
-  const [providerHint, modelName] = modelRef.includes("::")
-    ? modelRef.split("::", 2)
-    : [null, modelRef];
+  const { providerId: providerHint, modelName } = parseMediaModelRef(modelRef);
   for (const provider of defs) {
     if (providerHint && provider.id !== providerHint) continue;
     const model = provider.models.find(

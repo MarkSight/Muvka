@@ -312,6 +312,7 @@ import {
 } from "./mediaCandidates";
 import { runMediaCompatPreview } from "./mediaCompat";
 import { matchesDeclaredMediaType } from "./mediaSignature";
+import { parseMediaModelRef } from "./modelRef";
 import {
   buildChapterLengthInstruction,
   buildChapterRewriteInstruction,
@@ -3248,39 +3249,6 @@ function resolvedModel(resolved: ResolvedJobProvider) {
 }
 
 /**
- * 解析存储的模型引用。要处理 UI 能产生的四种形态：
- *   `"seedance-2-0"`                        → 纯模型名
- *   `"comfyui::comfyui-image:cwf_1"`        → 带 provider 前缀的引用（项目默认）
- *   `"comfyui-image:cwf_1"`                 → ComfyUI 工作流引用（绑定行）
- *   `"comfyui-minimax-h3-configa-i2v:cwf_1"` → 命名 ComfyUI 模型 + 它注册的工作流
- *                                            （不限 `comfyui-image`/`comfyui-video` 两个占位名，
- *                                            任何声明的 comfyui 模型都可带工作流 id 后缀）
- * ComfyUI 形态会同时取出工作流文件 id 与规范模型名。
- */
-function parseModelSelection(raw?: string | null): {
-  providerId?: string;
-  modelName?: string;
-  workflowFileId?: string;
-} {
-  if (!raw) return {};
-  let providerId: string | undefined;
-  let rest = raw;
-  const sep = raw.indexOf("::");
-  if (sep !== -1) {
-    providerId = raw.slice(0, sep) || undefined;
-    rest = raw.slice(sep + 2);
-  }
-  const comfy = COMFY_MODEL_WORKFLOW_RE.exec(rest);
-  if (comfy) {
-    return { providerId: "comfyui", modelName: comfy[1], workflowFileId: comfy[2] };
-  }
-  return { providerId, modelName: rest };
-}
-
-/** ComfyUI 模型名自带工作流 pin 的形态：`comfyui-<模型>:<工作流id>`。 */
-const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
-
-/**
  * 解析一个能服务 `kind` 的已启用 provider：显式模型 → 全局默认绑定 → 第一个启用的连接。
  * 凭证层按 projectId 的 owner 解析（个人连接 → 系统兜底，见
  * docs/designs/2026-08-20-用户绑定LLM连接隔离.md），保证一个用户的生成不会跑在另一个用户的 key 上。
@@ -3315,7 +3283,7 @@ export function resolveJobProviderForOwner(
   // 「冻结模型必须仍被服务」校验把每个 pin ≠ 默认的合法请求都判成 model_binding_missing。
   // pin 已失效才落回默认/绑定/首个，此时 dispatch 点的比对仍给出类型化失败，绝不静默回退（D-004）。
   const explicit = ownerDefaultModelSource(db, ownerId, kind);
-  const sel = parseModelSelection(modelRef);
+  const sel = parseMediaModelRef(modelRef);
   if (!sel.modelName && explicit?.unavailable) {
     throw new Error(
       `connection_unavailable: the connection for your default ${kind} model is disabled or deleted — re-enable it or pick another default in Settings`,
@@ -3378,7 +3346,7 @@ export function resolveJobProviderForOwner(
     )
     .get();
   if (binding) {
-    const bsel = parseModelSelection(binding.modelName);
+    const bsel = parseMediaModelRef(binding.modelName);
     const match = candidates.find(
       (c) => c.def.id === binding.providerId && c.modelName === bsel.modelName,
     );
@@ -3416,7 +3384,7 @@ export function imageModelReferenceLimit(
   projectId: string,
   modelRef: string,
 ): number | null {
-  const selected = parseModelSelection(modelRef);
+  const selected = parseMediaModelRef(modelRef);
   if (!selected.modelName) return null;
   try {
     const resolved = resolveJobProvider(db, projectId, "image", modelRef);
@@ -4980,7 +4948,7 @@ export async function runImageGeneration(
         db,
         task.projectId,
         { kind: targetKind, id },
-        { traceOperationId: task.id },
+        { traceOperationId: task.id, imageModel: task.model },
       );
     } catch (error) {
       if (signal?.aborted) {
@@ -6573,7 +6541,6 @@ export async function runCreationGeneration(
         // against a request frozen on the previous content. Legacy attempts
         // without a frozen hash are still pinned by their model name: a dead
         // binding is a typed failure, never a silent fallback to the latest row.
-        const parsedPin = pinnedModelName ? COMFY_MODEL_WORKFLOW_RE.exec(pinnedModelName) : null;
         const frozenWorkflowHash =
           typeof attempt.wireSummary?.workflowHash === "string"
             ? attempt.wireSummary.workflowHash
@@ -6582,7 +6549,8 @@ export async function runCreationGeneration(
           typeof attempt.wireSummary?.workflowId === "string"
             ? attempt.wireSummary.workflowId
             : null;
-        const pinnedWorkflowId = frozenWorkflowId ?? parsedPin?.[2] ?? null;
+        const pinnedWorkflowId =
+          frozenWorkflowId ?? parseMediaModelRef(pinnedModelName).workflowFileId;
         if (pinnedWorkflowId) {
           const pinned = db
             .select({ json: comfyApiFiles.json })

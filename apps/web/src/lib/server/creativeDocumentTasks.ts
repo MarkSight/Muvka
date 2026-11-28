@@ -52,6 +52,7 @@ import {
 } from "@muvka/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
+import { DERIVED_ASSETS_NONE_DECLARATION } from "../derivedAssetPlan";
 import {
   type DomainResult,
   type OperationContext,
@@ -137,7 +138,7 @@ export interface ClipPlanGenerationInput {
  * 以它为硬契约：0 次写入 + 该声明 = 合法完成；0 次写入 + 无声明 = 任务失败
  *（generated_content_missing）。packages/skills 侧有 contract 测试钉住该短语。
  */
-export const DERIVED_ASSETS_NONE_DECLARATION = "无需衍生资产";
+export { DERIVED_ASSETS_NONE_DECLARATION };
 
 /** 创作文档入队的稳定错误：`code` 给客户端，`status` 是对应的 HTTP 状态码。 */
 export class CreativeDocumentTaskError extends Error {

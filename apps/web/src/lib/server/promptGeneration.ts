@@ -90,6 +90,7 @@ import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
+import { parseMediaModelRef } from "./modelRef";
 import { projectBlockingToPromptText } from "./promptBlockingProjection";
 import {
   projectLightingToPromptText,
@@ -116,6 +117,13 @@ import { resolveTrackAspect } from "./trackAspect";
 
 /** 待生成提示词的目标对象：`kind` 决定走哪一段依赖闭包与校验规则。 */
 export type Target = { kind: PromptTargetKind; id: string };
+
+interface PromptResolutionOptions {
+  authoringModel?: string | null;
+  translateTo?: "en" | "zh" | null;
+  /** 图片任务入队时选定的出图模型。单独撰写提示词时取项目默认图片模型。 */
+  imageModel?: string | null;
+}
 
 /** 一次依赖解析的完整结果；`system` 与 `source` 直接作为这次 LLM 调用的输入。 */
 type ResolvedPrompt = {
@@ -622,7 +630,9 @@ export function enqueueObjectPromptGeneration(
   metadata: Record<string, unknown> = {},
 ) {
   const input = GenerateObjectPromptInputSchema.parse(raw);
-  const resolved = resolveObjectPrompt(db, projectId, input.target, input.authoringModel);
+  const resolved = resolveObjectPrompt(db, projectId, input.target, {
+    authoringModel: input.authoringModel,
+  });
   const expected = input.expectedPromptFingerprint ?? promptFingerprint(resolved.currentPrompt);
   if (input.mode === "generate" && resolved.currentPrompt.trim()) {
     throw new PromptGenerationError(
@@ -743,7 +753,8 @@ export async function runObjectPromptGeneration(
     task.payload.translateTo === "en" || task.payload.translateTo === "zh"
       ? task.payload.translateTo
       : null;
-  const before = resolveObjectPrompt(db, task.projectId, target, task.model, translateTo);
+  const options = { authoringModel: task.model, translateTo } as const;
+  const before = resolveObjectPrompt(db, task.projectId, target, options);
   assertPromptPrerequisites(before);
   assertManifestClosed(before.manifest);
   // 唯一不能被覆盖的东西：入队之后有人独立「撰写」过这个对象的提示词。这与依赖漂移无关。
@@ -768,7 +779,7 @@ export async function runObjectPromptGeneration(
       });
       return;
     }
-    const after = resolveObjectPrompt(db, task.projectId, target, task.model);
+    const after = resolveObjectPrompt(db, task.projectId, target, options);
     if (!after.currentPrompt.trim()) {
       throw new PromptGenerationError("prompt_empty_response", "生成器没有返回有效提示词。");
     }
@@ -801,7 +812,7 @@ export async function runObjectPromptGeneration(
   }
 
   db.transaction((tx) => {
-    const latest = resolveObjectPrompt(tx, task.projectId, target, task.model);
+    const latest = resolveObjectPrompt(tx, task.projectId, target, options);
     // 只防「半读」：本对象自己的提示词在生成期间被撰写，或它的依赖在生成期间漂移
     // （跟生成起点 before 比，不跟更早的入队快照比）。生成开始前的漂移无所谓——
     // output 本来就是按当时的 before 依赖算出来的。
@@ -935,19 +946,9 @@ export async function authorObjectPrompt(
   db: MuvkaDb,
   projectId: string,
   target: Target,
-  options: {
-    authoringModel?: string | null;
-    translateTo?: "en" | "zh" | null;
-    traceOperationId: string;
-  },
+  options: PromptResolutionOptions & { traceOperationId: string },
 ): Promise<string> {
-  const before = resolveObjectPrompt(
-    db,
-    projectId,
-    target,
-    options.authoringModel,
-    options.translateTo,
-  );
+  const before = resolveObjectPrompt(db, projectId, target, options);
   assertPromptPrerequisites(before);
   assertManifestClosed(before.manifest);
   const output = await authorPromptOutput(
@@ -959,7 +960,7 @@ export async function authorObjectPrompt(
     options.traceOperationId,
   );
   db.transaction((tx) => {
-    const latest = resolveObjectPrompt(tx, projectId, target, options.authoringModel);
+    const latest = resolveObjectPrompt(tx, projectId, target, options);
     if (
       promptFingerprint(latest.currentPrompt) !== promptFingerprint(before.currentPrompt) ||
       latest.manifest.fingerprint !== before.manifest.fingerprint
@@ -1064,8 +1065,7 @@ export function resolveObjectPrompt(
   db: MuvkaDb | DbTransaction,
   projectId: string,
   target: Target,
-  authoringModel?: string | null,
-  translateTo?: "en" | "zh" | null,
+  { authoringModel, translateTo, imageModel }: PromptResolutionOptions = {},
 ): ResolvedPrompt {
   // 只按 id 取项目，不做归属校验：用户隔离由调用方负责（route 经 `requireProject`，
   // worker 用任务行上的 projectId）。
@@ -1176,7 +1176,7 @@ export function resolveObjectPrompt(
           "prompt_style_section_missing",
           "风格 Skill 缺少该基础资产的小节。",
         );
-      const profile = imagePromptProfile(db, projectId);
+      const profile = imagePromptProfile(db, projectId, imageModel);
       add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "基础资产事实");
       add(
         "style_section",
@@ -1304,7 +1304,7 @@ export function resolveObjectPrompt(
         "prompt_style_section_missing",
         "风格 Skill 缺少该衍生资产的小节。",
       );
-    const profile = imagePromptProfile(db, projectId);
+    const profile = imagePromptProfile(db, projectId, imageModel);
     // 视角衍生行的变化方向由确定性视角文本承担，不能再回落 `pose` 的「转身三视图」模板。
     const viewSpec = readStoredViewSpec(row.viewSpec);
     const templateDefault = viewSpec
@@ -1540,7 +1540,7 @@ export function resolveObjectPrompt(
         "prompt_style_section_missing",
         "风格 Skill 缺少分镜提示词小节。",
       );
-    const profile = imagePromptProfile(db, projectId);
+    const profile = imagePromptProfile(db, projectId, imageModel);
     add(
       "target",
       "storyboards",
@@ -1697,7 +1697,7 @@ export function resolveObjectPrompt(
       .get();
     if (!row) throw new PromptGenerationError("prompt_target_not_found", "图片流不存在。");
     const anchors = artStyleAnchors(db, projectId);
-    const profile = imagePromptProfile(db, projectId);
+    const profile = imagePromptProfile(db, projectId, imageModel);
     const facts = pickImageFlow(row);
     add("target", "image_flows", "required", facts, ["emit", "validate"], "图片流事实");
     add(
@@ -2001,7 +2001,7 @@ export function previewObjectPromptBasis(
   authoringModel?: string | null,
   translateTo?: "en" | "zh" | null,
 ): PromptBasisPreview {
-  const resolved = resolveObjectPrompt(db, projectId, target, authoringModel, translateTo);
+  const resolved = resolveObjectPrompt(db, projectId, target, { authoringModel, translateTo });
   return {
     manifest: resolved.manifest,
     referenceMap: resolved.referenceMap,
@@ -2060,10 +2060,17 @@ function resolveStyle(
   };
 }
 
-/** 项目的图片模型提示词画像；取默认图片模型，缺模型或没声明能力时抛 `prompt_target_profile_missing`。 */
-function imagePromptProfile(db: MuvkaDb | DbTransaction, projectId: string) {
-  const modelRef = defaultModelRefForKind(db, projectId, "image");
-  const resolved = resolveImageModel(db, projectId, modelRef);
+/** 已选图片模型的提示词能力；独立撰写和没有模型记录的旧任务使用项目默认值。 */
+function imagePromptProfile(
+  db: MuvkaDb | DbTransaction,
+  projectId: string,
+  modelRef?: string | null,
+) {
+  const resolved = resolveImageModel(
+    db,
+    projectId,
+    modelRef ?? defaultModelRefForKind(db, projectId, "image"),
+  );
   return {
     providerId: resolved.providerId,
     modelName: resolved.model.modelName,
@@ -2122,12 +2129,7 @@ function resolveModel<K extends "image" | "video">(
       "prompt_target_profile_missing",
       `没有可用的${kind === "image" ? "图片" : "视频"}模型。`,
     );
-  const [providerHint, rawModelName] = ref.includes("::") ? ref.split("::", 2) : [null, ref];
-  // ComfyUI 的模型绑定可能带注册过的 workflow 文件 id（例如 comfyui-video:cwf_...）。
-  // 那个 id 由 worker 另行解析；提示词侧需要的是内置的标准能力，才能选对引擎方言与关键帧契约。
-  const dynamicWorkflow = rawModelName.match(/^(comfyui-(image|video)):.+$/u);
-  const modelName =
-    providerHint === "comfyui" && dynamicWorkflow ? dynamicWorkflow[1] : rawModelName;
+  const { providerId: providerHint, modelName } = parseMediaModelRef(ref);
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const enabled = new Set(
     enabledProviderConfigsForOwner(db, ownerId).map((entry) => entry.config.providerId),

@@ -19,7 +19,9 @@
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { NextAction, ProductionStep, nextStepLabel } from "@/components/production/ProductionStep";
 import { api } from "@/lib/api";
+import { useEpisodeWorkspace } from "@/lib/client/episodeWorkspace";
 import {
   isStreaming,
   useGenerationStream,
@@ -27,18 +29,7 @@ import {
 } from "@/lib/client/generationStream";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-
-interface Workspace {
-  id: string;
-  /** 产物种类，与路由的 `kind` 一致。 */
-  kind: string;
-  content: string;
-  /** 乐观并发版本号，保存时作为 `expectedVersion` 回传，界面角落显示 `v{n}`。 */
-  version: number;
-  /** 最后更新时间，epoch 毫秒。 */
-  updatedAt: number;
-}
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 /** 把产物种类翻成标题；未知种类原样显示（不隐藏、不猜测）。 */
 function workspaceHeading(kind: string, t: ReturnType<typeof useI18n>["t"]) {
@@ -71,23 +62,19 @@ export function EpisodeWorkspaceEditor({
   episodeId,
   kind,
   episodeNumber,
+  onPrepareImages,
 }: {
   projectId: string;
   episodeId: string;
   kind: string;
   /** 人读的集号（EP3 就是 3）。给了才会额外订阅 `ep#N` 占位流键，见组件说明。 */
   episodeNumber?: number;
+  onPrepareImages?: () => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const queryKey = ["episode-workspace", projectId, episodeId, kind];
-  const workspace = useQuery({
-    queryKey,
-    queryFn: () =>
-      api<{ workspace: Workspace | null }>(
-        `/api/projects/${projectId}/episodes/${episodeId}/workspaces/${kind}`,
-      ),
-  });
+  const workspace = useEpisodeWorkspace(projectId, episodeId, kind);
 
   const save = useMutation({
     // 没读到旧数据时给 0：与库里的版本不一致就会被拒绝，不会静默覆盖。
@@ -137,12 +124,21 @@ export function EpisodeWorkspaceEditor({
     if (isStreaming(streamById) || streamById) return streamById;
     if (isStreaming(streamByNum) || streamByNum) return streamByNum;
     // 兜底：任意一条正在流的拍摄计划切片。
-    const active = allShootingPlanStreams.find((s) => isStreaming(s));
+    const active = allShootingPlanStreams.find(
+      (s) => isStreaming(s) && (!onPrepareImages || s.key === "shooting_plan:surface"),
+    );
     return active ?? null;
   })();
 
   if (workspace.isLoading) {
     return <LoadingPanel label={t.loading} className="min-h-[55vh]" />;
+  }
+  if (onPrepareImages && workspace.isError) {
+    return (
+      <ProductionStep step={2} title={t.productionStepReadError}>
+        <NextAction label={t.retry} onClick={() => void workspace.refetch()} />
+      </ProductionStep>
+    );
   }
   const content = workspace.data?.workspace?.content ?? "";
 
@@ -156,8 +152,28 @@ export function EpisodeWorkspaceEditor({
       heightClass="min-h-[55vh]"
       mentionProjectId={projectId}
       streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
+      viewHeader={
+        onPrepareImages && (
+          <ProductionStep step={2} title={t.productionPlanScenes}>
+            {isStreaming(stream) ? (
+              <output>{t.generating}</output>
+            ) : content.trim() ? (
+              <NextAction label={t.productionMaterialImages} onClick={onPrepareImages} />
+            ) : (
+              <CreativeDocumentGenerateButton
+                projectId={projectId}
+                episodeId={episodeId}
+                target="shooting_plan"
+                label={nextStepLabel(t, t.productionGeneratePlan)}
+                variant="primary"
+              />
+            )}
+          </ProductionStep>
+        )
+      }
       viewToolbar={
         // 只在拍摄计划、正文为空且没有流时给生成入口——有内容时重生成会覆盖，交给别的入口。
+        !onPrepareImages &&
         kind === "shooting_plan" &&
         !content.trim() &&
         !isStreaming(stream) && (

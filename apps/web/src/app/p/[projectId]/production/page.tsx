@@ -74,11 +74,21 @@ import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardProcessingAction";
 import { formatDurationSeconds } from "@/components/home/mediaVersionFormat";
-import { splitMissingKeyframeFailures } from "@/components/mediaCandidateStripModel";
+import {
+  canManuallyApprove,
+  splitMissingKeyframeFailures,
+} from "@/components/mediaCandidateStripModel";
 import { AudioStagePanel } from "@/components/production/AudioStagePanel";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { PlanFindingsList } from "@/components/production/PlanFindingsList";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
+import {
+  NextAction,
+  NextCandidate,
+  ProductionStep,
+  imageStepState,
+  nextStepLabel,
+} from "@/components/production/ProductionStep";
 import { ProductionVideoModelControl } from "@/components/production/ProductionVideoModelControl";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
@@ -100,6 +110,7 @@ import {
   submitWithContinuityConfirmation,
 } from "@/lib/client/continuityConfirm";
 import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
+import { useEpisodeWorkspace } from "@/lib/client/episodeWorkspace";
 import {
   isStreaming,
   useGenerationStream,
@@ -128,6 +139,7 @@ import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview
 import {
   type TaskLike,
   isActiveTask,
+  isCreativeDocumentTaskActive,
   isEquivalentTaskActive,
   latestObjectPromptFailure,
   promptButtonLabel,
@@ -143,6 +155,7 @@ import {
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
 import { trackPreviewMedia } from "@/lib/client/trackPreviewMedia";
+import { planDeclaresNoVariants } from "@/lib/derivedAssetPlan";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -312,15 +325,10 @@ function ProductionPageBody() {
   const [manualVideoModel, setManualVideoModel] = useState(false);
   const [videoModelParameters, setVideoModelParameters] = useState<ModelParameterValues>({});
 
-  // 页签写回 URL：刷新和分享能回到同一个页签；用 replaceState 是为了不往历史里塞页签切换记录。
+  const requestedTab = searchParams.get("tab");
   useEffect(() => {
-    const current = searchParams?.get("tab");
-    if (active !== current) {
-      const params = new URLSearchParams(searchParams?.toString() ?? "");
-      params.set("tab", active);
-      window.history.replaceState(null, "", `?${params.toString()}`);
-    }
-  }, [active, searchParams]);
+    setActive(requestedTab ?? "asset_list");
+  }, [requestedTab]);
 
   // 页头模型选择是 viewer 便利：挂载后按项目恢复 image / video 选择，写入失败只影响持久化。
   useEffect(() => {
@@ -339,6 +347,24 @@ function ProductionPageBody() {
 
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
   const workflowAnchor = useWorkflowAnchor(projectId);
+  const goToStep = (tab: string, nextEpisode = episodeId, focus?: string) => {
+    if (!nextEpisode) return;
+    setActive(tab);
+    setEpisodeId(nextEpisode);
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", tab);
+    params.set("scriptEpisodeId", nextEpisode);
+    if (focus) params.set("focus", focus);
+    else params.delete("focus");
+    window.history.replaceState(null, "", `?${params.toString()}`);
+    workflowAnchor.setAnchor({
+      stageId: "production",
+      objectKind: "script_episode",
+      objectId: nextEpisode,
+      episodeId: nextEpisode,
+      subTab: tab,
+    });
+  };
   // 告诉 Agent 面板当前在哪个阶段/页签/集，它据此决定可用的工具与上下文。
   useAgentSurfaceOverrides(
     useMemo(
@@ -386,10 +412,10 @@ function ProductionPageBody() {
   // 只读跳转：等目标页签渲染完，再滚到对应行并短暂高亮。
   const focusEpisode = searchParams.get("scriptEpisodeId");
   const focusRaw = searchParams.get("focus");
+  const linkedEpisodeId = rows.find((ep) => ep.id === focusEpisode)?.id;
   useEffect(() => {
-    if (!focusEpisode || !rows.some((ep) => ep.id === focusEpisode)) return;
-    setEpisodeId(focusEpisode);
-  }, [focusEpisode, rows]);
+    if (linkedEpisodeId) setEpisodeId(linkedEpisodeId);
+  }, [linkedEpisodeId]);
   const focusTarget = useMemo(() => {
     if (!focusRaw) return null;
     // 只接受 `kind:id` 形式；kind 不在白名单内一律忽略，避免拿到任意选择器。
@@ -438,11 +464,11 @@ function ProductionPageBody() {
     (item) => item.kind === "script_episode_storyboards_missing",
   );
 
-  // 页签顺序为用户固定裁决（2026-10-09 二次裁定，取代同日早前的「分镜表在前」）：资产清单 →
-  // 拍摄计划 → 分镜表 → 视频轨；页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
+  // 补图放在拍摄计划之后，本集要用的造型在这里确定。
   const tabs = [
     { kind: "asset_list", label: t.assetList },
     { kind: "shooting_plan", label: t.shootingPlan },
+    { kind: "material_images", label: t.productionMaterialImages },
     { kind: "storyboard_table", label: t.storyboardTable },
     { kind: "video_tracks", label: t.videoTracks },
     { kind: "audio", label: t.audio },
@@ -504,7 +530,7 @@ function ProductionPageBody() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      {/* 页头分两行（F-019）：第一行标题 + 四个视图页签（不折行，窄时横向滚动），第二行集数下拉 +
+      {/* 页头分两行（F-019）：第一行标题 + 视图页签（不折行，窄时横向滚动），第二行集数下拉 +
           制作模式；集数下拉因此总能完整可见，不与页签争宽。 */}
       <PageToolbar
         title={t.production}
@@ -520,7 +546,8 @@ function ProductionPageBody() {
                   type="button"
                   key={tab.kind}
                   className={`tab shrink-0 whitespace-nowrap ${active === tab.kind ? "tab-active" : ""}`}
-                  onClick={() => setActive(tab.kind)}
+                  aria-current={active === tab.kind ? "page" : undefined}
+                  onClick={() => goToStep(tab.kind)}
                 >
                   {tab.label}
                 </button>
@@ -537,17 +564,7 @@ function ProductionPageBody() {
           {rows.length > 0 && (
             <EpisodeSelect
               value={episodeId ?? ""}
-              onChange={(nextEpisodeId) => {
-                setEpisodeId(nextEpisodeId);
-                // 切集同时更新工作流锚点，Agent 与续作提示才有正确的落点。
-                workflowAnchor.setAnchor({
-                  stageId: "production",
-                  objectKind: "script_episode",
-                  objectId: nextEpisodeId,
-                  episodeId: nextEpisodeId,
-                  subTab: active,
-                });
-              }}
+              onChange={(nextEpisodeId) => goToStep(active, nextEpisodeId)}
               ariaLabel={t.selectEpisode}
               episodes={rows}
             />
@@ -643,18 +660,23 @@ function ProductionPageBody() {
 
           {active === "shooting_plan" && (
             <EpisodeWorkspaceEditor
+              key={episodeId}
               projectId={projectId}
               episodeId={episodeId}
               kind={active}
               episodeNumber={selected?.episode}
+              onPrepareImages={() => goToStep("material_images")}
             />
           )}
           {active === "storyboard_table" && (
             <EpisodeStoryboardTable
+              key={episodeId}
               projectId={projectId}
               episodeId={episodeId}
               episodeNumber={selected?.episode}
               imageModel={imageModel}
+              goToStep={goToStep}
+              focusedStoryboardId={focusTarget?.kind === "storyboard" ? focusTarget.id : undefined}
               onFocusStoryboard={(storyboardId) =>
                 workflowAnchor.setAnchor({
                   stageId: "production",
@@ -666,8 +688,11 @@ function ProductionPageBody() {
               }
             />
           )}
-          {active === "asset_list" && (
+          {(active === "asset_list" || active === "material_images") && (
             <EpisodeAssetsPanel
+              key={`${episodeId}:${active}`}
+              prepareImages={active === "material_images"}
+              goToStep={goToStep}
               projectId={projectId}
               episodeId={episodeId}
               episode={selected}
@@ -676,11 +701,14 @@ function ProductionPageBody() {
           )}
           {active === "video_tracks" && (
             <EpisodeTracksPanel
+              key={episodeId}
               projectId={projectId}
               episodeId={episodeId}
               videoModel={manualVideoModel ? videoModel : null}
               videoModelParameters={manualVideoModel ? videoModelParameters : undefined}
-              onGoToStoryboardTable={() => setActive("storyboard_table")}
+              onGoToStoryboardTable={(id) =>
+                goToStep("storyboard_table", episodeId, id && `storyboard:${id}`)
+              }
             />
           )}
           {active === "audio" && <AudioStagePanel projectId={projectId} episodeId={episodeId} />}
@@ -844,10 +872,14 @@ function EpisodeAssetsPanel({
   episodeId,
   episode,
   imageModel,
+  prepareImages,
+  goToStep,
 }: {
   projectId: string;
   episodeId: string;
   episode?: EpisodeSummary;
+  prepareImages: boolean;
+  goToStep: (tab: string) => void;
   /** 页头选中的图像模型 ref；null = 服务端默认解析链。 */
   imageModel: string | null;
 }) {
@@ -863,12 +895,16 @@ function EpisodeAssetsPanel({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const plan = useEpisodeWorkspace(projectId, episodeId, "shooting_plan", prepareImages);
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
-      api<{ assets: Asset[]; derivedAssets: DerivedAsset[]; mediaCandidates: MediaCandidate[] }>(
-        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
-      ),
+      api<{
+        assets: Asset[];
+        derivedAssets: DerivedAsset[];
+        mediaCandidates: MediaCandidate[];
+        links: { assetKind: string; assetId: string }[];
+      }>(`/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   // 分镜引用与分镜表共用同一份缓存：本集分镜引用到、却没挂进本集资产清单的资产也要能被「选择全部未生成」选中。
@@ -1089,26 +1125,173 @@ function EpisodeAssetsPanel({
     );
   };
 
+  const extractButton = episode && (
+    <ExtractAssetsButton
+      projectId={projectId}
+      episode={episode}
+      disabled={assets.length > 0}
+      disabledHint={t.extractDisabledHint}
+      guided={!assets.length}
+      onError={(error) => setOperationMessage(taskSubmissionErrorMessage(error, t))}
+    />
+  );
+  // The asset catalog also lists variants from other episodes of the same character.
+  // Only this episode's explicit links belong in the guided generation queue.
+  const episodeVariants = new Set(
+    data.data?.links
+      ?.filter((link) => link.assetKind === "derived_asset")
+      .map((link) => link.assetId),
+  );
+  const derivedRows = (data.data?.derivedAssets ?? []).filter((row) => episodeVariants.has(row.id));
+  const savedPlan = plan.data?.workspace;
+  const analyzing = isCreativeDocumentTaskActive(taskRows, "derived_assets", episodeId);
+  const analyzed = taskRows.some(
+    (task) =>
+      task.type === "creative_document_generation" &&
+      task.payload?.target === "derived_assets" &&
+      task.payload?.episodeId === episodeId &&
+      task.state === "succeeded" &&
+      (task.createdAt ?? 0) >= (savedPlan?.updatedAt ?? 0),
+  );
+  const needsAnalysis =
+    !analyzed && !derivedRows.length && !planDeclaresNoVariants(savedPlan?.content ?? "");
+
+  const baseWork = (prepareImages ? assets : [])
+    .filter((asset) => assetMedia(asset).kind === "image")
+    .map((asset) => {
+      const candidates = candidatesByTarget.get(`asset:${asset.id}:image`) ?? [];
+      return {
+        asset,
+        candidates,
+        state: imageStepState(
+          Boolean(assetMedia(asset).src || asset.filePath),
+          candidates,
+          isActiveGenerationState(asset.generationState) ||
+            isAssetImageTaskActive(taskRows, asset.id),
+        ),
+      };
+    });
+  const derivedWork = derivedRows.map((asset) => {
+    const candidates = candidatesByTarget.get(`derived_asset:${asset.id}:image`) ?? [];
+    return {
+      asset,
+      candidates,
+      state: imageStepState(
+        Boolean(asset.generatedImagePath),
+        candidates,
+        isActiveGenerationState(asset.generationState) ||
+          isDerivedAssetImageTaskActive(taskRows, asset.id),
+      ),
+    };
+  });
+  const imageWork = [...baseWork, ...derivedWork];
+  const maySkipImages =
+    prepareImages &&
+    assets.length > 0 &&
+    savedPlan?.content.trim() &&
+    (needsAnalysis || analyzing || imageWork.some((item) => item.state !== "ready"));
+  function materialAction() {
+    if (!assets.length)
+      return <NextAction label={t.assetList} onClick={() => goToStep("asset_list")} />;
+    if (!savedPlan?.content.trim())
+      return <NextAction label={t.shootingPlan} onClick={() => goToStep("shooting_plan")} />;
+    const review = imageWork.find((item) => item.state === "review");
+    if (review)
+      return (
+        <NextCandidate
+          key={review.asset.id}
+          name={review.asset.name}
+          kind="image"
+          projectId={projectId}
+          ratio={ratio}
+          candidates={review.candidates}
+          onSelect={(id) => selectCandidate.mutate(id)}
+          onPreview={(candidate) =>
+            setPreview(
+              candidatePreviewItem(
+                candidate,
+                review.asset.name,
+                "image",
+                ratio,
+                review.asset.prompt,
+              ),
+            )
+          }
+        />
+      );
+    const missing = baseWork.filter((item) => item.state === "missing");
+    if (missing.length)
+      return (
+        <NextAction
+          label={interpolateMessage(t.productionGenerateMissingImages, { count: missing.length })}
+          disabled={generate.isPending}
+          onClick={() =>
+            void runGenerate(
+              missing.map((item) => item.asset.id),
+              missing.some((item) => !isUngeneratedAsset(item.asset)),
+            )
+          }
+        />
+      );
+    // Wait for the parent image before submitting variants that reference it.
+    if (baseWork.some((item) => item.state === "waiting")) return <output>{t.generating}</output>;
+    if (analyzing || needsAnalysis)
+      return (
+        <CreativeDocumentGenerateButton
+          projectId={projectId}
+          target="derived_assets"
+          episodeId={episodeId}
+          label={nextStepLabel(t, t.analyzeDerivedAssets)}
+          variant="primary"
+        />
+      );
+    const variant = derivedWork.find((item) => item.state === "missing")?.asset;
+    if (variant)
+      return (
+        <NextAction
+          label={interpolateMessage(t.productionGenerateNamedImage, { name: variant.name })}
+          disabled={generate.isPending}
+          onClick={() => void runGenerateDerivedImage(variant)}
+        />
+      );
+    if (derivedWork.some((item) => item.state === "waiting"))
+      return <output>{t.generating}</output>;
+    return <NextAction label={t.storyboardTable} onClick={() => goToStep("storyboard_table")} />;
+  }
+  function assetStepAction() {
+    if (data.isError || (prepareImages && plan.isError))
+      return (
+        <NextAction
+          label={t.retry}
+          onClick={() => {
+            void data.refetch();
+            if (prepareImages) void plan.refetch();
+          }}
+        />
+      );
+    if (data.isLoading || (prepareImages && plan.isLoading)) return <output>{t.loading}</output>;
+    if (prepareImages) return materialAction();
+    if (!assets.length) return extractButton;
+    return <NextAction label={t.shootingPlan} onClick={() => goToStep("shooting_plan")} />;
+  }
   return (
     <div className="space-y-3">
+      <ProductionStep
+        step={prepareImages ? 3 : 1}
+        title={prepareImages ? t.productionPrepareImages : t.productionListAssets}
+      >
+        {assetStepAction()}
+      </ProductionStep>
       <div className="flex flex-wrap items-center gap-2">
-        {/* 抽取按钮只在没有资产时可用：已有资产后重新抽取要走 Agent，避免误覆盖。 */}
-        {episode && (
-          <ExtractAssetsButton
-            projectId={projectId}
-            episode={episode}
-            disabled={assets.length > 0}
-            disabledHint={t.extractDisabledHint}
-            onError={(error) => setOperationMessage(taskSubmissionErrorMessage(error, t))}
-          />
-        )}
-        {assets.length > 0 && (data.data?.derivedAssets ?? []).length === 0 && (
-          <CreativeDocumentGenerateButton
-            projectId={projectId}
-            target="derived_assets"
-            episodeId={episodeId}
-            label={t.analyzeDerivedAssets}
-          />
+        {!prepareImages && assets.length > 0 && extractButton}
+        {maySkipImages && (
+          <button
+            type="button"
+            className="btn-ghost text-12"
+            onClick={() => goToStep("storyboard_table")}
+          >
+            {t.productionUseExisting}
+          </button>
         )}
         {assets.length > 0 && (
           <>
@@ -1134,7 +1317,7 @@ function EpisodeAssetsPanel({
             </span>
             <button
               type="button"
-              className="btn text-12"
+              className="btn btn-secondary text-12"
               disabled={selectedIds.length === 0 || generate.isPending}
               onClick={() =>
                 runGenerate(
@@ -1441,6 +1624,8 @@ function EpisodeStoryboardTable({
   episodeId,
   episodeNumber,
   imageModel,
+  goToStep,
+  focusedStoryboardId,
   onFocusStoryboard,
 }: {
   projectId: string;
@@ -1450,6 +1635,8 @@ function EpisodeStoryboardTable({
   /** 页头选中的图像模型 ref；null = 服务端默认解析链。 */
   imageModel: string | null;
   onFocusStoryboard?: (storyboardId: string) => void;
+  focusedStoryboardId?: string;
+  goToStep: (tab: string) => void;
 }) {
   const { t, locale } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
@@ -1476,6 +1663,12 @@ function EpisodeStoryboardTable({
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  const plan = useEpisodeWorkspace(
+    projectId,
+    episodeId,
+    "shooting_plan",
+    data.isSuccess && !data.data?.storyboards?.length,
+  );
   const tasks = useQuery({
     queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
@@ -1871,28 +2064,107 @@ function EpisodeStoryboardTable({
     );
   }
 
+  if (data.isError)
+    return (
+      <ProductionStep step={4} title={t.productionStepReadError}>
+        <NextAction label={t.retry} onClick={() => void data.refetch()} />
+      </ProductionStep>
+    );
   if (rows.length === 0) {
     // 空表时把「生成分镜表」摆在原处；已经有流在跑就只显示流，不再提示再生成一次。
     return (
       <div className="space-y-3">
         {storyboardStreamPreview}
-        {!storyboardStreamPreview && (
-          <div className="flex flex-col items-start gap-2">
-            <p className="text-13 text-fg-subtle">{t.empty}</p>
+        <ProductionStep step={4} title={t.productionStageShots}>
+          {storyboardStreamPreview ? (
+            <output>{t.generating}</output>
+          ) : assetsQ.isError || plan.isError ? (
+            <NextAction
+              label={t.retry}
+              onClick={() => {
+                void assetsQ.refetch();
+                void plan.refetch();
+              }}
+            />
+          ) : assetsQ.isLoading || plan.isLoading ? (
+            <output>{t.loading}</output>
+          ) : !assetsQ.data?.assets?.length ? (
+            <NextAction label={t.assetList} onClick={() => goToStep("asset_list")} />
+          ) : !plan.data?.workspace?.content.trim() ? (
+            <NextAction label={t.shootingPlan} onClick={() => goToStep("shooting_plan")} />
+          ) : (
             <CreativeDocumentGenerateButton
               projectId={projectId}
               episodeId={episodeId}
               target="storyboard_table"
+              label={nextStepLabel(t, t.productionGenerateTable)}
+              variant="primary"
             />
-          </div>
-        )}
+          )}
+        </ProductionStep>
         {dialog}
       </div>
     );
   }
 
+  function storyboardAction() {
+    if (
+      storyboardStreamPreview ||
+      isCreativeDocumentTaskActive(taskRows, "storyboard_table", episodeId)
+    )
+      return <output>{t.generating}</output>;
+    const work = rows.map((row) => {
+      const candidates = candidatesByTarget.get(`storyboard:${row.id}:image`) ?? [];
+      return {
+        row,
+        candidates,
+        state: imageStepState(
+          Boolean(row.imagePath),
+          candidates,
+          activeImageTaskIds.has(row.id) || isActiveGenerationState(row.generationState),
+        ),
+      };
+    });
+    const focused = work.find((item) => item.row.id === focusedStoryboardId);
+    const needsApproval = Boolean(focused?.candidates.some(canManuallyApprove));
+    const review = needsApproval ? focused : work.find((item) => item.state === "review");
+    if (review) {
+      const name = `${review.row.sceneNo}-${review.row.order + 1}`;
+      return (
+        <NextCandidate
+          key={review.row.id}
+          name={name}
+          label={needsApproval ? t.candidateApproveKeyframe : undefined}
+          projectId={projectId}
+          kind="image"
+          ratio={ratio}
+          candidates={review.candidates}
+          onSelect={(id) => selectCandidate.mutate(id)}
+          onPreview={(candidate) =>
+            setPreview(
+              candidatePreviewItem(candidate, name, "image", ratio, review.row.visualPrompt),
+            )
+          }
+        />
+      );
+    }
+    const missingIds = work.filter((item) => item.state === "missing").map((item) => item.row.id);
+    if (missingIds.length)
+      return (
+        <NextAction
+          label={interpolateMessage(t.productionGenerateFrames, { count: missingIds.length })}
+          disabled={generateImages.isPending}
+          onClick={() => void runImages(missingIds)}
+        />
+      );
+    if (work.some((item) => item.state === "waiting")) return <output>{t.generating}</output>;
+    return <NextAction label={t.videoTracks} onClick={() => goToStep("video_tracks")} />;
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <ProductionStep step={4} title={t.productionStageShots}>
+        {storyboardAction()}
+      </ProductionStep>
       {storyboardStreamPreview}
       {operationMessage && (
         <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
@@ -2385,7 +2657,7 @@ function EpisodeTracksPanel({
   /** 手动模式下配置的模型专属参数。 */
   videoModelParameters?: Record<string, unknown>;
   /** 缺已批准关键帧提示上的跳转：切到分镜表页签（采用 / 批准分镜图的地方）。 */
-  onGoToStoryboardTable?: () => void;
+  onGoToStoryboardTable?: (storyboardId?: string) => void;
 }) {
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
@@ -2467,6 +2739,8 @@ function EpisodeTracksPanel({
           }),
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
+      const { missingKeyframeTrackIds } = splitMissingKeyframeFailures(summary.failures);
+      setMissingKeyframeTrackIds(missingKeyframeTrackIds);
       setOperationMessage(
         summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
       );
@@ -2474,7 +2748,15 @@ function EpisodeTracksPanel({
         ["episode-tracks", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+    onError: (error, trackIds) => {
+      const { missingKeyframeTrackIds } = splitMissingKeyframeFailures(
+        trackIds.map((trackId) => ({ trackId, code: error.message })),
+      );
+      setMissingKeyframeTrackIds(missingKeyframeTrackIds);
+      setOperationMessage(
+        missingKeyframeTrackIds.length ? null : taskSubmissionErrorMessage(error, t),
+      );
+    },
   });
 
   const generate = useMutation({
@@ -2718,10 +3000,14 @@ function EpisodeTracksPanel({
 
   // 首次生成视频直接过；已经选过成片（覆盖）就先确认。
   // 重试与重新生成的语义见 `retryPolicy`：失败后的重试按失败码分流（不扣费直接提；可能重复先确认），
-  // 其余覆盖已有成片的重新生成确认「将再次消耗积分」。批量入口一律按 plain 走覆盖确认。
-  const runVideos = async (ids: string[], retryKind: RetryKind = "plain") => {
+  // 批量里有可能重复扣费的失败时，整批提交也要确认。
+  const runVideos = async (ids: string[], requestedRetryKind: RetryKind = "plain") => {
     if (ids.length === 0) return;
     const overwrites = ids.some((id) => trackById.get(id)?.selectedCandidateId);
+    const duplicateRisk = ids.some(
+      (id) => retryKindOf(latestVideoFailureReason(taskRows, id)) === "duplicate_risk",
+    );
+    const retryKind = duplicateRisk ? "duplicate_risk" : requestedRetryKind;
     const retryConfirmOptions = retryConfirm(retryKind, t);
     if (retryConfirmOptions) {
       if (!(await confirm(retryConfirmOptions))) return;
@@ -2731,8 +3017,102 @@ function EpisodeTracksPanel({
     // `confirmed: false`：未过连贯性门时服务端会回确认类失败，由 onSuccess 里的重试逻辑接手。
     generate.mutate({ trackIds: ids, confirmed: false });
   };
+  const unfinished = tracks.filter(
+    (track) =>
+      !(candidatesByTrack.get(track.id) ?? []).some(
+        (item) =>
+          item.id === track.selectedCandidateId && item.state === "succeeded" && item.filePath,
+      ),
+  );
+  const complete = data.isSuccess && tracks.length > 0 && !unfinished.length;
+  function videoStepAction() {
+    if (data.isError) return <NextAction label={t.retry} onClick={() => void data.refetch()} />;
+    if (data.isLoading) return <output>{t.loading}</output>;
+    if (complete) {
+      const first = tracks[0];
+      const clip =
+        first &&
+        candidatesByTrack.get(first.id)?.find((item) => item.id === first.selectedCandidateId);
+      if (!first || !clip) return null;
+      const name = `#${first.order + 1}`;
+      return (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setPreview(candidatePreviewItem(clip, name, "video", ratio, first.prompt))}
+        >
+          {t.previewLabel} {name}
+        </button>
+      );
+    }
+    if (!tracks.length || missingKeyframeTrackIds.length) {
+      const blocked = trackById.get(missingKeyframeTrackIds[0] ?? "");
+      return (
+        <NextAction
+          label={t.trackMissingKeyframeGoToStoryboard}
+          onClick={() => onGoToStoryboardTable?.(blocked?.storyboardId ?? undefined)}
+        />
+      );
+    }
+    const available = unfinished.filter((track) => !trackBusy(track));
+    const review = available.find((track) =>
+      (candidatesByTrack.get(track.id) ?? []).some(
+        (item) => item.state === "succeeded" && item.filePath,
+      ),
+    );
+    if (review) {
+      const name = `#${review.order + 1}`;
+      return (
+        <NextCandidate
+          key={review.id}
+          name={name}
+          projectId={projectId}
+          kind="video"
+          ratio={ratio}
+          candidates={(candidatesByTrack.get(review.id) ?? []).map((candidate) => ({
+            ...candidate,
+            selected: review.selectedCandidateId === candidate.id,
+          }))}
+          onSelect={(candidateId) => select.mutate({ trackId: review.id, candidateId })}
+          onPreview={(candidate) =>
+            setPreview(candidatePreviewItem(candidate, name, "video", ratio, review.prompt))
+          }
+        />
+      );
+    }
+    const withoutPrompt = available
+      .filter((track) => !track.prompt.trim())
+      .map((track) => track.id);
+    if (withoutPrompt.length)
+      return (
+        <NextAction
+          label={interpolateMessage(t.productionMissingPrompts, { count: withoutPrompt.length })}
+          disabled={generatePrompt.isPending}
+          onClick={() => void runPrompt(withoutPrompt)}
+        />
+      );
+    if (available.length)
+      return (
+        <NextAction
+          label={interpolateMessage(t.productionMissingVideos, { count: available.length })}
+          disabled={generate.isPending}
+          onClick={() => void runVideos(available.map((track) => track.id))}
+        />
+      );
+    return <output>{t.generating}</output>;
+  }
   return (
     <div className="space-y-3">
+      <ProductionStep
+        step={5}
+        title={
+          complete
+            ? interpolateMessage(t.productionEpisodeVideosReady, { count: tracks.length })
+            : t.productionMakeClips
+        }
+      >
+        {videoStepAction()}
+      </ProductionStep>
       <div className="flex items-center gap-2">
         <h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>
       </div>
@@ -2777,7 +3157,15 @@ function EpisodeTracksPanel({
             })}
           </span>
           {onGoToStoryboardTable && (
-            <button type="button" className="btn-ghost shrink-0" onClick={onGoToStoryboardTable}>
+            <button
+              type="button"
+              className="btn-ghost shrink-0"
+              onClick={() =>
+                onGoToStoryboardTable(
+                  trackById.get(missingKeyframeTrackIds[0] ?? "")?.storyboardId ?? undefined,
+                )
+              }
+            >
               {t.trackMissingKeyframeGoToStoryboard}
             </button>
           )}
@@ -3067,7 +3455,9 @@ function EpisodeTracksPanel({
                     })}
                   </p>
                 )}
-                {trackCands.length > 1 && (
+                {(trackCands.length > 1 ||
+                  (!track.selectedCandidateId &&
+                    trackCands.some((c) => c.state === "succeeded" && c.filePath))) && (
                   <div className="border-t border-line pt-2">
                     <MediaCandidateStrip
                       projectId={projectId}
@@ -3669,6 +4059,7 @@ function ExtractAssetsButton({
   episode,
   disabled = false,
   disabledHint,
+  guided = false,
   onError,
 }: {
   projectId: string;
@@ -3676,6 +4067,7 @@ function ExtractAssetsButton({
   /** 已有资产后重新抽取属于 Agent 的显式动作，这里禁用。 */
   disabled?: boolean;
   disabledHint?: string;
+  guided?: boolean;
   /** 提交失败交给嵌入方的横幅呈现（本组件自身没有 message 区，禁止静默失败）。 */
   onError: (error: unknown) => void;
 }) {
@@ -3690,6 +4082,7 @@ function ExtractAssetsButton({
     mutationFn: () =>
       api(`/api/projects/${projectId}/episodes/${episode.id}/extract`, { method: "POST" }),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: tasksQueryKey(projectId) });
       queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
       queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episode.id] });
     },
@@ -3702,7 +4095,7 @@ function ExtractAssetsButton({
       relatedObject: { kind: "script_episode", id: episode.id },
     });
   const state = taskButtonState({
-    label: t.extractAssets,
+    label: guided ? nextStepLabel(t, t.extractAssets) : t.extractAssets,
     activeLabel: t.generating,
     submittingLabel: t.generating,
     active,

@@ -11,6 +11,8 @@
  * 不变量：
  *   1. 广告三件套标签只在 `ad_series` 出现，其他场景拿到的是同一批基础标签；
  *   2. 游戏买量（`game_promo`）走独立分支，整页换成 `PromoPlanningFlow`，不进标签体系；
+ *      片段规划表只属于买量的 `clip_plan` 链路，其他场景（含漫剧）不得在这里追加，
+ *      否则漫剧剧本页底部会多出一张没有下游消费的片段计划表；
  *   3. 被 `apps/web/src/app/p/[projectId]/workflowAnchorWiring.test.tsx` 按源码文本扫描：必须保留
  *      `useWorkflowAnchor` / `setAnchor` 与 `objectKind: "script_episode"` 的锚点写法。
  */
@@ -124,7 +126,6 @@ export default function ScriptPage() {
         }
       />
       <WorkspaceTabs projectId={projectId} tabs={[...baseTabs, ...adTabs]} />
-      <PromoPlanningFlow projectId={projectId} clipPlanOnly />
     </div>
   );
 }
