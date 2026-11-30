@@ -12,7 +12,6 @@
  * 决策是服务端事件日志上的只追加投影（见
  * `apps/web/src/app/api/projects/[projectId]/production-runs/[runId]/decisions/route.ts`），已回答过的
  * 决策不会因重复请求被改写。
- * @see docs/backlogs/2026-09-06-unified-creation/contracts.md
  */
 
 import { useI18n } from "@/lib/i18n/provider";

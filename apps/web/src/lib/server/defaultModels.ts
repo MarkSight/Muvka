@@ -7,7 +7,7 @@
  * 不变量：禁止隐藏层——每一层都必须是用户可见、可主动改写、可清除的显式选择（项目覆盖在项目面板
  *   回显，个人默认在设置页回显）。20260622 折叠掉的是设置页暗中遗留、静默压过全局绑定导致
  *   「全局切了不生效、对话中途换 provider」的隐藏项目层；2026-10-07 起面板选择升级为显式项目
- *   覆盖（用户决策：任务跟随面板选择），见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
+ * 覆盖（用户决策：任务跟随面板选择）。
  * 边界：`projectId` 参与两件事——项目覆盖行的定位与 owner 推导（决定用个人连接还是系统连接）；
  *   没有项目的调用方（直呼 {@link defaultModelRefForOwner}）自然跳过项目层。
  */
@@ -52,7 +52,7 @@ interface ResolveDefaultModelRefInput {
 export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): string | null {
   // 该 kind 的全局默认绑定，回退第一个启用的 provider。20260622 折叠掉的是隐藏项目层
   // （设置页暗中遗留、静默压过全局绑定）；现在的项目覆盖是显式的（面板选择、可清除），
-  // 在 defaultModelRefForKind 里优先消费，不在这里。见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
+  // 在 defaultModelRefForKind 里优先消费，不在这里。
   const binding = input.bindings.find((row) => row.kind === input.kind);
   if (binding) return encodeModelRef(binding.providerId, binding.modelName);
 

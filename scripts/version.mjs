@@ -49,8 +49,8 @@ function nextVersion(version, bump) {
 /**
  * 列出参与版本同步的 `package.json` 绝对路径：根 + `apps/*` + `packages/*`。
  *
- * `apps`/`packages` 目录不存在时跳过而不是失败（回归：2026-08-07 版本清单发现修复，
- * 见 docs/fixlog/20260807-版本清单发现修复.md）；子目录里没有 `package.json` 的也跳过，
+ * `apps`/`packages` 目录不存在时跳过而不是失败
+ * 子目录里没有 `package.json` 的也跳过，
  * 所以退役的应用目录（如 `apps/desktop`）不会阻断自增。
  */
 async function discoverPackageFiles(rootDir) {

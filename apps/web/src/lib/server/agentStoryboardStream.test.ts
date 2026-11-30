@@ -127,7 +127,7 @@ describe("agent storyboard stream bridge", () => {
 });
 
 describe("write_storyboard_rows host contract", () => {
-  // 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-B2-003/F-E5-001）。
+  // 事故与验收：（F-B2-003/F-E5-001）。
   it("regression: 分镜host只在有效技能策略下完整写入（2026-09-30）", async () => {
     const writes: Array<{ kind: string; data: Record<string, unknown>; action?: string }> = [];
     const state: ProjectStateAccess = {

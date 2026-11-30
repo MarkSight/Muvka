@@ -439,7 +439,6 @@ describe("runTtsGeneration（按句克隆合成）", () => {
     ]);
   });
 
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 官方配音落盘失败不结算成功（2026-10-16）", async () => {
     const isolatedRoot = mkdtempSync(join(tmpdir(), "tts-write-failure-"));
     process.env.MUVKA_DATA_DIR = isolatedRoot;

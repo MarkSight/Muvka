@@ -57,7 +57,6 @@ afterEach(() => {
 });
 
 describe("video reference mode discovery", () => {
-  // 对应 docs/fixlog/2026-10-07-video-reference-modes.md。
   it.each(["en", "zh", "ja"] as const)(
     "regression: 本地模型只支持帧模式时参考入口仍可见（2026-10-07） %s",
     (locale) => {

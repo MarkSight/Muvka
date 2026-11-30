@@ -6,7 +6,7 @@
  * `validateNodeKindCategory` 只放行类别与 kind 匹配的组合，legacy-only 的 kind 仍可解析但
  * 不能被当成可执行类别；同一模型的两种 mode 是两个不同的 `CapabilityVariant`（H15）。
  * fixture 的 `op_01`、`h3://ref2va`、`comfyui://workflow/…` 都是固定字面量。
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md（H04、H15）
+ * （H04、H15）
  */
 import { describe, expect, it } from "vitest";
 import {

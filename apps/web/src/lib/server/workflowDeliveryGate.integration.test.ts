@@ -1,9 +1,9 @@
 /**
  * 交付门禁与场景质量读模型的集成契约：工作流评审门禁、交付断言、质量组合三层串起来测。
  *
- * 设计来源：`docs/designs/2026-08-12-产品核心工作流闭环演进.md`（D-086 通用 review gate、
+ * （D-086 通用 review gate、
  * D-087 强制入口、D-098 UI、D-099 外部依赖）与
- * `docs/backlogs/2026-09-06-unified-creation/G-backlog.md`（G-03 场景质量组合与工作流投影）。
+ * （G-03 场景质量组合与工作流投影）。
  * 守护的契约：
  *   1. 只有可达评审节点产出的、已成功的 `review_note` 才算证据；普通生成任务成功不批准交付。
  *      场景没配可派发评审节点时工作流入口不阻断，但交付断言按 `workflow_review_unreachable` 拒绝。
@@ -182,7 +182,7 @@ function workflowView(
 }
 
 // ── G-03 质量读模型的 fixture ──────────────────────────────────────────────
-// 契约见 docs/backlogs/2026-09-06-unified-creation/G-backlog.md（G-03）。
+// （G-03）。
 
 /** game_promo 的最小可用计划：概念场景、一个镜头、一个 text 分组、一个 1920x1080 mp4 主交付。 */
 function gamePromoPlan(overrides?: Partial<CreativePlan>): CreativePlan {

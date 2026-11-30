@@ -9,7 +9,7 @@
  * 计量口径：token 是整数计数，`promptTokens` 已含 cache-read，`cacheWriteTokens` 是额外部分；`units`
  * 按服务计（image 张、video 秒、tts 字符）；`costUsd` 单位 USD，由价目表估算，估不出时计 0 但
  * `unknownCosts` 会计数——展示层必须按「未知」而不是 $0 处理（D-029）。
- * @see docs/designs/2026-09-11-api-billing-roles.md（D-007 全媒体账本、D-009 隔离与预留）
+ * （D-007 全媒体账本、D-009 隔离与预留）
  */
 
 import { requireSystemAdmin } from "@/lib/server/adminGuard";

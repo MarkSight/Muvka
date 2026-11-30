@@ -4,7 +4,6 @@
  *
  * 走真实 `stateAccess`（`agent.ts` 的读分支）+ 真实 SQLite：分页必须发生在 SQL 里，
  * 纯函数测试覆盖不到「整表读出来再切」这类实现偏差。
- * 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md。
  */
 import { join } from "node:path";
 import {

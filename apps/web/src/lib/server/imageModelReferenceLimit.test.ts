@@ -1,5 +1,5 @@
 /**
- * 图片参考容量准入的两条判据 owner 测试（docs/designs/2026-10-12-图片参考容量准入.md D-001 / D-003）。
+ * 图片参考容量准入的两条判据 owner 测试。
  *
  * 守护的契约：
  *   1. 声明容量只从 `inputContractFromModel` 的 `identity_ref` 槽位派生（`text` → 0、

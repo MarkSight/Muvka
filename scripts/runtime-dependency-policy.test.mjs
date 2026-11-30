@@ -7,7 +7,6 @@
  * 二进制，不碰 npm 的自下载入口；首次准备只归菜单 1，菜单 3 只启动；启动与源码更新不得
  * 安装或修复依赖；生产构建的 Git 元数据从仓库根采集。
  * 注意：断言的是 `scripts/muvka.mjs` 里的函数体切片，函数改名会让 `indexOf` 失效。
- * 来源：docs/designs/2026-09-20-runtime-install-boundary.md。
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -110,7 +109,6 @@ test("startup and source updates cannot repair or install dependencies", () => {
   assert.doesNotMatch(launcher, /["']dlx["']|autoFixBiome|["']--write["']/);
 });
 
-// 复盘：docs/fixlog/2026-09-30-audit-auth-release-version.md
 test("regression: 发布强制重建不放开安装force与解锁参数（2026-09-30）", () => {
   assert.deepEqual(pnpmArgsWithInstallDefaults(["build", "--force"]), ["build", "--force"]);
   for (const arg of ["--force", "--force=true", "--no-frozen-lockfile", "--ignore-scripts=false"]) {

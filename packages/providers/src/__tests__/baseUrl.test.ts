@@ -88,7 +88,7 @@ describe("providerBaseUrl", () => {
 
 // 端点路径重复自愈（2026-10-08）：用户把官网示例里的完整端点粘进 Base URL 时，
 // 传输层还要追加一次 submitPath，请求会打到 …/images/generations/images/generations。
-// 设计见 docs/designs/2026-10-08-端点路径重复自愈.md（D-1）。
+// 设计（D-1）。
 describe("withoutTrailingPath / joinProviderUrl", () => {
   it("joins a normal base and path unchanged", () => {
     expect(joinProviderUrl("https://ark.test/api/v3", "/images/generations")).toBe(

@@ -13,7 +13,7 @@
  * 不变量：同一输入必得同一 `fingerprint`（指纹用于缓存、幂等与结果比对），但 `preparedId`
  * 每次都不同——需要标识时用指纹，不要用 id 做去重键。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md §D-004
+ * §D-004
  */
 
 import { deepFreeze } from "./operationBinding";

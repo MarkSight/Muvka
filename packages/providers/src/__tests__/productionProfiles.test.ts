@@ -8,7 +8,7 @@
  * H3-Max 严格更弱：没有 reference mode、只有 480P/768P、5s 起。
  * 期望值来自官方 H3 v2 矩阵，已固化在 `packages/providers/src/productionProfiles.ts`，
  * 不是采样观测。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018 MiniMax H3 优先合同）
+ * （D-018 MiniMax H3 优先合同）
  */
 import { type GenerationRecipe, normalizeGenerationRecipe } from "@muvka/shared";
 import {

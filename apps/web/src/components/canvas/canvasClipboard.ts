@@ -6,7 +6,6 @@
  * 文本只读纯文本，是网址也照常成备注，不抓取远端内容（出站 fail-closed）。
  * 上限：单文件有效上限 = min(种类上限, 写请求体上限)，两者来自 `UPLOAD_LIMITS` 与
  * `API_MUTATION_MAX_BYTES`；超出由前端先拦，提示改用资产页导入。
- * 设计：docs/designs/2026-11-05-画布与项目归档.md D-1101。
  */
 
 import { API_MUTATION_MAX_BYTES } from "@/lib/server/requestSecurity";

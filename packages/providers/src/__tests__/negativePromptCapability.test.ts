@@ -17,7 +17,7 @@ import type { VideoJobParams } from "../vendorVideo";
  *    当且仅当 `model.supportsNegativePrompt === true`。
  * 2. 声明为 true 的模型，其 transport 必须真的转发负面提示词；声明为 false 的必须
  *    不转发。这条抓的是「声明撒谎、用户填的负面提示词被静默丢掉」。
- * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-019）
+ * （D-019）
  */
 
 const VIDEO_PARAMS_BASE: Omit<VideoJobParams, "negativePrompt"> = {

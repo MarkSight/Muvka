@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { localEndpointLease } from "./schedulerPolicy";
 
-// docs/fixlog/2026-10-20-queue-without-timeout.md
 afterEach(() => {
   vi.useRealTimers();
 });

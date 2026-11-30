@@ -1030,7 +1030,6 @@ describe("regression: ComfyUI轮询结果保留远端终态分类（2026-10-16�
     vi.unstubAllGlobals();
   });
 
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it.each(["failed", "pending"] as const)("%s 保留原作业号且不重提", async (state) => {
     vi.useFakeTimers();
     let submissions = 0;

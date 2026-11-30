@@ -3,7 +3,7 @@
  *
  * 断言对象用源码库（`builtinLibraryDir()`）而不是构建产物 `dist/library`：要在
  * copy-skill-library 把 `source-only` 技能从 dist 过滤掉之前看到完整技能集。
- * 期望值来自 K-02 技能评审结论（docs/backlogs/2026-09-06-unified-creation/handoffs/K.md）；
+ * 期望值来自 K-02 技能评审结论；
  * 技能文本改措辞或改名会让这里先失败。K-01 的校验实现不在本包，因此只能查到这里。
  */
 import { describe, expect, it } from "vitest";

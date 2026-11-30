@@ -5,7 +5,7 @@
  * 结果落在 `provider_file_references` / `provider_skill_references` 两表，供后续请求直接引用。
  * 引用是受保护字段：`providerReference` 只是 provider 侧的可寻址 id，真正能读它的是上传时那份凭证，
  * 所以缓存行的 `configId` 是归属键，同一个引用不跨 owner 复用，历史行的 `configId` 为 NULL 时视为归属
- * 未知（docs/designs/2026-08-20-用户绑定LLM连接隔离.md）；没有对应凭证的调用方拿不到文件内容。
+ * 未知；没有对应凭证的调用方拿不到文件内容。
  * 不变量：
  *   1. 同一份内容（sha256 + 字节数 + MIME + provider/model + purpose + 来源 + configId）只上传一次；
  *      上传中的行不重复传，超过接管阈值才允许下一个调用者接管。
@@ -288,7 +288,6 @@ async function resolveProviderFileReferenceUpload(input: {
         eq(providerFileReferences.sourceKind, input.sourceKind),
         eq(providerFileReferences.sourceId, input.sourceId),
         // 一份凭证创建的引用在别人的凭证或系统层下无效——绝不跨归属复用
-        // （docs/designs/2026-08-20-用户绑定LLM连接隔离.md）。
         eq(providerFileReferences.configId, input.input.providerConfig.id),
       ),
     )

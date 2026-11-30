@@ -9,7 +9,6 @@
  * 守护的契约：`computeSnapGuides`、`CanvasSnapGuides`、`invalidConnectReason`、`findNearestInDirection`、
  * `nextCandidateId`、`resolveLodTier`、`resolveRegenerateFlow` 与节点锚点 `data-canvas-node` 都必须在画布
  * 里出现；`window.addEventListener("keydown")` 全文件只有一处。
- * 来源：`docs/designs/2026-08-12-画布直接操作与语义吸附.md`。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

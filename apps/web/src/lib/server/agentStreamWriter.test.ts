@@ -582,7 +582,7 @@ describe("agent stream writer POST/GET same-event contract", () => {
   });
 });
 
-// 回归来源：docs/fixlog/2026-10-20-分镜自检反馈与工具错误协议.md；失败反馈必须可被 SDK 消费。
+// 失败反馈必须可被 SDK 消费。
 describe("分镜生成修订反馈的 SDK 流式契约", () => {
   it.each([
     { error: "invalid_input", message: "Revise rows[0]", repairHints: ["Split dialogue"] },

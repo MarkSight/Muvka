@@ -9,7 +9,7 @@
  * 注释里不要写用 ASCII 引号包住中文再比 `===` 的示例。
  * 守护的契约：片段数上限用 `PROMO_CLIP_PLAN_MIN_COUNT` / `PROMO_CLIP_PLAN_MAX_COUNT`，
  * 上传上限用具名常量，画风/时长档用 id 或 schema 默认值，导出文件名模板保持配置项形态。
- * 来源：`docs/designs/2026-08-06-游戏宣发视频制作流程设计.md`（D-091）。
+ * （D-091）。
  */
 
 import { existsSync, readFileSync } from "node:fs";

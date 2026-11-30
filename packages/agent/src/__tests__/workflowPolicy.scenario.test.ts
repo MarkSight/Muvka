@@ -302,7 +302,6 @@ describe("missingPrerequisites for scenario stages", () => {
 });
 
 describe("regression: 共享提示词任务按目标选择场景节点（2026-10-20）", () => {
-  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
   const model: ScenarioWorkflowModel = {
     ...VIDEO_COURSE_MODEL,
     stageGraph: {

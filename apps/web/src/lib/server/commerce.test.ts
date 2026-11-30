@@ -345,7 +345,6 @@ describe("ComfyUI 提交阶段决定预占是否释放（D-210 / Q1 窄范围）
   });
 });
 
-// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
 describe("regression: 同步图片明确拒绝释放预占且限流可安全重试（2026-10-16-漫剧全流程故障修复）", () => {
   const imageProvider = ProviderDefSchema.parse({
     id: "api",

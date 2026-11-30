@@ -6,7 +6,6 @@
  * 边界：只列矩阵与新建；覆盖与删除在 `settings/skill-routes/[id]`。
  * 不变量：GET 必须同时下发 slot 声明与路由行——UI 渲染的层级来自声明，与实际查找层级同源
  * （UI 可见层数 == 实际查找层数）；自建 id 由服务端分配。矩阵设计见
- * docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md。
  */
 
 import { requireSystemAdmin } from "@/lib/server/adminGuard";

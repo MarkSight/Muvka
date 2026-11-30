@@ -15,7 +15,7 @@
  * 另导出 {@link analyseProductChangeImpact} 供补丁流程做影响分析。
  *
  * 边界：纯计算，不落库、不起任务。与 `productPromoModule` 组合后由注册表注册到 `ad_series`。
- * 来源：L-03，`docs/backlogs/2026-09-06-unified-creation/L-backlog.md`。
+ * 来源：L-03。
  */
 import {
   type CreativePlan,

@@ -106,8 +106,8 @@ export function providerModelListingUrl(
  * 为什么存在：传输契约是「总是把 submitPath 追加到 base 之后」，用户把官网示例里的
  * 完整端点（如 `…/api/v3/images/generations`）粘进 Base URL 时，请求会打到
  * `…/images/generations/images/generations`——鉴权放行后网关对畸形路径回 500/404，
- * 表象像 provider 故障，用户无从定位（2026-10-08 火山 agent plan 事故，
- * docs/designs/2026-10-08-端点路径重复自愈.md）。base 以待追加路径结尾时不存在
+ * 表象像 provider 故障，用户无从定位
+ * base 以待追加路径结尾时不存在
  * 「尾段出自本意」的可用解释，所以这里允许自动剥除；剩余部分不再形如带 scheme 的
  * URL 时停止，防止把 `https://host` 剥成 `https:`。
  * 大小写不敏感：粘贴来源常改写大小写；剥除用原串切片，追加仍用声明路径原文。

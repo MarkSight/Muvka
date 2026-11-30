@@ -872,7 +872,7 @@ function toLegacyIntent(
 
 /**
  * @deprecated 改用 {@link resolveStoryboardContinuityReferences} 取全语义事实；图片消费方迁移完成后删除
- * （backlog T023）。
+ *
  */
 export function resolveStoryboardContinuityMaterial(
   db: MuvkaDb,
@@ -884,7 +884,7 @@ export function resolveStoryboardContinuityMaterial(
 
 /**
  * @deprecated 改用 {@link resolveVideoTrackContinuityReferences} 取全语义事实；视频消费方迁移完成后删除
- * （backlog T026）。
+ *
  */
 export function resolveVideoTrackContinuityMaterial(
   db: MuvkaDb,

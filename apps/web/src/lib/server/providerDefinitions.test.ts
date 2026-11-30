@@ -94,7 +94,6 @@ beforeEach(() => {
 });
 
 describe("visibleProviderDefinitions", () => {
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
   it("regression: 旧媒体连接读出完整路径且不修改原数据库（2026-10-01）", () => {
     const def = makeDefinition(
       PersonalProviderDefinitionInputSchema.parse({

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { API_FORMATS, API_FORMAT_PRESETS, apiFormatOf, applyApiFormat } from "./apiFormat";
 
-// 回归来源：docs/fixlog/2026-10-07-文本连接API格式.md。
-
 const defaultEndpoints = {
   submitPath: "",
   pollPath: "",

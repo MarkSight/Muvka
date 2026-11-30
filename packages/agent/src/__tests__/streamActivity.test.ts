@@ -7,7 +7,7 @@ const usage = {
   outputTokens: { total: 1, text: 1, reasoning: 0 },
 };
 
-// 对应 docs/fixlog/2026-10-07-story-stream-idle.md；真实 SDK 消费流，厂商传输由 mock 代替。
+// 真实 SDK 消费流，厂商传输由 mock 代替。
 describe("regression: 故事骨架工具协议流被误判为空闲（2026-10-07）", () => {
   it("DSML 过滤期间每个原始文本分片仍通知活动且不泄漏协议", async () => {
     const chunks = [

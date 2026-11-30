@@ -9,7 +9,6 @@
  * 渲染状态：`result` 为 null 或两类问题都为空时整行不渲染（没有徽标就没有噪声）；
  * 有未解析项时红色 chip 带 title，疑似漏写项是可点的黄色 chip（点了转成正式提及）。
  * 响应式：`flex-wrap` 自动换行，无断点分支；无动画。
- * 契约见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-013。
  */
 
 import { useI18n } from "@/lib/i18n/provider";

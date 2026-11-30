@@ -1,4 +1,4 @@
-/** 蒙版合成与逐像素自检：编辑区外必须逐字节等于源图（docs/designs/2026-11-05-图像精修.md D-703）。 */
+/** 蒙版合成与逐像素自检：编辑区外必须逐字节等于源图。 */
 import { describe, expect, it } from "vitest";
 import type { RawImage } from "./ffmpeg";
 import {

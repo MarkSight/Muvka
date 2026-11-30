@@ -117,7 +117,7 @@ export const projects = sqliteTable(
       .notNull()
       .references(() => users.id),
     name: text("name").notNull(),
-    /** 项目简介；brief 类场景把它当源材料（见 _map.md 的场景源材料契约）。 */
+    /** 项目简介；brief 类场景把它当源材料。 */
     intro: text("intro").notNull().default(""),
     /** 场景 id，默认 comic_drama；所有场景解析以它为准。 */
     projectType: text("project_type").notNull().default("comic_drama"),
@@ -614,7 +614,7 @@ export const settings = sqliteTable("settings", {
 
 /**
  * 用户自己的 provider 声明（不是凭证）。见
- * docs/designs/2026-09-21-api-connections-design.md D-006：声明与凭证刻意分成两张表——
+ * 声明与凭证刻意分成两张表——
  * `definition` 是 `ProviderDef` 形状的 JSON，不含任何密钥；API key、base URL 留在
  * `provider_configs` 及其 0600 密钥文件里。
  *
@@ -2230,7 +2230,6 @@ export const tasks = sqliteTable(
 /**
  * provider 配置行。`userId` 为 null 是系统层（admin 管理、共享兜底），非 null 是该用户
  * 的个人覆盖，对其他用户（含 admin）不可见——与 `requireProject` 同一隔离口径，无旁路。
- * 见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md。
  *
  * `inputValues` 里是连接所需的敏感值（API key、base URL 等），读取路径必须掩码后再返回。
  */
@@ -2379,7 +2378,7 @@ export const providerSkillReferences = sqliteTable(
  * 模型绑定：`projectId` 为 null 是全局默认行，非 null 是项目覆盖。
  *
  * 模型解析是两层（项目 → 全局），再往外的个人层由 `provider_configs` 决定，
- * 不要再往这里加第三层（docs/fixlog/20260622-模型解析折叠为单一全局默认.md）。
+ * 不要再往这里加第三层。
  */
 export const modelBindings = sqliteTable(
   "model_bindings",
@@ -3112,7 +3111,6 @@ export const productionBudgetEvents = sqliteTable(
 
 // ON（2026-09-07 新增）：存生产运行系统（production_runs / production_operations）执行的
 // 工作流与操作节点定义。Owner：E 命令（operationCommands.ts）。
-// 见 docs/designs/2026-09-07-模型工作流节点架构设计.md。
 
 /** 工作流定义容器。 */
 export const workflowDefinitions = sqliteTable(

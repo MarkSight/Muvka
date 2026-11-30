@@ -1,4 +1,3 @@
-// 回归来源：docs/fixlog/2026-09-07-节点开发结果审查修复.md
 import { join } from "node:path";
 import {
   createDb,
@@ -96,7 +95,6 @@ function seed(
     .run();
 }
 describe("regression: 节点开发结果审查（2026-09-07）", () => {
-  // 回归来源：docs/fixlog/2026-09-07-backlog-audit.md
   it.each(["paused", "cancelled_attempt", "duplicate"])("运行回调保护：%s", (mode) => {
     const db = fixture();
     add(db, "a");

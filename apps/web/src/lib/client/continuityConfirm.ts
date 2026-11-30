@@ -15,7 +15,7 @@
  * `retryContinuityConfirmationFailures` 同一口径（那是视频轨的旧版，按 `trackId` 重提）；
  * 两者都在改时同步。
  *
- * @see docs/designs/2026-10-09-连贯性确认记忆与自动修复.md（D-02）
+ * （D-02）
  */
 import { api } from "@/lib/api";
 import type { Dict } from "@/lib/i18n/dictionaries";

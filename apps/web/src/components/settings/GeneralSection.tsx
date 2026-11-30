@@ -10,7 +10,7 @@
  * 渲染分段单选与权限状态说明；权限请求只在用户手势（点按钮、开关切到开）里发起。
  * 边界：外观、语言与通知的调整入口统一在 Settings → General；状态源头仍只有 `useTheme` / `useI18n`
  * / `systemNotifications`。
- * 网络代理块只在 `serverNetwork` 为真时渲染（`SettingsModal` 按「本地 / 试用发行的已登录用户，或服务器部署
+ * 网络代理块只在 `serverNetwork` 为真时渲染（`SettingsModal` 按「本地发行的已登录用户，或服务器部署
  * 的系统管理员，且非预览」计算）；缺省为 false，所以没有 QueryClient 的既有渲染不受影响。
  * 渲染状态：无加载/错误态，偏好都是本地同步值；各自只有一个当前值，用选中样式与 `aria-checked`
  *   表达；通知接口不可用（非安全上下文或无 Notification）时分段控件置 `aria-disabled`，保持可聚焦。

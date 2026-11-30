@@ -172,7 +172,6 @@ describe("local endpoint lease default wait budget", () => {
     vi.setSystemTime(initialTime);
     reset();
   });
-  // docs/fixlog/2026-10-20-queue-without-timeout.md
   it.each(["call", "stream"] as const)(
     "regression: 文本 %s 排队取消不发请求（2026-10-20）",
     async (method) => {

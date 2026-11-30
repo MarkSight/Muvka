@@ -58,7 +58,6 @@ const textOnly = {
   models: [{ kind: "text" as const, modelName: "my-text-model", name: "My text model" }],
 };
 
-// 回归来源：docs/fixlog/2026-10-01-media-connections.md。
 describe("regression: 媒体接入路径和鉴权缺失（2026-10-01）", () => {
   it("未登记模型的视频草稿仍使用视频端点", () => {
     const def = buildPersonalProviderDefinition(
@@ -637,7 +636,7 @@ describe("connection input advice", () => {
     ]);
     const base = advice.find((entry) => entry.reason === "base_url_repeats_submit_path");
     expect(base?.suggestion).toBe("https://ark.cn-beijing.volces.com/api/plan/v3");
-    // 自愈生效后（docs/designs/2026-10-08-端点路径重复自愈.md），文案必须如实说明
+    // 自愈生效后，文案必须如实说明
     // 重复路径已被自动剥除，不再声称「会 404」。
     expect(base?.message).toContain("trimmed automatically");
   });

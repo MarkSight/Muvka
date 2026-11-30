@@ -148,9 +148,6 @@ function stripComments(src: string, isCss: boolean): string {
 /** 整文件豁免：只有整份内容都是品牌面的文件才登记在这里。 */
 const RULE_EXEMPT_FILES: Record<string, Set<string>> = {
   gradient: new Set(["components/home/creationHome.css", "app/login/page.tsx"]),
-  // middleware.ts 的试用期结束页是无样式表的内联 HTML，加载不到 @font-face 与 token，
-  // 只能写字面 `system-ui`（docs/design-rules/DESIGN.md §13.3 裁决表）。
-  "raw-font-family": new Set(["middleware.ts"]),
 };
 
 /**
@@ -879,8 +876,8 @@ describe("design system discipline guard (docs/design-rules/DESIGN.md §13.1)", 
     const multi = ["  --font-family-x:", '    "MAL Inter",', "    sans-serif;"];
     expect(count(multi)).toBe(0);
     expect(count([...multi, "  font-family: Arial;"])).toBe(1);
-    // middleware.ts 整文件豁免已登记。
-    expect(__testing.isExempt("raw-font-family", "middleware.ts")).toBe(true);
+    // 整文件豁免表里不再登记 middleware.ts。
+    expect(__testing.isExempt("raw-font-family", "middleware.ts")).toBe(false);
   });
 
   it("does not exceed the ratcheted baseline for any file/rule", () => {

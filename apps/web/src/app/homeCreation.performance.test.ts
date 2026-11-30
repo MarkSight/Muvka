@@ -21,7 +21,7 @@ import {
 import { materializeMediaVersion } from "../lib/server/dataObjects/mediaVersionCommands";
 
 /**
- * 首页创作台的规模/性能验收（任务 T-E07-F05-044，设计来源 docs/designs/2026-09-11-首页会话式生成与项目选择.md
+ * 首页创作台的规模/性能验收（任务 T-E07-F05-044，
  * 的 D-005/D-011/D-015）。
  *
  * 预算规模：500 条生成请求 + 1000 个媒体版本下列表仍要可用——轨道栏 30/页、时间线首取 40 条、资产

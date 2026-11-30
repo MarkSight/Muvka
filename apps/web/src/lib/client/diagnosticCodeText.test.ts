@@ -16,7 +16,7 @@ const LOCALES: Locale[] = ["en", "zh", "ja"];
 const CJK = /[぀-ヿ㐀-鿿]/;
 const HAN_ONLY = /[㐀-鿿]/;
 
-// 回归：docs/fixlog/2026-10-16-漫剧全流程故障修复.md（F11）。
+// （F11）。
 const WORKFLOW_FAILURE_CODES = [
   "output_limit",
   "invalid_output",
@@ -280,7 +280,7 @@ describe("容量不足两种原因分开文案", () => {
     ).toBe(diagnosticCodeText("reference_capacity_insufficient", t));
   });
 
-  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-005 / D-006）：
+  // 2026-10-12 图片参考容量准入：
   // 图片 worker 的载体规划失败原因现在带 `[referenceRejection=… frameRejection=…]`。
   // 同一个码的第三种成因（模型没有参考位）必须说成「换模型」，不能被「缺关键帧」那句吃掉。
   const NO_REFERENCE_MODE =
@@ -294,7 +294,6 @@ describe("容量不足两种原因分开文案", () => {
     expect(shown).not.toContain("reference_mode_not_declared");
   });
 
-  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
   it.each(LOCALES)("regression: %s 缺少拒绝详情不能推断未批准（2026-10-20）", (locale) => {
     const t = DICTIONARIES[locale];
     const raw =
@@ -518,7 +517,6 @@ describe("F-140 任务页失败原因白话（真实失败原因原文）", () =
   });
 
   it("provider_error 细分：模型名不在连接上时给可行动白话，而不是「稍后再试」（2026-10-09）", () => {
-    // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
     const reason = REAL[6]?.reason ?? "";
     expect(reason).toContain("unknown model");
     for (const locale of LOCALES) {
@@ -656,7 +654,7 @@ describe("2026-10-07 成片缺陷修复新增错误码白话", () => {
   });
 });
 
-// 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：LLM 执行层的失败原因落到任务行后，
+// 执行层的失败原因落到任务行后，
 // 之前是英文技术长句（截图里那条「The model context cannot be recovered…」），这里钉住它的三语白话。
 describe("LLM 执行失败码白话（2026-10-11）", () => {
   const CAPACITY =

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 守护生成白框反馈与终态清理；事故见 docs/fixlog/2026-10-07-generation-feedback.md。
+// 守护生成白框反馈与终态清理；事故。
 import { I18nProvider } from "@/lib/i18n/provider";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

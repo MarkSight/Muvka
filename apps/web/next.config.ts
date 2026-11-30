@@ -20,10 +20,7 @@ const port = process.env.MUVKA_PORT || "4520";
 const nextConfig: NextConfig = {
   distDir,
   env: {
-    NEXT_PUBLIC_MUVKA_DEPLOYMENT:
-      process.env.MUVKA_DEPLOYMENT === "local" || process.env.NEXT_PUBLIC_MUVKA_EDITION === "trial"
-        ? "local"
-        : "server",
+    NEXT_PUBLIC_MUVKA_DEPLOYMENT: process.env.MUVKA_DEPLOYMENT === "local" ? "local" : "server",
   },
   allowedDevOrigins: [`127.0.0.1:${port}`, `localhost:${port}`, ...extraDevOrigins],
   compress: true,

@@ -19,7 +19,6 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：本文件是
  * production_runs 与 production_budget 两个聚合的 command/query owner，注释里不得出现调用形态的表写入。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  */
 import { createHash } from "node:crypto";
 import {

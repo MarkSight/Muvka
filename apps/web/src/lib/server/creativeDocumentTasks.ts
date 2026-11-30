@@ -965,8 +965,8 @@ export function storyboardMaxShots(targetSec: number): number {
 }
 
 /**
- * 分镜表任务的指令文本。目标时长与镜头数上限放在任务文本里，不进 system prompt（冻结前缀不得带项目参数，
- * 见 `docs/dev-rules/agent-sessions-and-skills.md` §1）；技能约束只说「不超过任务给出的目标」。
+ * 分镜表任务的指令文本。目标时长与镜头数上限放在任务文本里，不进 system prompt
+ * 技能约束只说「不超过任务给出的目标」。
  */
 export function storyboardTaskText(
   episode: { id: string; episode: number },

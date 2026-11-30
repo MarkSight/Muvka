@@ -6,7 +6,7 @@
  *
  * 判定依据只有三类：材料正文的 contentHash、请求身份（mode / profileId + profileVersion /
  * workflowHash）、材料在语义角色内的对应关系。`updatedAt`、prompt 正文、`visualSpec` 文案、别名和
- * revision 变化都不算失效（`docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md` D-013、D-015）。
+ * revision 变化都不算失效。
  * 陈旧时的用户可见后果只是面板标出状态、原因、changed materialIds 和重生成起点，由用户手动触发重生成：
  * 本模块既不自动改写冻结快照，也不删除既有产物（D-015）。
  *

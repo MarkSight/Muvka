@@ -7,7 +7,7 @@
  * （只清当前用户的个人连接，内置定义永不删除）；`personal_` 前缀 id 另带 `definition`/`capabilities`，
  * 走乐观锁更新或整体删除。
  * 不变量：编辑声明必须带 `expectedRevision`；删个人定义前先过引用保护。
- * @see docs/designs/2026-09-21-api-connections-design.md（D-003 添加与管理、D-006 生命周期、D-008 服务端边界）
+ * （D-003 添加与管理、D-006 生命周期、D-008 服务端边界）
  */
 
 import { currentUserId } from "@/lib/server/auth";

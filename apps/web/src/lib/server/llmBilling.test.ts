@@ -150,7 +150,7 @@ describe("official text credit wiring (D-007/D-008)", () => {
       db.$client.close();
     }
   });
-  // 对应 docs/fixlog/2026-10-07-story-stream-idle.md；session 与计费宿主实际执行，provider 流为 fake。
+  // session 与计费宿主实际执行，provider 流为 fake。
   it("regression: 故事骨架工具参数活动经过宿主后仍保持流存活（2026-10-07）", async () => {
     vi.useFakeTimers();
     const db = makeDb();
@@ -318,7 +318,7 @@ describe("official text credit wiring (D-007/D-008)", () => {
     expect(balance(db, "usr_a")).toBe(5_000_000);
   });
 
-  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：401 这类明确拒绝一直重试不会变好，
+  // 这类明确拒绝一直重试不会变好，
   // 会把任务无限挂在队列里；判定写进错误的 `retry` 元信息，任务中心据此落失败。
   it("明确拒绝（401）在错误上标成不可重试，瞬时故障保持可重试", async () => {
     const db = makeDb();

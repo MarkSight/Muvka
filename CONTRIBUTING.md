@@ -82,6 +82,12 @@ The full rules, including who approves what, are in [GOVERNANCE.md](GOVERNANCE.m
 - A pull request with no activity from the author for 30 days after review comments is closed and can be
   reopened.
 
+## Commit identity
+
+Commits are public and permanent. Use your GitHub **noreply** address as the commit email, not a personal
+one: `git config user.email "<id>+<login>@users.noreply.github.com"` (find it under GitHub → Settings →
+Emails), and turn on **Block command line pushes that expose my email** in the same settings page.
+
 ## Ground rules
 
 - **Do not commit secrets or personal data.** Provider keys belong in the data directory's secrets file,

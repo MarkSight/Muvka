@@ -309,7 +309,6 @@ describe("video worker per-shot audio strip", () => {
 });
 
 describe("video worker composite cancellation", () => {
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 多镜头合成取消传递信号清理半成品且保留成功镜头（2026-10-16）", async () => {
     const db = makeDb(MULTI_PROMPT);
     const controller = new AbortController();

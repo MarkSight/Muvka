@@ -9,7 +9,7 @@
  *   `canvasViewModel.ts` 的同款约定）；读不到 DOM，容器宽度由调用方量好后传入。
  * 测试：`canvasWaterfallLayout.test.ts`（列数/摆放/切片）与 `InfiniteCanvasWaterfall.test.ts` 的窗口化用例，
  *   都是运行时断言，没有源码文本扫描。
- * @see docs/designs/2026-08-12-无限画布瀑布视图.md（L4 列分配、L10 窗口化与列宽密度档）
+ * （L4 列分配、L10 窗口化与列宽密度档）
  */
 
 import {

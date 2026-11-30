@@ -3,7 +3,7 @@
  *
  * 本文件不导入产品代码：`validateFactTraceability` / `assessPromoRisk` 是把技能语义照抄的一份
  * 纯函数镜像，改技能规则时要同步改这里和 apps/web 的 `productPromo.ts`，两边独立、会漂移。
- * 规则清单与来源：docs/backlogs/2026-09-06-unified-creation/handoffs/L.md 的 L-02 小节。
+ * 规则清单与 的 L-02 小节。
  * fixture 里的价格、容量只是示意值，用来命中客观关键词；断言不校验具体数值。
  */
 import { describe, expect, it } from "vitest";

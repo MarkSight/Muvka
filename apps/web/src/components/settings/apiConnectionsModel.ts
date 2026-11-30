@@ -13,9 +13,8 @@
  *   3. `enabledModels` 为空数组表示该连接的全部模型都启用，非空时才是白名单；
  *   4. 模型与凭证的解析各只有一条链，没有项目级层：模型是全局默认绑定 → 首个启用 provider，
  *      凭证是个人连接 → 系统连接。不得再引入隐藏层，见
- *      docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
  *   5. 行头的链接状态标签读 `provider_configs.lastTestOk` 的投影（{@link ConnectionCard.testOk}），
- *      写它的是模型行触发的整体连接测试，见 docs/designs/2026-10-07-模型行整体连接测试.md。
+ * 写它的是模型行触发的整体连接测试。
  */
 
 import { api } from "@/lib/api";

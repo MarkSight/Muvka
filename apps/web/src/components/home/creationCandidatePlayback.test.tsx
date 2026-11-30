@@ -3,7 +3,7 @@
  *
  * 真实挂载时间线里的两个视频候选，点 `MediaPreview` 自己的播放按钮驱动。
  * jsdom 没有实现 `HTMLMediaElement.play`，所以给它打桩；`pause` 用 spy 观察协调结果。
- * 契约来源：docs/designs/2026-09-13-首页规范与owner回归.md（F-016 回填落点，
+ * 契约（F-016 回填落点，
  * 同组协调 owner 是 `mediaPlaybackGroup`）。
  */
 

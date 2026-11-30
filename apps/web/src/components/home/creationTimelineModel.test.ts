@@ -39,7 +39,6 @@ function output(
 }
 
 describe("creationTimelineModel.aggregateTimeline", () => {
-  // 事故与完整链路：docs/fixlog/2026-10-08-删除候选残留.md。
   it("regression: 删除候选后仍显示失败卡，刷新后再次出现（2026-10-08）", () => {
     const rows = [
       output("removed", "r1", { state: "deleted", errorReason: "Generation cancelled" }),

@@ -5,7 +5,6 @@
  *
  * 这里只包含 Zod schema，不依赖数据库、React 或 provider 运行时。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  */
 
 import { z } from "zod";

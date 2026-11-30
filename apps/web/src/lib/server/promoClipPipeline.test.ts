@@ -9,7 +9,7 @@
  * `media:video:<projectId>:promo_clip_target:<episodeId>:<aspect>:<rowId>`；每个阶段只推进一个
  * 已注册任务；连续性检查在 start 与 video 阶段前各做一次，取不到连续性就
  * `blocked: continuity_unavailable`，不得建 video 任务。
- * 来源：`docs/designs/2026-08-06-游戏宣发视频制作流程设计.md`（批次不得绕过池自行开并发）。
+ * （批次不得绕过池自行开并发）。
  */
 
 import { readFileSync } from "node:fs";

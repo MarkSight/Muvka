@@ -11,7 +11,7 @@
  * 数据通道：`FileSkillSource(builtinLibraryDir())` 读源码库的 canonical fixture；
  * `production_v1` 标记只服务 source-only 技能，构建产物刻意不把它们放进面向模型的
  * dist/library。
- * @see docs/backlogs/2026-09-06-unified-creation/J-backlog.md（J-02）
+ * （J-02）
  */
 import { describe, expect, it } from "vitest";
 import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "../index.js";

@@ -8,7 +8,6 @@
  * `unknown`、`costUsd` 记 0——展示层必须按「未知」而不是「$0」处理，`unknownCosts` 就是给它的计数。
  * 边界：正常路径只追加，不改不删；项目被彻底清除时该项目的用量行随项目一起删（见 `projectDeletion.ts`），
  * `projectId` 为 null 的行不受影响。`createdAt` 单位 ms。
- * @see docs/designs/2026-09-11-api-billing-roles.md
  */
 
 import { type MuvkaDb, projects, usageRecords } from "@muvka/db";

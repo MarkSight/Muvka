@@ -6,7 +6,6 @@
  * 并发执行。`TURBO_FORCE=true` 下 `skills#build` 真实重跑 copy-skill-library（先删 `dist/library`
  * 再复制），正在读 `dist/library` 的 `productionSkillSemantics.test.ts` 就会偶发 ENOENT。
  * 断言用 `turbo run test --dry=json` 的真实依赖解析，而不是读 turbo.json 文本，配置写法变了也能守住。
- * fixlog：docs/fixlog/2026-10-05-skills-test-dist-race.md
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

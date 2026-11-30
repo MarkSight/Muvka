@@ -48,7 +48,7 @@ export function WorkflowTodoPanel({
     queryFn: () => api<WorkflowTodoResult>(`/api/projects/${projectId}/workflow/todo`),
     staleTime: 15_000,
   });
-  // 产品顺序（docs/designs/2026-08-12-工作流引导与续接定位.md）：失败类排最前，其次是主干缺失，
+  // 产品顺序：失败类排最前，其次是主干缺失，
   // 最后是还没生成的内容。服务端按 `WORKFLOW_TODO_KINDS` 定长产出，顺序在这里重排。
   const priority: WorkflowTodoKind[] = [
     "storyboard_generation_failed",
@@ -88,8 +88,7 @@ export function WorkflowTodoPanel({
           {t.workflowTodoUnavailable}
         </p>
       ) : todo.data?.stage === "not_started" ? (
-        // 空项目不等于「全部完成」：给创建/导入入口，一次落到可操作的界面（D-007 修正新项目起步引导，
-        // docs/designs/2026-09-21-product-review.md）。
+        // 空项目不等于「全部完成」：给创建/导入入口，一次落到可操作的界面
         <EmptyState
           spec={{
             variant: "action",

@@ -30,7 +30,7 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现表写入
  * 的调用形态。
  *
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-009、D-010、D-014、D-016、D-017）
+ * （D-009、D-010、D-014、D-016、D-017）
  */
 import { createHash } from "node:crypto";
 import {

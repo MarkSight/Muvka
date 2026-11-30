@@ -30,7 +30,7 @@
  * 源码里保留反馈发布（`useFeedbackStore.getState().notify`、`notifyHomeOperationError`）、
  * `<ErrorPage` 与焦点管理那几处接线，并断言上一版页面级错误横幅的三个字面量（横幅变量名、旧按钮
  * 配色类名、旧英文提示）不得再出现；改注释时不要把这些字面量带回来。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-001、D-002、D-005、D-010～D-012）
+ * （D-001、D-002、D-005、D-010～D-012）
  */
 
 import "./creationHome.css";

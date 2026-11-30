@@ -435,7 +435,6 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     },
   );
 
-  // 回归来源：docs/fixlog/2026-10-05-personal-model-delete.md。
   it("regression: 删除204成功后收起卡片并刷新目录（2026-10-05）", async () => {
     const { requestJson } = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
     mocks.requestJson.mockImplementation(requestJson);
@@ -451,7 +450,6 @@ describe("expand, edit and delete (D-003/D-006)", () => {
           queryKey: ["connections-classified", "user"],
         });
         expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["me-catalog"] });
-        // 回归来源：docs/fixlog/2026-10-07-home-connected-models.md。
         expect(mocks.invalidateQueries).toHaveBeenCalledWith({
           queryKey: ["creationModelCatalog"],
         });
@@ -591,7 +589,6 @@ describe("row-header enable toggle failure feedback", () => {
 });
 
 describe("add drawer (D-003, direct custom-endpoint form)", () => {
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
   it.each(["image", "video", "tts"])(
     "regression: %s 接入保存可编辑的媒体路径（2026-10-01）",
     async (kind) => {
@@ -1286,7 +1283,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
       ],
     });
 
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。不提供模型列表的网关照样能跑整体
+  // 不提供模型列表的网关照样能跑整体
   // 连接测试；结论「主机可达，远程接口不做主动探测」按 unknown 提示，不假报成功或失败。
   it("无法判定的整体测试给出 unknown 提示，不假报成功或失败", async () => {
     const fixture = response({
@@ -1382,7 +1379,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
   });
 
   it("内置连接保存后用响应里的掩码重置表单", async () => {
-    // 回归来源：docs/fixlog/2026-10-03-builtin-save-test-disabled.md。内置 PUT 曾只回
+    // 内置 PUT 曾只回
     // { ok: true }，表单里的明文没被重置成掩码，输入框会一直显示刚敲进去的明文。
     const fixture = builtinFixture();
     // 首次保存密钥的场景：重取前卡片里还没有 apiKey。
@@ -1445,8 +1442,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     expect(screen.getAllByRole("button", { name: "t:connectionsDelete" })).toHaveLength(1);
   });
 
-  // 回归来源：docs/fixlog/2026-10-07-移除连接级测试连接.md 与
-  // docs/designs/2026-10-07-模型行整体连接测试.md。连接级「测试连接」按钮与面板内结论条都已下线，
+  // 连接级「测试连接」按钮与面板内结论条都已下线，
   // 模型行那个图标是唯一入口，它跑的是整条连接的连通性测试。
   it("regression: 连接卡上没有连接级测试按钮，测试入口只在模型行（2026-10-07）", () => {
     const fixture = personalFixture();

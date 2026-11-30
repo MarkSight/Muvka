@@ -2,7 +2,6 @@
  * 屏幕阅读器播报区状态（zustand）：polite / assertive 两条通道各存一份待播文本，外加自增 `nonce`。
  *
  * 边界：只存文本，不渲染、不碰 DOM；`aria-live` region 在 `components/feedback/StatusAnnouncer.tsx`。
- * 设计来源：`docs/designs/2026-08-12-交互反馈与撤销原语.md` D-008/D-009。
  */
 
 import { create } from "zustand";

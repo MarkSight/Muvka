@@ -42,7 +42,7 @@ const Body = z
     /** 本次用的图像模型 ref；null 表示用项目默认。 */
     model: z.string().nullable().default(null),
     // "regenerate"：派发前先按标准服务授权一条新提示词再派发
-    // （见 docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。默认 "reuse" 就是派发当前
+    // 默认 "reuse" 就是派发当前
     // 已存的提示词，让还没传这个字段的调用方行为不变。
     promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
     /** 身份策略：保留或替换角色身份；缺省由连续性准入自己判。 */

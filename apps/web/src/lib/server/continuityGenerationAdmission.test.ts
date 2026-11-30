@@ -1485,7 +1485,6 @@ function tableCounts(db: MuvkaDb): Record<string, number> {
   };
 }
 
-// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
 it("regression: 重跑同一视觉警告不因检查记录 id 改变而再次确认（2026-10-20）", () => {
   const db = makeDb();
   seedVisualSubjects(db);

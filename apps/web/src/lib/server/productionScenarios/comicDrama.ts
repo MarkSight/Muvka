@@ -6,7 +6,7 @@
  * `packages/shared/src/creativePlan.ts`），与有出处的客观事实明确区分。
  *
  * 声明的三个阶段步骤（`ScenarioProductionModule` 的三个纯计算入口，契约见
- * `docs/backlogs/2026-09-06-unified-creation/contracts.md` §ScenarioProductionModule）：
+ * §ScenarioProductionModule）：
  *   - `validate`：来源 → 故事结构 → 改编完整性，逐条短路，返回第一条失败；
  *   - `planRequirements`：把每个分组翻译成生产建议（identity 分组缺图像能力时给替代路径、reference 无锚点提示确认）；
  *   - `qualityRequirements`：输出四条质量需求（形象一致、台词逐字、说话人对齐、跨镜头连续性）。
@@ -14,7 +14,7 @@
  * 边界：只做纯计算；不起任务、不碰存储、不发网络请求。与 `comicSeriesModule` 组合后由
  * `productionScenarioRegistry` 注册到 `comic_drama` 场景。
  * 数据通道：生产投影器 / worker → 注册表 → 本模块 → `PlanValidation` 或需求列表。
- * 来源：J-01，`docs/backlogs/2026-09-06-unified-creation/J-backlog.md`。
+ * 来源：J-01。
  */
 import {
   type CreativePlan,

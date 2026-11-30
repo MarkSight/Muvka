@@ -1,5 +1,4 @@
-// 2026-09-30 回归：docs/fixlog/2026-09-30-audit-project-media-purge.md
-// 与 docs/fixlog/2026-09-30-audit-project-purge-order.md。
+// 2026-09-30
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

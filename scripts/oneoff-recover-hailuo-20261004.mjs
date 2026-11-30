@@ -2,7 +2,6 @@
  * 一次性收敛脚本（2026-10-04）：把两条卡在 `polling` 非终态的 Hailuo creation attempt
  * 重新入队，让新代码的 worker 走「有回执只恢复轮询」分支，按厂商真实结果收敛。
  *
- * 背景见 docs/fixlog/2026-10-04-generation-hailuo-inline-and-poll.md。
  * 前置条件：4520 已在包含本轮修复的构建上重启（跑早了：旧代码会再烧一轮 8 分钟轮询然后
  * 任务再次 failed，attempt 原样不动，无害但无效）。
  * 幂等：同 payload 已有 pending/running 任务时跳过；attempt 已终态时跳过。

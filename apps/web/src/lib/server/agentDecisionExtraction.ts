@@ -7,7 +7,7 @@
  *   1. 输入只有落库的 user/assistant 文本，推理过程、工具结果、审计事件都不参与，避免观察记录变成决策；
  *   2. 候选指纹只由规范化后的契约内容决定，与数组顺序无关，重跑同一轮不会产生重复候选；
  *   3. provider 调用或解析失败按可重试失败返回，不写半批数据。
- * @see docs/dev-rules/code-comments.md（D-022）
+ * （D-022）
  */
 
 import { createHash } from "node:crypto";

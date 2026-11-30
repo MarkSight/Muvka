@@ -1,7 +1,6 @@
 /**
  * 同步图片响应的真实 worker 回归：网络返回 URL 或 base64，存储与候选登记均使用真实实现。
  * 媒体预算在测试进程缩至 128 bytes，验证超限拒绝而不分配生产级大响应。
- * 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,7 +145,6 @@ describe("同步图片响应保存", () => {
 });
 
 // 原始失败：Pro 未指定尺寸时提交 4K，主图和派生图都被 HTTP 400 拒绝。
-// 复盘：docs/fixlog/2026-10-20-seedream-pro-size.md。
 describe("Seedream Pro 默认尺寸", () => {
   it.each(["asset", "derived_asset", "image_flow"] as const)(
     "regression: %s 默认尺寸不再被生成服务拒绝（2026-10-20）",

@@ -2,7 +2,7 @@
  * 局部重绘的本地像素合成与自检，全部是作用在原始像素缓冲上的纯函数，不触盘、不调子进程。
  * 「编辑区外逐像素等于源图」靠构造保证（alpha=0 直接拷贝字节），再由 verifyUnmaskedPixels 对最终输出复核。
  *
- * @see docs/designs/2026-11-05-图像精修.md（D-703）
+ * （D-703）
  */
 import type { RawImage } from "./ffmpeg";
 

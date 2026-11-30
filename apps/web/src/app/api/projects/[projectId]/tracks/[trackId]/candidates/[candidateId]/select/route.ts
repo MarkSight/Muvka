@@ -17,7 +17,7 @@
  * `candidate_not_decidable`；500 其余写入失败。
  * 副作用：确认时写一条人工批准的门决定；采用时写轨道的 `selectedCandidateId`，并把未成功的轨道推到成功。
  * 幂等：已是当前选中候选时直接 200，不再写任何记录。
- * @see docs/designs/2026-10-05-e2e-20集漫剧测试 D-066（人工批准）
+ * （人工批准）
  */
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";

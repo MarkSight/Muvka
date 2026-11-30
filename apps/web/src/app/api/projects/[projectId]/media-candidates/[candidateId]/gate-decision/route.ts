@@ -10,7 +10,6 @@
  * 不读请求体。
  * 输出：`{ candidate, gate }`；错误：404 `candidate_not_found`，409 `gate_decision_conflict`
  *（该门运行已有不同的人工决定），400 `candidate_not_decidable`/请求体不合法，500 其余写入失败。
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md
  */
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";

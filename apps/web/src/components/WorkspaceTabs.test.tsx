@@ -7,7 +7,6 @@ import { I18nProvider } from "@/lib/i18n/provider";
  * 决定读写的返回（成功 / `version_conflict` / 读失败）。
  * 缓存键与语义：草稿按 `${projectId}:${kind}` 缓存；保存成功清缓存并退出编辑态，读失败显示错误面板而不是
  * 可编辑空文档，草稿永不跨项目。
- * 来源：`docs/designs/2026-09-21-product-review.md` 的 D-008（UI-02）与 D-012。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

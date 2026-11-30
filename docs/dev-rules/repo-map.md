@@ -2,7 +2,7 @@
 
 > **读取时机**：首次接触本仓、需要定位某个功能的代码位置，或新增代码 / 依赖前判断应该放进哪个模块时
 
-本文只做**定位导航**：每个目录一句话说明「它是干什么的、谁在用它」。事实源是各目录的 `package.json` 与文件头注释；发现本文与代码不一致时，以代码为准并顺手修正本文。依赖方向与解耦约束见 [architecture-invariants.md](architecture-invariants.md) INV-3；每个概念的 owner 见 [`_map.md`](../designs/_map.md)。
+本文只做**定位导航**：每个目录一句话说明「它是干什么的、谁在用它」。事实源是各目录的 `package.json` 与文件头注释；发现本文与代码不一致时，以代码为准并顺手修正本文。依赖方向与解耦约束见 architecture-invariants.md INV-3；每个概念的 owner 见 `_map.md`。
 
 ## 顶层结构
 
@@ -27,7 +27,7 @@
 | `lib/i18n/` | `dictionaries.ts`（主字典 en / zh / ja）、`commerce.ts`（设置与计费字典）、`glossary.json`（术语表）、parity 与术语守卫测试、`provider.tsx` |
 | `lib/scenarios/` | 场景目录与内置场景组合（`catalog.ts`、`registry.ts`、`documentLabels.ts`） |
 | `lib/theme/` | 主题注册表与 provider（`themes.ts`、`provider.tsx`） |
-| `middleware.ts` | 边缘中间件：试用期判定、变更请求元数据校验、CSP 与 per-request nonce |
+| `middleware.ts` | 边缘中间件：变更请求元数据校验、CSP 与 per-request nonce |
 
 ## packages/
 
@@ -49,9 +49,9 @@
 | `muvka.mjs` | 一键启动器：`install` `start-web` `start-desktop` `pull-main` `submit-merge` `release`；跨机同步与合并语义见 [DEVELOPMENT.md](../DEVELOPMENT.md) |
 | `runtime-host.mjs` / `desktop-runtime.mjs` / `desktop-main.mjs` | 本地运行时宿主（`next start` 子进程、Data Root 锁）、桌面壳后端、Electron main |
 | `electron-runtime.mjs` | 固定版 Electron 44.4.3 的路径解析与首次准备 |
-| `package-portable.mjs` / `portable-launcher.mjs` | Windows x64 绿色试用包 |
-| `repository-policy.mjs` / `security-headers.mjs` / `trial-policy.mjs` / `version.mjs` | 行尾与品牌政策、安全头、试用期、版本自动化（各有同名 `.test.mjs`） |
+| `package-portable.mjs` / `portable-launcher.mjs` | Windows x64 绿色包 |
+| `repository-policy.mjs` / `security-headers.mjs` / `version.mjs` | 行尾与品牌政策、安全头、版本自动化（各有同名 `.test.mjs`） |
 | `document-merge*.mjs` | `CHANGELOG.md` 与 `docs/**/*.md` 的确定性三方合并驱动 |
 | `run-script-tests.mjs` | 根级政策测试运行器（`pnpm test` 第一步） |
-| `ui-evidence-check.mjs` | UI 改动的双模式视觉证据检查（T5 收尾调用，见 [development-workflow.md](development-workflow.md)） |
+| `ui-evidence-check.mjs` | UI 改动的双模式视觉证据检查（T5 收尾调用，见 development-workflow.md） |
 | `oneoff-*.mjs` | 一次性数据修复脚本：命名带日期，跑完即历史，不得被产品代码引用 |

@@ -5,7 +5,6 @@
  * 鉴权与隔离：`requireProject`，不可见一律 404；输入 `zod.strict()`。
  * 错误：400 `invalid_input`；422 `replace_too_many_matches` / `replace_noop`（给了 `replace` 且与 `find` 相同）。
  * 副作用：无。
- * @see docs/designs/2026-11-05-书稿导入与术语替换.md D-613 / D-617
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";

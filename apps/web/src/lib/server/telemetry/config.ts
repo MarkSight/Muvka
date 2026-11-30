@@ -13,7 +13,7 @@ export interface TelemetryConfig {
 /**
  * 从环境变量解析埋点配置：`MUVKA_TELEMETRY` 只认 `off`/`local`/`otlp`，缺省与非法值都回落
  * `local`（不静默关闭采集）。`recordInputs`/`recordOutputs` 恒为 false——本地 owner 不采集提示词与
- * 输出正文，环境变量不会改变这一点（见 docs/designs/2026-07-04-ai-sdk-7-telemetry-owner-design.md）。
+ * 输出正文，环境变量不会改变这一点。
  */
 export function telemetryConfigFromEnv(env: NodeJS.ProcessEnv = process.env): TelemetryConfig {
   const rawMode = (env.MUVKA_TELEMETRY ?? "local").toLowerCase();

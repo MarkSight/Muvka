@@ -7,7 +7,7 @@ import { PlanIdSchema, productionError, productionOk } from "./creativePlan.js";
 import type { ProductionResult } from "./creativePlan.js";
 
 /**
- * QE — 质量证据与有界修复提案，见 `docs/backlogs/2026-09-06-unified-creation/contracts.md` §QE。
+ * QE — 质量证据与有界修复提案， §QE。
  *
  * G 负责产出证据，E 消费判定，E/D 消费提案。生成任务或普通载荷只能引用证据，不能预填 verdict；
  * 检查为空或不可用时保持 `uncertain`，不能变成 `pass`。

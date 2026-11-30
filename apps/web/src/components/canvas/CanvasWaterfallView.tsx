@@ -10,7 +10,7 @@
  * mutation、不 import `@/lib/api`，与 `CanvasCard` 等同批新组件保持同一口径。
  * 性能：布局只在 groups/容器宽度/密度/比例表变化时重算；滚动只重跑窗口切片，不重排队列。
  *
- * @see docs/designs/2026-08-12-无限画布瀑布视图.md（L5 比例学习、L6 关系高亮、L10 窗口化）
+ * （L5 比例学习、L6 关系高亮、L10 窗口化）
  */
 
 import { useI18n } from "@/lib/i18n/provider";

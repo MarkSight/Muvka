@@ -24,7 +24,7 @@
  *
  * 边界：模型行的测试按钮跑的是整条连接的连通性测试（`POST /api/me/providers/:id/test`），不承诺
  * 单个模型可用；进行态与「表单有未保存改动」的拦截由外层卡片传入，结论也由卡片在右下角提示
- * （见 docs/designs/2026-10-07-模型行整体连接测试.md）。长度查询也从不挡保存：查不到就留空，
+ * 长度查询也从不挡保存：查不到就留空，
  * 由定义默认值兜底。
  */
 
@@ -60,7 +60,7 @@ import {
  * 文本模型行的视觉（图像输入）能力标注，内置与个人两处模型列表共用（`ConnectionModels` 从这里引入）。
  * 来源只有定义里的 `supportsVision`：true 显示「视觉」；显式 false 不标；没声明过（自定义网关的
  * 手写模型、发现得到而定义里没有的模型）显示「未核实」——能力标注必须有契约证据，缺证据不得标成
- * 已支持（docs/dev-rules/provider-and-model-connections.md §2）。不提供用户切换开关。
+ * 已支持。不提供用户切换开关。
  */
 export function ModelVisionBadge({ support }: { support: boolean | undefined }) {
   const { t } = useI18n();

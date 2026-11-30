@@ -75,7 +75,7 @@ function fixture(mode: Mode, fail: (options: Options, attempt: number) => void) 
   };
 }
 
-// 对应 docs/fixlog/2026-10-07-story-context-budget.md；provider 为 SDK 边界 mock，输入与结果转换实际执行。
+// provider 为 SDK 边界 mock，输入与结果转换实际执行。
 describe("regression: 故事骨架输入与输出相加超出上下文（2026-10-07）", () => {
   it.each<Mode>(["call", "stream"])(
     "%s：明确容量拒绝但已无可降输出预算仍要求拆输入",
@@ -94,7 +94,7 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
       expect(test.calls).toHaveLength(1);
     },
   );
-  // 对应 docs/fixlog/2026-10-11-skeleton-planning-context.md；拒绝必须通知骨架拆输入，不能被普通重试吞掉。
+  // 拒绝必须通知骨架拆输入，不能被普通重试吞掉。
   // fixture 让每次报告都用当次的请求输出（真实行为），于是第二份报告相加正好等于窗口加一，
   // 被判为窗口派生后立即止损——这比烧完三次恢复额度再报错更早给出可行动原因。
   it.each<Mode>(["call", "stream"])(
@@ -329,7 +329,7 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072]);
   });
 
-  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md；2026-10-11 线上日志的真实形态：
+  // 2026-10-11 线上日志的真实形态：
   // 报告的输入计数随请求输出**变小**（245761 → 229377 → 196609 = 262144 − 输出 + 1），
   // 同一次请求的输入没有变化，所以这个数字由窗口派生，真实输入不可知，降档只会重复被拒。
   it.each<Mode>(["call", "stream"])(

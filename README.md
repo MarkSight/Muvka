@@ -100,7 +100,7 @@ pnpm --filter @muvka/web dev
 ```
 
 A desktop window (pinned Electron) is available with `node scripts/muvka.mjs start-desktop`, and a
-self-contained Windows trial folder can be built with `pnpm package:portable`.
+self-contained Windows folder can be built with `pnpm package:portable`.
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for every launcher command.
 
 ### Connect your models
@@ -117,6 +117,7 @@ Copy [`.env.example`](.env.example) if you need to change defaults. The most com
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `MUVKA_DATA_DIR` | `~/.muvka` | Where projects, media and the SQLite database live |
+| `MUVKA_HOST` | `127.0.0.1` | Bind address; keep it on loopback unless you add your own access control |
 | `MUVKA_PORT` | `4520` | HTTP port of the Web application |
 | `MUVKA_ALLOWED_HOSTS` | – | Extra allowed host names (development only) |
 | `MUVKA_TRUST_PROXY` | – | Trust `X-Forwarded-*` headers behind a reverse proxy |
@@ -168,6 +169,7 @@ plus a short set of additional terms.
 
 - **Free** for individuals, students, educators, non-profits, and companies or studios with no more
   than 8 people and no more than 100,000 USD annual revenue.
+- **Any organization may evaluate** Muvka for up to 30 consecutive days.
 - **Commercial license required** for larger studios and companies.
 - **Your output is yours:** scripts, storyboards, images and videos you create belong to you.
 

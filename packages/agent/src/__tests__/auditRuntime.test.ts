@@ -1,6 +1,5 @@
 import { MockLanguageModelV4 } from "ai/test";
 /** 审计 D008–D011：真实会话/注册表 owner，模型和状态仅用内存 fixture。
- * 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md。
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";

@@ -1,7 +1,6 @@
 import { GenerationIntentSchema } from "@muvka/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// docs/fixlog/2026-10-20-queue-without-timeout.md
 const graph = JSON.stringify({
   "14": { class_type: "CLIPTextEncode", inputs: { text: "test", clip: ["8", 0] } },
   "110": { class_type: "SaveImage", inputs: { images: ["72", 0] } },

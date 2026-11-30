@@ -1,4 +1,4 @@
-/** regression: 根构建模式不能复用异模式缓存；docs/fixlog/2026-09-30-audit-build-env.md。 */
+/** regression: 根构建模式不能复用异模式缓存。 */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -27,22 +27,8 @@ test("regression: local/server 根构建透传部署模式且哈希不同（2026
     local.environmentVariables.configured.some((value) => value.startsWith("MUVKA_DEPLOYMENT=")),
   );
 });
-test("regression: edition 与输出目录进入根构建身份（2026-09-30-audit-build-env）", () => {
-  const normal = dry({
-    MUVKA_DEPLOYMENT: "server",
-    NEXT_PUBLIC_MUVKA_EDITION: "",
-    MUVKA_NEXT_DIST_DIR: ".next",
-  });
-  const trial = dry({
-    MUVKA_DEPLOYMENT: "server",
-    NEXT_PUBLIC_MUVKA_EDITION: "trial",
-    MUVKA_NEXT_DIST_DIR: ".next",
-  });
-  const custom = dry({
-    MUVKA_DEPLOYMENT: "server",
-    NEXT_PUBLIC_MUVKA_EDITION: "",
-    MUVKA_NEXT_DIST_DIR: ".next-audit",
-  });
-  assert.notEqual(normal.hash, trial.hash);
+test("regression: 输出目录进入根构建身份（2026-09-30-audit-build-env）", () => {
+  const normal = dry({ MUVKA_DEPLOYMENT: "server", MUVKA_NEXT_DIST_DIR: ".next" });
+  const custom = dry({ MUVKA_DEPLOYMENT: "server", MUVKA_NEXT_DIST_DIR: ".next-audit" });
   assert.notEqual(normal.hash, custom.hash);
 });

@@ -4,7 +4,6 @@
  * 为什么用真实临时文件：版本提升就地改写 `package.json`，只有真写盘才能验证「改到了哪些文件」。
  * 守护的契约：patch 只加第三位、minor 进第二位置零第三位；发现范围是根与 `apps`/`packages`
  * 下的 `package.json`；已退役目录缺清单、workspace 根不存在都不算错误。
- * 回归来源：docs/fixlog/20260807-版本清单发现修复.md。
  */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

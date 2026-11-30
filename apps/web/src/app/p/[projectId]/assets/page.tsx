@@ -445,7 +445,7 @@ export default function AssetsPage() {
     return pool.filter(
       (a) =>
         // 多选标签取交集（资产必须同时具备全部选中标签），对齐设计定案
-        // docs/designs/2026-08-12-资产柜与引用反查.md（2026-09-26 审查修正，原为并集）。
+        // （2026-09-26 审查修正，原为并集）。
         (tagSet.size === 0 || (a.tags ?? []).every((tag) => tagSet.has(tag))) &&
         (kw === "" ||
           a.name.toLowerCase().includes(kw) ||

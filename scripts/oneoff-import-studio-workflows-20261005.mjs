@@ -2,7 +2,7 @@
  * 一次性收敛脚本（2026-10-05）：把 7 份 studio ComfyUI 工作流注册进 `comfy_api_files`，
  * 并把系统默认 image/video 绑定切到 studio t2i / i2v。
  *
- * 背景见 docs/designs/2026-10-05-studio供应商切换.md 与 packages/providers/comfy-workflows/README.md
+ * 背景 与 packages/providers/comfy-workflows/README.md
  * 的 provenance 说明：模板为服务器 /data/studio/workflows/ 原件（scp 只读取回，字节原样），ID 与
  * `packages/providers/src/productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS` 钉住值一致，
  * 由 `apps/web/src/lib/server/creationGenerationRegistry.test.ts` 契约测试锁定。

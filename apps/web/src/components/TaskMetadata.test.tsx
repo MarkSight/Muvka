@@ -24,7 +24,6 @@ import {
 } from "./TaskMetadata";
 
 describe("TaskMetadata", () => {
-  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
   it.each([
     [
       "en",
@@ -136,7 +135,6 @@ describe("TaskFailureDetails", () => {
     expect(html).not.toContain("chunk_42");
   });
 
-  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：容量拒绝的白话带窗口与报告输入两个数字，
   // 它们只出现在原因全文里；摘要只看首句会留下 {window}/{input} 占位符。
   it("容量拒绝的摘要与详情都不留未替换的占位符，并保留窗口数字", () => {
     const reason =
@@ -227,7 +225,7 @@ describe("TaskFailureDetails 按登记码渲染（全量 DOM 层证据）", () =
   });
 });
 
-// 回归：docs/fixlog/2026-10-16-漫剧全流程故障修复.md（F11）。
+// （F11）。
 describe("regression: 三语任务失败摘要解释全流程错误并保留自由详情（2026-10-16）", () => {
   it.each(["en", "zh", "ja"] as const)("%s 的嵌套错误保留外层受理结论与取回线索", (locale) => {
     window.localStorage.setItem("mal_locale", locale);

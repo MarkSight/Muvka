@@ -4,7 +4,7 @@
  * 为什么用源码断言：取值域、引用归属与整份替换事务都在 `trackCommands.replaceTrackKeyframes`，
  * 路由只做请求形状校验；运行时验这些字段需要造轨道与引用夹具，而这里要防的是「有人把入口或字段改回
  * 旧的整表替换」，文本断言足够且不依赖数据。
- * 守护的契约（来源 docs/designs/2026-08-12-镜头控制与候选回填.md 的 D-005/D-007）：仍走
+ * 守护的契约：仍走
  * `replaceTrackKeyframes`，body 仍保留 `holdSec` 与 `segmentNote`，条数上限仍是 `.max(10)`。
  * 对被扫描文件的限制：`route.ts` 的注释里不得删掉这些标识符文本。
  */

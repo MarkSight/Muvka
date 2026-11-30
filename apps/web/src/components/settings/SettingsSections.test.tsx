@@ -166,11 +166,6 @@ describe("settings section gating and commerce i18n (D-003)", () => {
       expect(openGeneral(null)).toBe(false);
     });
 
-    it("trial edition counts as local", () => {
-      vi.stubEnv("NEXT_PUBLIC_MUVKA_EDITION", "trial");
-      expect(openGeneral(person({ role: "user" }))).toBe(true);
-    });
-
     it("preview mode never shows it", () => {
       vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
       expect(openGeneral(person({ role: "user", preview: true }))).toBe(false);

@@ -9,8 +9,8 @@
  *   2. 金额单位是整数积分（平台零售标尺 1 积分 = $0.01）；`priceCents` 单位是美分；
  *      `SERVICE_UNITS` 是每个服务的计量单位。
  *   3. `withCreditCharge` 是官方调用的唯一扣分边界，其他入口不得自行扣分。
- *   4. 个人凭证调用与 admin 无限账号不扣平台积分；local/trial 发行拒绝官方计费调用。
- * @see docs/designs/2026-09-11-api-billing-roles.md（D-005、D-007、D-008）
+ *   4. 个人凭证调用与 admin 无限账号不扣平台积分；local 发行拒绝官方计费调用。
+ * （D-005、D-007、D-008）
  */
 
 import { isLocalEdition } from "@/lib/deployment";
@@ -316,7 +316,7 @@ export interface Reservation {
  * 预占积分：按配置单价对 `maxUnits` 报价并扣减余额，成功返回 {@link Reservation}。
  *
  * 返回 `null` 表示这次调用不扣平台积分（个人凭证或 admin 无限账号），不是失败。
- * 抛错语义：项目不存在或没有 owner → `billing_owner_missing`；local/trial 发行 →
+ * 抛错语义：项目不存在或没有 owner → `billing_owner_missing`；local 发行 →
  * `official_server_required`；该 provider+model+kind 没有单价 → `price_unavailable`；
  * 同一 `requestId` 已有预占 → `billing_request_pending`；报价超出上限 → `quote_too_large`；
  * 余额不足 → `insufficient_credits`。

@@ -8,7 +8,7 @@
  *   B-508-subtitle  软字幕内封（mov_text，不烧录），可关
  *   B-508-abort     runFfmpeg 透传取消信号；已取消不启动子进程
  *   B-511-series    合集：集间 0.3 s 淡出 + 0.5 s 黑场 + 0.3 s 淡入，不做第二次 loudnorm
- * 期望值来自设计稿 docs/designs/2026-10-12-成片装配入口.md。
+ * 期望值来自设计稿 。
  */
 import { describe, expect, it, vi } from "vitest";
 import {

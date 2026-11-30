@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * 批次读模型与选角冻结的接线守卫：守住宣发链路交付评审时发现的两处断线。
  *
  * 1. `GET /batches` 当时根本不存在，批次控制台吞掉 405 后永远渲染空骨架——`promoBatchView` 写好了
- *    却没人调（来源 docs/designs/2026-08-06-游戏宣发视频制作流程设计.md 的 D-062/D-137）。
  * 2. `generateCastingSequence` 没有生产调用方，「每条片段 3 人、1 个主角」的规则走不到真实路径，
  *    批次也无法按 seed 重放（同文档的 D-133）。
  * 层内只打桩守卫、数据 owner、校验器与 `serverContext`（`select` 链返回 `mocks.rows`）；选角序列用

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * 打出 Windows x64 的绿色试用包：`release/Muvka-Trial-Windows-x64/`。
+ * 打出 Windows x64 的绿色包：`release/Muvka-Windows-x64/`。
  *
  * 进程角色：打包脚本。调用方是 `pnpm package:portable`（流程说明见 docs/DEVELOPMENT.md 的
- * Windows portable trial package 一节）；只支持 Windows x64。
+ * Windows portable package 一节）；只支持 Windows x64。
  *
  * 产物结构（`requiredPortablePaths` 里是启动后一旦缺件就会失败的清单）：
  *   `Muvka.exe`   C# 编译的 GUI 启动器（`scripts/portable-windows-launcher.cs`）
  *   `runtime/node.exe`  包内自带的 Node
- *   `runtime/boot.cjs`  压缩内联的启动引导，负责调用 `portable-launcher.mjs`
- *   `app/`              Next 产物与生产依赖（`app/apps/web`、`app/scripts/runtime-host.mjs`）
+ *   `runtime/boot.cjs`  启动引导，负责调用 `app/scripts/portable-launcher.mjs`
+ *   `app/`              Next 产物与生产依赖（`app/apps/web`、`app/scripts/runtime-host.mjs`、`app/scripts/portable-launcher.mjs`）
  *   `使用说明.txt`、`manifest.json`
  *
  * 路径语义：staging/final 目录、`assertInside` 的父子路径都是宿主文件系统路径；manifest 条目与
@@ -39,18 +39,15 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
 import { resolveWebBuildDistDir } from "./web-dist-dir.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布目录名，同时就是压缩包解压后的文件夹名。 */
-const RELEASE_NAME = "Muvka-Trial-Windows-x64";
+const RELEASE_NAME = "Muvka-Windows-x64";
 const RELEASE_ROOT = join(ROOT, "release");
 const FINAL_DIR = join(RELEASE_ROOT, RELEASE_NAME);
 /** pnpm deploy 之后要用真实文件替换的 workspace 包（顺序无关）。 */
 const WORKSPACE_PACKAGES = ["shared", "db", "agent", "skills", "providers", "tasks"];
-/** 编译期注入的版本标记，决定 `shouldEnforceTrial` 是否启用试用限制。 */
-const TRIAL_BUILD_ENV = "trial";
 
 /**
  * 打包构建的 Web 输出目录决策；与 `next-build.mjs` 共用同一个避让判定。
@@ -294,6 +291,7 @@ export function requiredPortablePaths() {
     "runtime/boot.cjs",
     "app/package.json",
     "app/scripts/runtime-host.mjs",
+    "app/scripts/portable-launcher.mjs",
     "app/apps/web/.next/BUILD_ID",
     "app/apps/web/node_modules/next/dist/bin/next",
     "app/apps/web/node_modules/better-sqlite3/package.json",
@@ -301,35 +299,38 @@ export function requiredPortablePaths() {
 }
 
 /**
- * 把启动器源码压成一段自解压的 boot：gzip + base64 内联，运行时用 data URL 动态 import。
- *
- * 内联前会设置 `MUVKA_PORTABLE_APP_ROOT` 指向包内 `app/`（从 data URL 运行的模块没有目录
- * 概念，只能靠环境变量定位）；启动失败按 `[CODE] message` 打到 stderr 并置退出码 1。
- * 这只是防随手改包的基础混淆，不是安全边界。
+ * `runtime/boot.cjs` 的源码：设置 `MUVKA_PORTABLE_APP_ROOT` 指向包内 `app/`，再动态 import
+ * `app/scripts/portable-launcher.mjs` 并调用 `runPortableLauncher`；启动失败按 `[CODE] message`
+ * 打到 stderr 并置退出码 1。
  */
-export function buildObfuscatedBoot(source) {
-  const encoded = gzipSync(Buffer.from(source, "utf8"), { level: 9 }).toString("base64");
-  return `"use strict";const{gunzipSync:g}=require("node:zlib"),{join:j}=require("node:path");process.env.MUVKA_PORTABLE_APP_ROOT=j(__dirname,"..","app");const s=g(Buffer.from("${encoded}","base64")).toString("utf8");import("data:text/javascript;base64,"+Buffer.from(s).toString("base64")).then(m=>m.runPortableLauncher()).catch(e=>{console.error("["+(e.code||"PORTABLE_START_FAILED")+"] "+e.message);process.exitCode=1});`;
+export function portableBootSource() {
+  return [
+    '"use strict";',
+    'const { join } = require("node:path");',
+    'const { pathToFileURL } = require("node:url");',
+    'const appRoot = join(__dirname, "..", "app");',
+    "process.env.MUVKA_PORTABLE_APP_ROOT = appRoot;",
+    'import(pathToFileURL(join(appRoot, "scripts", "portable-launcher.mjs")).href)',
+    "  .then((module) => module.runPortableLauncher())",
+    "  .catch((error) => {",
+    '    console.error("[" + (error.code || "PORTABLE_START_FAILED") + "] " + error.message);',
+    "    process.exitCode = 1;",
+    "  });",
+    "",
+  ].join("\n");
 }
 
 /**
- * 写 `runtime/` 下的启动组件：包内 node、压缩 boot，并编译 Windows GUI 启动器。
+ * 写 `runtime/` 下的启动组件：包内 node、boot，并编译 Windows GUI 启动器。
  *
- * `portable-launcher.mjs` 里引用 `trial-policy.mjs` 的那条 import 会被替换成内联 data URL
- * （boot 从 data URL 运行，相对路径解析不到包内文件）；`.exe` 用 .NET Framework 自带的
- * csc.exe 编译（系统组件，不需要额外安装），产物隐藏 Node 控制台、出错时弹 Windows 对话框。
+ * `.exe` 用 .NET Framework 自带的 csc.exe 编译（系统组件，不需要额外安装），
+ * 产物隐藏 Node 控制台、出错时弹 Windows 对话框。
  */
 function writeLaunchers(stageRoot) {
-  const policySource = readFileSync(join(ROOT, "scripts", "trial-policy.mjs"), "utf8");
-  const policyUrl = `data:text/javascript;base64,${Buffer.from(policySource).toString("base64")}`;
-  const launcherSource = readFileSync(
-    join(ROOT, "scripts", "portable-launcher.mjs"),
-    "utf8",
-  ).replace('"./trial-policy.mjs"', `"${policyUrl}"`);
   const runtimeRoot = join(stageRoot, "runtime");
   mkdirSync(runtimeRoot, { recursive: true });
   copyFileSync(process.execPath, join(runtimeRoot, "node.exe"));
-  writeFileSync(join(runtimeRoot, "boot.cjs"), buildObfuscatedBoot(launcherSource), "utf8");
+  writeFileSync(join(runtimeRoot, "boot.cjs"), portableBootSource(), "utf8");
   const windowsRoot = process.env.WINDIR || "C:\\Windows";
   const compiler = join(windowsRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
   if (!existsSync(compiler)) {
@@ -351,7 +352,8 @@ function writeLaunchers(stageRoot) {
  *
  * `app/package.json` 只保留 name/version/private 与 `type: module`——它是 ESM 边界标记，
  * 不能带 scripts、dependencies 等开发期字段。宿主脚本必须放在 `app/scripts/` 下，
- * 因为 `portable-launcher` 按 `<appRoot>/scripts/runtime-host.mjs` 定位它。
+ * 因为 `portable-launcher` 按 `<appRoot>/scripts/runtime-host.mjs` 定位它；启动器自身也放在
+ * 同一目录，由 `runtime/boot.cjs` 按 `<appRoot>/scripts/portable-launcher.mjs` 加载。
  */
 function writeRuntimeFiles(stageRoot) {
   const appRoot = join(stageRoot, "app");
@@ -365,10 +367,14 @@ function writeRuntimeFiles(stageRoot) {
     join(ROOT, "scripts", "runtime-host.mjs"),
     join(appRoot, "scripts", "runtime-host.mjs"),
   );
+  copyFileSync(
+    join(ROOT, "scripts", "portable-launcher.mjs"),
+    join(appRoot, "scripts", "portable-launcher.mjs"),
+  );
 }
 
 /**
- * 写 `使用说明.txt`：保持目录结构、双击 exe、数据目录位置、试用截止日与「不是 DRM」的说明。
+ * 写 `使用说明.txt`：保持目录结构、双击 exe、数据目录位置。
  *
  * 行尾固定 CRLF，Windows 记事本才不会连成一行。
  */
@@ -376,15 +382,12 @@ function writeReadme(stageRoot) {
   writeFileSync(
     join(stageRoot, "使用说明.txt"),
     [
-      "幕咔（Muvka）Windows x64 绿色试用版",
+      "幕咔（Muvka）Windows x64 绿色版",
       "",
       "1. 保持本文件夹结构不变。",
       "2. 双击“Muvka.exe”。",
       "3. 首次启动会在当前 Windows 用户目录创建 .muvka 数据目录。",
-      "4. 试用期包含 2026-09-30 当天，2026-10-01 起停止使用。",
-      "5. 本包已内置 Node、Next、SQLite 原生组件、数据库迁移和技能库。",
-      "",
-      "说明：这是本地离线试用限制与基础代码混淆，不等同于不可绕过的硬件 DRM。",
+      "4. 本包已内置 Node、Next、SQLite 原生组件、数据库迁移和技能库。",
       "",
     ].join("\r\n"),
     "utf8",
@@ -513,7 +516,6 @@ function writeManifest(stageRoot) {
     `${JSON.stringify(
       {
         product: "Muvka",
-        edition: "trial",
         platform: "win32-x64",
         node: process.version,
         files: entries.length,
@@ -609,7 +611,7 @@ export function publishStage(
  * 打完整包，返回发布目录路径；打印 `PORTABLE_READY/FILES/BYTES` 三行汇总。
  *
  * 顺序（后一步依赖前一步的产物）：
- *   1. 先用 `trial` 版本标记编译 workspace 包与 web，再 `pnpm deploy --prod` 出生产依赖树；
+ *   1. 先以本地发行（`MUVKA_DEPLOYMENT=local`）编译 workspace 包与 web，再 `pnpm deploy --prod` 出生产依赖树；
  *   2. 把仓库里构建好的 `.next` 与 `public` 拷进部署树，删掉 web 源码与开发配置，
  *      换成最小的 `next.config.mjs`（部署树的配置必须自带，不能再 import 仓库脚本）；
  *   3. 替换 workspace 包、装 SQLite 原生模块、精简依赖树、清 `.next/cache` 与 sourcemap；
@@ -632,8 +634,8 @@ export function packagePortable() {
   // 决策在 try 外取，失败清理路径也要用同一个目录。
   const { distDir: webDistDir } = resolvePortableWebDistDir();
   try {
-    // 只有 web 构建注入 trial 标记；包不在时试用限制就不生效（shouldEnforceTrial）。
-    const buildEnv = { ...process.env, NEXT_PUBLIC_MUVKA_EDITION: TRIAL_BUILD_ENV };
+    // 便携包是单机本地发行：web 构建固定为 local 部署（无账号体系），不继承外部环境的部署模式。
+    const buildEnv = { ...process.env, MUVKA_DEPLOYMENT: "local" };
     pnpm(["--filter", "./packages/*", "build"]);
     pnpm(["--filter", "@muvka/web", "build"], {
       env: { ...buildEnv, MUVKA_NEXT_DIST_DIR: webDistDir },

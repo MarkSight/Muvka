@@ -14,7 +14,6 @@
  *
  * 原生音画（H3、Seedance 音视频合一模型）的候选删除见文件末尾：音轨内嵌在视频里，
  * 没有独立的音频候选，只需清掉指向候选的音频引用。
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 import {
   type DbTransaction,

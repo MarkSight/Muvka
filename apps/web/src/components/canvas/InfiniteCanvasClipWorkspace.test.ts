@@ -10,7 +10,7 @@
  * 守护的契约：两条列容器的 `data-testid`（`canvas-track-column-16-9` / `-9-16`）与布局读 `aspectRatio`、
  * `trackAspectColumn`；徽标源集合与 `resolveTrackAspect` 的 `TrackAspectSource` 严格相等；提示词只走
  * `buildPromptGenerationRequest` → `/prompts/generate` 且 `mode: "regenerate"`，页面不得内联提示词模板。
- * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md`（徽标在 `CanvasCard.tsx` 复刻同构组件，因为模块边界
+ * （徽标在 `CanvasCard.tsx` 复刻同构组件，因为模块边界
  * 不允许它 import `InfiniteCanvas.tsx`）。
  */
 import { readFileSync } from "node:fs";

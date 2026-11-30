@@ -7,7 +7,7 @@
  * 未声明的能力按 `false` / `auto` 返回，前端按「不适用」降级（不渲染负面提示词、译文预览、参考强度控件，
  * 也不阻断提交）。
  * 不变量：`modelRef` 给了就不按启用状态过滤——「切到某个还没启用的模型看能力」是刻意支持的预览场景。
- * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-021 只读投影接口）
+ * （D-021 只读投影接口）
  */
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";

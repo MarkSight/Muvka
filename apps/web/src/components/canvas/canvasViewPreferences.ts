@@ -8,7 +8,6 @@
  * 不变量：`mergeLayoutBlob` 保持 patch 未提到的键原样（含更新版本客户端写入的未知字段），
  *   `positions` 按节点 id 逐个合并而不是整体替换，两次并发拖拽不会互相抹掉对方的节点。
  * 边界：纯函数；不含 React、不含 InfiniteCanvas、不含查询层（模块边界见
- *   docs/designs/2026-08-12-无限画布瀑布视图.md 的 D-028 与 `canvasViewModel.ts` 的同款约定）。
  * 测试：`canvasViewPreferences.test.ts`（默认值、未知 mode、合并保旧）与 `InfiniteCanvasWaterfall.test.ts`
  *   的视图模式用例，都是运行时断言，没有源码文本扫描。
  */

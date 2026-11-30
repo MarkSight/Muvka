@@ -7,7 +7,6 @@
  * 守护的契约：receipt 一旦写下永不删除；重装与升级永久禁用（重复调用报
  * `reinstallation is disabled`）；身份不匹配即报错，即使二进制文件存在；并发准备只有
  * 一个下载在跑；`layout` 只由 home 与平台决定，不跟随项目目录或 Data Root。
- * 来源：docs/fixlog/20260920-runtime-install-boundary.md。
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

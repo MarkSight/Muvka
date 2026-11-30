@@ -10,7 +10,6 @@ import { isIP } from "node:net";
  * 鉴权：同设置路由（`requireNetworkSettingsManager`）。
  * 不变量：响应只含 origin、线路、码与状态，不含响应体、错误原文、凭证或用户名；并发 4、总预算 20 秒。
  * 错误：400 `invalid_input`（草稿非法、补充目标超限或非 http(s)）；没有可测目标时 200 + `results: []`。
- * @see docs/designs/2026-11-05-出站网络代理.md D-910
  */
 import { requireNetworkSettingsManager } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";

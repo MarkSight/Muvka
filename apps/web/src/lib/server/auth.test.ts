@@ -64,7 +64,6 @@ describe("session cookies", () => {
 });
 
 describe("管理员显式初始化", () => {
-  // 复盘：docs/fixlog/2026-09-30-audit-auth-bootstrap.md
   it("regression: 干净 server 未配置凭据时不创建固定管理员（2026-09-30）", () => {
     initializeAccounts();
     expect(serverContext().db.select().from(users).all()).toEqual([]);

@@ -246,7 +246,6 @@ export const ClipBriefSchema = z
       });
     }
     // 设计 D-102 要求片段前 5 秒内出现真实玩法/卡面/UI 画面，配置上以 3 秒为硬上限
-    // （`docs/designs/2026-08-06-游戏宣发视频制作流程设计.md`）。
     if (brief.gameplayProofAtSec !== undefined && brief.gameplayProofAtSec > 3) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

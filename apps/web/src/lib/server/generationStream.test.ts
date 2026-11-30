@@ -3,7 +3,6 @@
  * 流落定或退订后的写入被丢弃。
  *
  * 回归守卫：2026-06-22 之前流要等首个 token 或完整写入工具参数才建立，等待首段期间页面没有任何
- * 生成信号（见 docs/fixlog/20260622-agent-document-start-state.md）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GenerationStreamEvent, createGenerationStreamRegistry } from "./generationStream";

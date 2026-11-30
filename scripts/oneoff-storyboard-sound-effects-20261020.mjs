@@ -1,6 +1,6 @@
 /**
  * 一次性维护：历史分镜字符串音效转为当前结构，不被产品运行期引用。
- * 设计：docs/designs/2026-10-20-分镜存量音效转换.md；默认预览，--apply 才备份并写入。
+ * 默认预览，--apply 才备份并写入。
  * 缺失类别固定为 other，保留未分类事实，不凭原文推断声源类别。
  */
 import { existsSync, mkdirSync } from "node:fs";

@@ -4,7 +4,6 @@
  * 守护的契约：内置路由行的技能名与硬编码时代一致；阶梯按 slot 声明的层级走，命中行指向不存在的技能
  * 算错误、不下探到更一般的层级；同级同优先级是配置歧义（fail-closed）。
  * 技能清单从 `builtinLibraryDir()` 真实读取，不沿用开发机应用库里持久化的启用/禁用覆盖。
- * 来源：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md。
  */
 import { join } from "node:path";
 import { type MuvkaDb, createDb, runMigrations, skillRoutes } from "@muvka/db";

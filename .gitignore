@@ -5,6 +5,7 @@ dist/
 .next-verify/
 .next-diag/
 .next-preview/
+.next-*/
 .next-diag/
 .turbo/
 out/

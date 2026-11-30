@@ -29,7 +29,7 @@ const SCREENSHOT_DIR = join(process.cwd(), "test-results/homeCreation/screenshot
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
 mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
-const ACCOUNT = { name: "Mark", password: "HomeUiTest123" } as const;
+const ACCOUNT = { name: "demo", password: "demo-password-123" } as const;
 /** 第二个账号：长姓名 + 普通 user 角色（D-014 长文本 / D-002 身份分支）。 */
 const LONG_NAME = "亚历山大·冯·霍恩海姆与超长账号名-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789";
 const LONG_NAME_PASSWORD = "LongName123";
@@ -103,7 +103,7 @@ async function login(page: Page): Promise<void> {
   await page.locator('form input:not([type="password"])').first().fill(ACCOUNT.name);
   await page.locator('form input[type="password"]').first().fill(ACCOUNT.password);
   await page.locator('form button[type="submit"]').click();
-  // 首次登录会顺带建出 Mark 账号；跳转要等壳层自己那趟 /api/auth/me 回来。
+  // 首次登录会顺带建出 demo 账号；跳转要等壳层自己那趟 /api/auth/me 回来。
   await page.waitForURL("**/", { timeout: 45_000 });
   await expect(page.locator(".creation-shell")).toBeVisible({ timeout: 30_000 });
 }
@@ -704,7 +704,7 @@ test("D-UI: 主界面双主题层次、键盘焦点与既有操作", async ({ pa
   }
 });
 
-// 事故：docs/fixlog/2026-10-08-删除候选残留.md。DELETE 与时间线读取都走真实接口。
+// 事故。DELETE 与时间线读取都走真实接口。
 test("regression: 确认删除候选后仍残留，刷新又出现（2026-10-08）", async ({ page }) => {
   await login(page);
   const title = "Candidate deletion acceptance";
@@ -838,7 +838,7 @@ test("regression: 确认删除候选后仍残留，刷新又出现（2026-10-08�
 test.beforeAll(async ({ request }) => {
   // `next dev` 首次请求某个路由时才编译（实测 /api/auth/login 冷启动 22.1s）。
   // 先把本套用例会用到的路由各预热一次，后面每个用例的等待才是在量产品而不是量编译器。
-  // 配置在独占临时 Data Root 显式引导 Mark 管理员，这里预热登录接口。
+  // 配置在独占临时 Data Root 显式引导 demo 管理员，这里预热登录接口。
   const warmRoutes = [
     "/login",
     "/",

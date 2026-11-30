@@ -15,7 +15,7 @@
  *   2. 聚合状态优先级固定为 blocked > unavailable > unverifiable > warning > pass。
  *   3. 读库或解析失败一律返回 `unavailable`，不抛异常、不返回空列表冒充通过。
  *
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-005、D-007、D-009、D-014～D-016）
+ * （D-005、D-007、D-009、D-014～D-016）
  */
 import { createHash } from "node:crypto";
 import {

@@ -9,7 +9,6 @@
  * `replace_target_blocked`；422 `replace_no_selection` / `replace_noop` / `replace_target_rejected` /
  * `replace_batch_too_large`。
  * 副作用：写各对象字段与一条批次记录；成功后推送各命令上报的项目变更。
- * @see docs/designs/2026-11-05-书稿导入与术语替换.md D-614 / D-617
  */
 import { serverContext } from "@/lib/server/context";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";

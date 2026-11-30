@@ -136,7 +136,6 @@ beforeEach(() => {
 });
 
 describe("POST /api/me/providers", () => {
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
   it.each(["image", "video", "tts"])(
     "regression: %s 模型测试询问远端且无列表时未验证（2026-10-01）",
     async (kind) => {
@@ -650,7 +649,6 @@ describe("ComfyUI 连接首次启用时注册内置 studio 工作流（F-046）"
       .map(([, id]) => id)
       .sort();
 
-  // 回归来源：docs/fixlog/2026-10-07-home-connected-models.md。
   it("regression: 已启用连接只保存地址也补齐当前图片视频工作流（2026-10-07）", async () => {
     state.db
       .insert(providerConfigs)
@@ -749,7 +747,6 @@ describe("DELETE /api/me/providers/[providerId]", () => {
     );
   });
 
-  // 回归来源：docs/fixlog/2026-10-05-personal-model-delete.md。
   it("regression: 真实删除路由的204应在客户端成功且刷新后消失（2026-10-05）", async () => {
     const { requestJson } = await import("@/lib/api");
     const created = await createProvider();
@@ -919,7 +916,6 @@ describe("DELETE /api/me/providers/[providerId]", () => {
 
 describe("connection test", () => {
   // 模型行的测试按钮跑的就是这条路由：对着已保存的凭证真发一次探针，结论写回连接行
-  // （docs/designs/2026-10-07-模型行整体连接测试.md）。
   it("tests the saved version and records the verdict", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;

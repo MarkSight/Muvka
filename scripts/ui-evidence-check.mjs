@@ -4,8 +4,7 @@
  * 各写一行（已目检 + 来源，或 未目检：<原因>），或整节写「不涉及：<理由>」。
  *
  * 进程角色：T5 收尾检查脚本（`node scripts/ui-evidence-check.mjs --task <任务记录>`，或
- * `pnpm check:ui-evidence -- --task <任务记录>`）；规则正本是 docs/design-rules/design-governance.md §4
- * 与 docs/dev-rules/development-workflow.md §3。
+ * `pnpm check:ui-evidence -- --task <任务记录>`）；规则正本是
  * 数据通道：`--changed-files`（逗号分隔）或 `git diff --name-only HEAD` + 未跟踪文件 → 路径分类 →
  * 任务记录 Markdown → 裁决 → 退出码。
  * 边界：只核验「证据节存在且形式完整」，不判断截图是否真实、目检是否认真——那是自评；未目检如实写明

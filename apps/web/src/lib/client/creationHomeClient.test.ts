@@ -98,7 +98,7 @@ describe("submitGeneration", () => {
     },
   };
 
-  // 真实resolver形状对应服务端422；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
+  // 真实resolver形状对应服务端422。
   it("regression: 图片生成拒绝对象不能使首页冲突列表不可迭代（2026-10-06）", async () => {
     const recipe: GenerationRecipe = {
       ...imageRecipe,

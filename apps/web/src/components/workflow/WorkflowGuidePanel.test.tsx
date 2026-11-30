@@ -6,7 +6,7 @@
  * 「组件确实读了这些状态」——`todo.isError`、`workflowTodoUnavailable`、`suppressedCount`、
  * `anchorTargetExists === false`、`clearAnchor` 这些分支被删掉时，运行时用例仍会通过。
  *
- * 守护的契约与来源：docs/designs/2026-08-12-工作流引导与续接定位.md（待办扫描只读、确定性、
+ * 守护的契约与（待办扫描只读、确定性、
  * 无模型推断；续接锚点失联或目标已删时降级）。
  */
 import { readFileSync } from "node:fs";

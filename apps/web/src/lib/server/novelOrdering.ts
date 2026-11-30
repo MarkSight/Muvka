@@ -77,7 +77,7 @@ export function selectChapterEventsInStoryOrder(
  * {@link selectChapterEventsInStoryOrder} 一致（章序号 → 章内 order → 事件 id）。
  *
  * 刻意不返回 `chapters.content`：事件行的读写路径都不需要整章原文，而按事件重复整章正文会让
- * 单次工具结果随长篇写作无界增长（见 docs/fixlog/2026-10-11-model-input-capacity-guard.md）。
+ * 单次工具结果随长篇写作无界增长。
  * 需要原文的调用方按 `chapters` 分页取正文。
  * 分页在 SQL 里完成（`limit`/`offset`）：整表读出来再切会先把大结果物化进内存。
  */

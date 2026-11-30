@@ -7,7 +7,6 @@
  * `promptGeneration.ts`，这里只是它的 HTTP 适配层。
  * 历史：2026-06-22 前，单对象 `prompt` 子路由各写一套响应且完全不捕获错误，
  * `PromptGenerationError` 变成不透明的 500，成功体又缺标准任务计数；
- * 见 docs/fixlog/20260622-单对象提示词入口与依赖闭包统一.md。
  */
 import type { MuvkaDb } from "@muvka/db";
 import type { TaskCenter } from "@muvka/tasks";
@@ -21,7 +20,7 @@ import { singleTaskSubmission } from "./taskSubmission";
  * 只有失败层真的提供了字段时才有值：仓库内目前没有写入方，常见路径拿到
  * `null`，响应退化为通用的 `{error, message}`，由前端展示改写重试入口。
  *
- * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-024）
+ * （D-024）
  */
 export interface ModerationDetail {
   /** 命中片段的字符区间，下标相对被审核文本，左闭右开 `[start, end)`；缺省表示服务端无法定位。 */

@@ -134,7 +134,6 @@ const ctx = (projectId = "prj_1") => ({
 });
 
 describe("resolveAssetReferences pure function", () => {
-  // 复盘：docs/fixlog/2026-09-30-audit-auth-asset-lookup.md
   it("regression: 外部账号的资产和派生资产均不暴露存在性（2026-09-30）", () => {
     const db = makeDb();
     addOtherUser(db);

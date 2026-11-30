@@ -10,7 +10,6 @@
  * 按 operationKey + attempt 配对；run 命令要求 requestId、deliverables 与 actor，`revision`
  * 命令的 ops 不得为空；`production_operation` 在本 build 里保持 disabled。
  * fixture 的 id 与时间戳（`1757100000000`）都是固定字面量。
- * @see docs/designs/2026-09-06-统一创作生产系统设计.md
  */
 import { describe, expect, it } from "vitest";
 import {

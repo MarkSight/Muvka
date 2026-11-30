@@ -8,8 +8,7 @@
  * `production_v1:keep` 的技能必须出现在 `dist/library` 且声明完整；`source-only` 的必须不在；
  * scenario-policies 的策略技能 `allowed-tools` 必须为空并带 `## Rules`。
  * 扫描对象是真实技能库目录（含 `dist` 副本），`dist` 不存在时相关用例跳过。
- * 来源：docs/backlogs/2026-09-06-unified-creation/M-backlog.md（M-02）与
- * docs/fixlog/20260729-skill-tool-contract-repair.md。
+ * （M-02）。
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";

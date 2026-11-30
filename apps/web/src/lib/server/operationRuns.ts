@@ -21,8 +21,6 @@
  * note 节点（category `note`）是自由批注，不参与 DAG 调度：不计入就绪判定，启动时直接登记
  * 一条 `succeeded` 占位操作，避免挂图批注挡住执行。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import { createHash } from "node:crypto";

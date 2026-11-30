@@ -1,7 +1,6 @@
 /**
  * 旧视频 worker 的受理检查点回归；真实 worker/provider/计费与内存 SQLite，只替换 fetch。
  * 采用官方/个人连接 × 成员/管理员四种账务模式；媒体写入临时目录。
- * @see docs/fixlog/2026-09-30-audit-media-legacy.md
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

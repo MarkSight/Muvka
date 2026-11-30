@@ -215,7 +215,7 @@ describe("enabled-only visibility (已停用的模型不再被 pin)", () => {
 describe("cross-modality pin healing (regression: 跨模态切模态生成无响应，2026-10-07)", () => {
   it("reconcile re-pins an image draft whose pin names a video profile onto the image family", () => {
     // 存量脏草稿：视频会话钉视频档后切到图片（旧版 switchModality 保留 pin），
-    // fixlog docs/fixlog/2026-10-07-跨模态切模态生成无响应.md。目录对账必须把它 heal 回
+    // 目录对账必须把它 heal 回
     // 图片族——模型触发器兜底显示的正是这个族，钉选不能与显示各说各话。
     const stored: GenerationRecipe = {
       modality: "image",

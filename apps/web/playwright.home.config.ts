@@ -64,10 +64,9 @@ export default defineConfig({
       MUVKA_PORT: String(port),
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_PUBLIC_MUVKA_DEPLOYMENT: "server",
-      NEXT_PUBLIC_MUVKA_EDITION: "global",
       // 仅用于上方独占临时 Data Root；登录不再自动建号，显式引导验收管理员。
-      MUVKA_BOOTSTRAP_ADMIN_NAME: "Mark",
-      MUVKA_BOOTSTRAP_ADMIN_PASSWORD: "HomeUiTest123",
+      MUVKA_BOOTSTRAP_ADMIN_NAME: "demo",
+      MUVKA_BOOTSTRAP_ADMIN_PASSWORD: "demo-password-123",
     },
   },
 });

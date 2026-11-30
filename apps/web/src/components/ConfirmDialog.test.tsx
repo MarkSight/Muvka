@@ -4,7 +4,7 @@
  * `--mal-shadow-modal`、内边距 20；按钮行顺序「次要 → 主要」，取消是 `btn-outline`，破坏性确认是
  * `btn-danger`（登记的破坏性按钮，不得用裸 `bg-red-600`）。
  * token 单一来源：`apps/web/src/app/tokens.css`；遮罩取 `--mal-overlay-modal`。
- * 模态行为回归复盘：docs/fixlog/2026-09-30-audit-ui-modal.md（2026-09-30）。
+ * 模态行为回归（2026-09-30）。
  */
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -87,7 +87,7 @@ function projectIdFrom(context: OperationContext) {
 }
 
 /**
- * 归一化标签数组（`docs/designs/2026-08-12-资产柜与引用反查.md` D-016）：只留非空字符串，
+ * 归一化标签数组：只留非空字符串，
  * 去重保序。脏值一律丢掉，不抛错也不静默写入，调用方拿到的结果可直接落库。
  */
 function cleanTags(input: unknown): string[] {
@@ -679,12 +679,12 @@ export function setSceneLightingBaseline(
 
 /**
  * 一键表情网格模板的固定行名；查重与复用都靠它，不能改。
- * @see docs/designs/2026-08-12-资产柜与引用反查.md（D-015、L5）
+ * （D-015、L5）
  */
 export const EXPRESSION_GRID_NAME = "表情网格";
 /**
  * 一键服装道具表模板的固定行名；同上，改名会让已存在的模板行被当成新行重复创建。
- * @see docs/designs/2026-08-12-资产柜与引用反查.md（D-015、L5）
+ * （D-015、L5）
  */
 export const COSTUME_PROP_SHEET_NAME = "服装道具表";
 

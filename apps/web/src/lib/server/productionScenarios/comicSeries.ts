@@ -11,7 +11,7 @@
  * 的 requiredShotIds 经过 groups 推导，不单独存字段。`_sources` 刻意不用——跨集规则不需要来源目录。
  *
  * 边界：纯计算，不写计划、不起任务、不发网络请求。
- * 来源：J-03，`docs/backlogs/2026-09-06-unified-creation/J-backlog.md`。
+ * 来源：J-03。
  */
 import {
   type CreativePlan,

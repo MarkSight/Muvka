@@ -1,0 +1,36 @@
+name: Commercial license
+description: Ask about a commercial license for your studio or company
+title: "Commercial license"
+labels: ["licensing"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Studios and companies above the free limits (no more than 8 people **and** no more than 100,000 USD
+        annual revenue) need a commercial license. See [LICENSING.md](../blob/main/LICENSING.md).
+
+        This issue is public. Please do **not** include confidential details, prices, contracts or personal
+        data: we will reply with a private way to continue.
+  - type: input
+    id: organization
+    attributes:
+      label: Organization name
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Approximate size
+      options:
+        - 9 to 25 people
+        - 26 to 100 people
+        - More than 100 people
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: How would you use Muvka?
+      description: A short description of the intended use (internal production, client work, a hosted service, ...).
+    validations:
+      required: true

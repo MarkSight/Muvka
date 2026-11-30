@@ -8,8 +8,8 @@
  * 的 JSON 做 SHA256，用来证明新增 game_promo 没有改动既有的 game_video。
  *
  * 守护的契约与来源：内置绑定不得引用 disabled 或未注册的任务类型；game_video 冻结且不复用宣发
- * 节点（docs/designs/_map.md 的「宣发 stage 插件（promo_batch / delivery）」行）；注册表与
- * composeScenario 的解析规则见 docs/designs/2026-07-03-模块化场景配置体系.md。
+ * 节点（ 的「宣发 stage 插件（promo_batch / delivery）」行）；注册表。
+ * composeScenario 的解析规则。
  */
 
 import { createHash } from "node:crypto";

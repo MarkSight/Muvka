@@ -16,7 +16,6 @@ const studioModels = [
   "comfyui-minimax-h3-studio-lipsync",
 ];
 
-// 修复复盘：docs/fixlog/2026-10-20-comfy-configured-endpoint.md。
 describe("regression: Studio 模型不覆盖连接的入口端口（2026-10-20）", () => {
   const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "comfyui") as ProviderDef;
 

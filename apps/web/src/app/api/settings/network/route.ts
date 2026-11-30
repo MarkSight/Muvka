@@ -3,13 +3,12 @@
  *
  * 数据通道：设置页 → 本路由 → `saveOutboundNetworkSettings`（写 `settings` 表 `outbound_network` 行与密钥文件）/
  * `readOutboundNetworkStored`（读）；保存成功后命令自己发布新的有效配置，后续出站请求立即生效。
- * 鉴权：`requireNetworkSettingsManager`——本地 / 试用发行任意已登录用户（设备主人），服务器多用户部署要求系统管理员；
+ * 鉴权：`requireNetworkSettingsManager`——本地发行任意已登录用户（设备主人），服务器多用户部署要求系统管理员；
  * 未登录 401，非管理员 / 预览态 403。变更请求照常经 middleware 校验。没有 Agent 入口（全局配置，不进项目工具表）。
  * 不变量：密码永不回显——GET 只回掩码与 `passwordSet`，PUT 的任何响应（含 400 / 409）都不含提交的值；
  * 系统代理快照只含 `hasAuth`，环境变量里的凭证不出服务端。
  * 错误：400 `invalid_input` + `fields`（`path` + 码，含逐行直连规则错误 `bypass.<index>`）；
  * 409 `version_conflict` + `currentRevision`。
- * @see docs/designs/2026-11-05-出站网络代理.md D-909
  */
 import { requireNetworkSettingsManager } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";

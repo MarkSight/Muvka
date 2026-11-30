@@ -9,7 +9,7 @@
  * 输出：`{ candidate, gate, provenance }`；错误：404 `candidate_not_found`，409
  * `selected_candidate_conflict`/`visual_gate_confirmation_required`/`candidate_visual_mismatch`，
  * 其余选中失败 400。冲突类错误一并回 `code` 与 `gate`，前端据此提示是门的问题还是并发替换。
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-010 乐观并发守卫）
+ * （D-010 乐观并发守卫）
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";

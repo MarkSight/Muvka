@@ -11,9 +11,7 @@
  *   2. 衍生资产必须带基础主图作身份参考，旧数据缺 `referenceImagePath` 时回落主图；
  *   3. `assets.prompt` 为空或只有临时文本时，图片派发仍要给出三视图结构与项目风格锚点；
  *   4. 风格锚点对全部图片目标只注入一次；项目上下文只有一个入口。
- * 来源：`docs/fixlog/20260623-资产图片比例统一16-9.md`、
- * `docs/fixlog/20260623-衍生资产生成丢失主图参考.md`、
- * `docs/fixlog/20260905-角色三视图与风格锚定丢失.md`（原始失败：`intent.content.text` 只有
+ * （原始失败：`intent.content.text` 只有
  * description 拼接画幅，不含 `front view` / `side view` / `back view`，也没有风格锚点）。
  * 夹具：`makeDb` 的项目行给全 `artStyle` / `genre` / `episodeCount` / `episodeDurationSec`（秒）/
  * `videoRatio` / `imageQuality`，这些字段就是上下文与注入文案的来源。

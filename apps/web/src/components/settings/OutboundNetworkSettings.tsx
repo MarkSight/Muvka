@@ -4,8 +4,8 @@
  * 设置 → 通用 →「网络代理」块（出站网络代理设计 D-911）：服务端连接模型服务、下载远程素材所走的线路。
  *
  * 数据通道：React Query 读写 `/api/settings/network`（query key 由本组件独占）与
- * `/api/settings/network/test`（连接测试，不写库）。守卫在服务端（`requireNetworkSettingsManager`：本地 /
- * 试用发行任意已登录用户，服务器部署仅系统管理员）；入口是否渲染由 `SettingsModal` 判定，本组件不再判权限。
+ * `/api/settings/network/test`（连接测试，不写库）。守卫在服务端（`requireNetworkSettingsManager`：本地发行
+ * 任意已登录用户，服务器部署仅系统管理员）；入口是否渲染由 `SettingsModal` 判定，本组件不再判权限。
  * 渲染状态：加载（200 ms 后才显示 spinner）/ 加载失败（内联错误 + 重试）/ 表单（保存中按钮 loading，
  * 409 显示冲突提示 +「重新加载」）/ 测试结果（`aria-live="polite"`）。
  * 不变量：密码输入框永远只保存用户刚输入的值，不回填服务端——已存密码只以占位文案与「已保存」状态表达；

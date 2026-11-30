@@ -6,7 +6,7 @@
  * data URL 按估算长度判定，超限同样抛 `ResourceBudgetError`。
  * 边界：只管字节预算与 MIME，不选图、不缩图、不判断模型是否支持视觉。
  * 单位：字节（bytes）。
- * 设计来源：docs/designs/2026-11-05-拉片与语音识别.md（D-805）。
+ * （D-805）。
  */
 
 import { readFileSync, statSync } from "node:fs";

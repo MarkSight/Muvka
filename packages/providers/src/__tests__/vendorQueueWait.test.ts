@@ -7,7 +7,6 @@ import {
   runVendorVideoJob,
 } from "../vendorVideo.js";
 
-// docs/fixlog/2026-10-20-queue-without-timeout.md
 const cases: Array<[VendorVideoTransport, string, string]> = [
   ["seedance_ark", "queued", "m"],
   ["minimax_video", "queueing", "m"],

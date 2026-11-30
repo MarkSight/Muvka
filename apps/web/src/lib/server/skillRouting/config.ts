@@ -5,7 +5,6 @@
  * 不变量：歧义在配置期消灭——同一 slot、同一归一条件组、同优先级且都启用的行拒绝保存（`skill_route_conflict`）；
  * 内置 id 的 DB 行是覆盖，删除即恢复内置默认。保存后即时生效（resolver 直查表，不做缓存）。
  *
- * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  */
 import { type MuvkaDb, eq, skillRoutes } from "@muvka/db";
 import {

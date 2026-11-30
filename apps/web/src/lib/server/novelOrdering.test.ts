@@ -273,7 +273,7 @@ describe("novel ordering helpers", () => {
     ]);
   });
 
-  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：Agent 读事件表时整章正文会按事件
+  // 读事件表时整章正文会按事件
   // 重复重复一遍（169 条事件的项目里 chapterContent 占了结果体积的绝大部分），这里按行取、按页给。
   it("agent 事件读不带整章正文且按页返回", () => {
     const db = makeDb();

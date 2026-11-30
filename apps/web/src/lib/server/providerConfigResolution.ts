@@ -1,6 +1,5 @@
 /**
  * 「个人连接覆盖系统默认」的 provider 配置分层 owner
- * （docs/designs/2026-08-20-用户绑定LLM连接隔离.md）。
  *
  * 所有要拿 provider 凭证的调用点都经过本文件，不得各自再实现一层 tier 查找。
  * 数据通道：`provider_configs` 行（`userId` 为 null 是系统行，否则是个人行）→ 本模块按 owner 折叠

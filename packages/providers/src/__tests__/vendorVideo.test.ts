@@ -8,7 +8,7 @@
  * `requestKey`，已拿到的 remote id 不受持久化观察者失败影响；标 `fixed` 的 baseUrl
  * 输入以 definition 为准。
  * fixture 的 `data:img1`、`https://video.test` 等是占位值，全程不触网。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-020）
+ * （D-018～D-020）
  */
 import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";

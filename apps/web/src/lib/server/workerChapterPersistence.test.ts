@@ -1,6 +1,5 @@
 /**
  * 章节生成保存与来源锁的回归：真实 worker、领域命令与 SQLite，只有模型调用使用替身。
- * 原始失败与契约见 docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
  */
 import { join } from "node:path";
 import type { LlmCallInput, LlmResponse } from "@muvka/agent";

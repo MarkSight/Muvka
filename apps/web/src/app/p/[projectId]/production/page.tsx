@@ -10,7 +10,7 @@
  * 流是实时反馈，数据库仍是事实来源。
  * 边界：提示词模板归 `prompt_generation` 任务，这里只用 `promptGenerationMode` 选模式并发起；本文件不写库，
  * 也不做模型与凭证解析。资产清单工具条的图像模型选择（`settings/ModelPicker`，D-001～D-006 见
- * `docs/designs/2026-10-09-资产清单图片模型选择.md`；`comfyImageFamily` 开族折叠，选中产出族
+ * `comfyImageFamily` 开族折叠，选中产出族
  * ref，服务端按参考数落档）只产出显式模型 ref，经 localStorage
  * （`./productionImageModel`）记住并按请求传给 `/assets/generate` 与单卡处理条；解析仍在服务端。
  * 批量下载、连贯性审计、成片对比各由专门组件负责。
@@ -438,7 +438,7 @@ function ProductionPageBody() {
     (item) => item.kind === "script_episode_storyboards_missing",
   );
 
-  // 页签顺序为用户固定裁决（2026-10-09 二次裁定，取代同日早前的「分镜表在前」）：资产清单 →
+  // 页签顺序是项目已固定的决定（2026-10-09 调整过一次）：资产清单 →
   // 拍摄计划 → 分镜表 → 视频轨；页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
   const tabs = [
     { kind: "asset_list", label: t.assetList },
@@ -934,11 +934,11 @@ function EpisodeAssetsPanel({
         { error?: string; failures?: TaskSubmissionFailure[] }
       >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        // `promptMode` 的归属见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
+        // `promptMode` 的归属（D-005、4.3 调用方表）：
         // 批量按钮不区分首次与覆盖，统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程；
-        // 衍生行的分流口径见 `docs/designs/2026-10-09-衍生资产图片生成入口.md`（D-002）。
+        // 衍生行的分流（D-002）。
         // `model` 是工具条选中的显式图像模型 ref（null = 服务端默认解析链），见
-        // `docs/designs/2026-10-09-资产清单图片模型选择.md`（D-003）。
+        // （D-003）。
         // `confirmed` 由连贯性确认弹框确认后置真，服务端据此补确认人与理由放行准入。
         json: { assetIds, derivedAssetIds, promptMode, model: imageModel, confirmed },
       });
@@ -2687,7 +2687,7 @@ function EpisodeTracksPanel({
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
   const trackById = useMemo(() => new Map(tracks.map((tr) => [tr.id, tr])), [tracks]);
-  // 批量下载范围见 `docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md`（D-012）：
+  // 批量下载范围（D-012）：
   // 有勾选就下载勾选项，没勾选就下载本集；两种范围都只算真正有成片的轨，按钮上的数字就是落盘数量。
   const downloadScopeTracks =
     selectedIds.length > 0 ? tracks.filter((tr) => selected.has(tr.id)) : tracks;

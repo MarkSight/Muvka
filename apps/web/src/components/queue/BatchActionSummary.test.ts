@@ -4,7 +4,7 @@
  * `formatBatchConfirmMessage` 是纯函数，文案直接调即可覆盖；`useBatchActionSummary` 的守卫
  * （混合类型选择时跳过类型化报价、只报数量）发生在 hook 内部，依赖查询缓存，纯函数测不到
  * 「两个调用点都从所选任务派生类型」这条结论，所以读 `BatchActionSummary.tsx` 源码文本守。
- * 来源：docs/fixlog/20260905-操作界面配置控件喧宾夺主与消息折叠治理.md（第三条）。
+ * （第三条）。
  * golden：`p50Ms`/`p90Ms` 取 30_000/90_000 时断言 `30s–2m`，取 60_000/60_000 时断言 `1m`
  * 且不得出现 `1m–0m`；这些是格式化契约的边界取值，不是实测耗时。
  * 对被扫描文件的要求：`BatchActionSummary.tsx` 不得改动 `taskType: TaskType | null` 的声明

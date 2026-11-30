@@ -140,7 +140,6 @@ export function AssetReferencePanel({
       >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
         // 「救援」是重生成/修复动作：派任务前一律重新出一份提示词，不复用旧提示词
-        // （docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。
         json: {
           ...(assetKind === "derived_asset"
             ? { derivedAssetIds: [assetId] }

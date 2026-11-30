@@ -11,7 +11,6 @@ import "@testing-library/jest-dom/vitest";
  *   1. §2.4 / D-006：连接测试的右下角结果提示与行头状态 chip 用登记语义色（`status-success-*` /
  *      `status-danger-*`），不得出现 Tailwind 原色；测试进行中要有可辨认的进行中反馈。
  *      测试入口只有模型行那一个图标，跑的是整条连接的连通性测试，见
- *      `docs/designs/2026-10-07-模型行整体连接测试.md`。
  *   2. §5.6：设置工作台使用 1040px 宽度上限，为导航、凭证与模型列表保留空间。
  *
  * 这两条都是 className 契约，而 className 正是本次迁移允许改的部分（只改 className / CSS /
@@ -108,8 +107,7 @@ vi.mock("@/lib/i18n/provider", async () => {
       setLocale: vi.fn(),
       // 组件文案取真正的 zh 字典（导航、标签与结论断言的就是线上文案）。Proxy 让字典按 key 读取，
       // 缺条目时暴露为 `t:<key>` 而不是 `undefined`——漏掉一个 key 会立刻在断言里现形。
-      // 连接级测试的三个串已随路由下线，这里不再补合成 key（见
-      // docs/designs/2026-10-07-移除连接级测试连接.md）。
+      // 连接级测试的三个串已随路由下线，这里不再补合成 key
       t: new Proxy(DICTIONARIES.zh as Record<string, string>, {
         get: (target: Record<string, string>, key: string) => target[key] ?? `t:${key}`,
       }),

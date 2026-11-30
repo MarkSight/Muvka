@@ -43,16 +43,13 @@ it("comfy workflow manager: local edition lets any signed-in user in, server edi
   expect(authorizeComfyWorkflowManager(baseUser, true).ok).toBe(false);
   expect(authorizeComfyWorkflowManager(baseUser).ok).toBe(true);
 
-  // 本地 / 试用发行：已登录即可，未登录仍是 401。
+  // 本地发行：已登录即可，未登录仍是 401。
   vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
   expect(authorizeComfyWorkflowManager(ordinary).ok).toBe(true);
   expect(authorizeComfyWorkflowManager(ordinary, true).ok).toBe(true);
   const localAnonymous = authorizeComfyWorkflowManager(null);
   expect(localAnonymous.ok).toBe(false);
   if (!localAnonymous.ok) expect(localAnonymous.response.status).toBe(401);
-  vi.unstubAllEnvs();
-  vi.stubEnv("NEXT_PUBLIC_MUVKA_EDITION", "trial");
-  expect(authorizeComfyWorkflowManager(ordinary).ok).toBe(true);
   // 全局管理员判定语义不变：本地发行依旧不承认管理员。
   expect(authorizeSystemAdmin(baseUser).ok).toBe(false);
 });

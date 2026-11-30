@@ -107,7 +107,6 @@ function releaseFixture(t) {
   return { rootDir, packageFiles, calls, logs, options, writeBuild };
 }
 
-// 复盘：docs/fixlog/2026-09-30-audit-auth-release-version.md
 test("regression: 发布CLI标签严格校验vSemVer并在任何tag/push前拒绝非法输入（2026-09-30）", async (t) => {
   for (const tag of [
     "--delete",
@@ -219,7 +218,6 @@ test("发布保留脏工作区、main不一致和validation失败的阻断", asy
   }
 });
 
-// 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {
   const script = fileURLToPath(new URL("./muvka.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
@@ -261,7 +259,6 @@ test("uses corepack.cmd on Windows when pnpm is missing", () => {
   ]);
 });
 
-// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-09-12）", () => {
   const result = resolvePnpmCommand(["--filter", "@muvka/web", "build"], {
     platform: "win32",
@@ -280,7 +277,6 @@ test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-0
   ]);
 });
 
-// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () => {
   const result = resolvePnpmCommand(["--filter", "@muvka/web", "build"], {
     platform: "linux",
@@ -294,12 +290,10 @@ test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () =>
   ]);
 });
 
-// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动器准备依赖后 Web 构建参数只覆盖 Web（2026-09-12）", () => {
   assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@muvka/web", "build"]);
 });
 
-// 回归来源：docs/fixlog/2026-10-07-web-startup-build-cache.md。
 test("regression: 启动重建先缓存 workspace 依赖再独立构建 Web（2026-10-07）", async (t) => {
   const rootDir = await mkdtemp(join(tmpdir(), "muvka-cached-startup-"));
   t.after(() => rmSync(rootDir, { recursive: true, force: true }));
@@ -331,7 +325,6 @@ test("启动依赖构建失败时不继续构建 Web", async (t) => {
   ]);
 });
 
-// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: pnpm 缺失时明确失败（2026-09-12）", () => {
   assert.throws(
     () =>
@@ -353,7 +346,6 @@ test("keeps direct process execution on macOS and Linux", () => {
   assert.deepEqual(result, ["pnpm", ["test"], { shell: false }]);
 });
 
-// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交直接找到 PATH 中的 gh（2026-09-07）", () => {
   const result = resolveGhCommand(["auth", "status"], {
     platform: "win32",
@@ -365,7 +357,6 @@ test("regression: Windows 一键提交直接找到 PATH 中的 gh（2026-09-07�
   assert.deepEqual(result, ["gh", ["auth", "status"], { shell: false }]);
 });
 
-// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交兼容 gh 命令 shim（2026-09-07）", () => {
   const result = resolveGhCommand(["pr", "view"], {
     platform: "win32",
@@ -383,7 +374,6 @@ test("regression: Windows 一键提交兼容 gh 命令 shim（2026-09-07）", ()
   ]);
 });
 
-// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交使用标准目录或显式 gh 路径（2026-09-07）", () => {
   const standardPath = resolveGhCommand(["version"], {
     platform: "win32",
@@ -410,7 +400,6 @@ test("regression: Windows 一键提交使用标准目录或显式 gh 路径（20
   assert.deepEqual(explicitPath, ["D:\\tools\\gh.exe", ["version"], { shell: false }]);
 });
 
-// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07）", () => {
   assert.throws(
     () =>
@@ -423,7 +412,6 @@ test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07�
   );
 });
 
-// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("保留非 Windows 直接执行 gh 的提交环境", () => {
   const result = resolveGhCommand(["auth", "status"], {
     platform: "darwin",
@@ -605,7 +593,6 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 
-// 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 浏览器壳缺少生产构建时先构建再申请运行实例（2026-09-23）", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "muvka-runtime-launch-"));
   const calls = [];
@@ -753,11 +740,11 @@ test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-
   // docs/ 是纯 Markdown，release/ 是打包产物，.workbuddy-ai/ 是助手的工作区数据，
   // .tmp/ 是依赖修复与审计脚本的暂存目录：都不参与 Web 构建，
   // 比构建时间新也不能让这份构建被判成过期。
-  // .next-verify 是运行实例存活时的隔离构建产物（docs/designs/2026-10-09-build-avoid-serving-instance.md），
+  // .next-verify 是运行实例存活时的隔离构建产物，
   // 它的 mtime 比构建新是常态，同样不算源码变化。
   const unrelated = [
     join(rootDir, "docs", "fixlog", "2026-10-07-probe.md"),
-    join(rootDir, "release", "Muvka-Trial-Windows-x64", "manifest.json"),
+    join(rootDir, "release", "Muvka-Windows-x64", "manifest.json"),
     join(rootDir, ".workbuddy-ai", "memory", "2026-10-07.md"),
     join(rootDir, ".tmp", "2026-10-07-audit-gate.log"),
     join(rootDir, ".tmp-visual-check", "muvka.sqlite-wal"),

@@ -6,7 +6,7 @@
  * 边界：只读，不写库、不提升任何状态；时间线、门禁、变体仍归各自的聚合 owner 管。
  * 不变量：质量读模型是同一套 gate 证据的投影，不得产生第二套 pass 口径；
  * 缺证据不得合成出通过。
- * 设计来源：G-03 场景质量组合与工作流投影，见 `docs/backlogs/2026-09-06-unified-creation/G-backlog.md`。
+ * 设计来源：G-03 场景质量组合与工作流投影。
  */
 
 import type { MuvkaDb } from "@muvka/db";

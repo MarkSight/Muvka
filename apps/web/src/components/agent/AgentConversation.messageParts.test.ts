@@ -8,7 +8,7 @@
  * 请求中与本地已决状态下禁用；错误码、耗时、用量、缓存命中、数据同步、重连、已选答案各有对应 data part 与
  * 文案键。
  * 被扫描文件：`AgentConversation.tsx`，其文件头登记了注释禁区。
- * 来源：`docs/reference/regression-test-audit-2026-07-07.md` 第 144 条。
+ * 第 144 条。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

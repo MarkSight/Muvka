@@ -7,7 +7,7 @@
  * 行键是 drizzle 属性名（camelCase）。
  * 边界：只处理 `include` 表；`session_copy` 表的会话行由会话复制契约写入，这里只为会话预生成新 id；
  * 指纹类列（`inputFingerprint` 等）按 `plain` 原样复制，导入后判为过期属预期。
- * 设计来源：docs/designs/2026-11-05-画布与项目归档.md（D-1112）。
+ * （D-1112）。
  */
 import * as dbSchema from "@muvka/db";
 import { normalizeStoredRef } from "@muvka/db";

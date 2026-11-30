@@ -1,5 +1,5 @@
 /**
- * `/api/settings/network` 的授权与数据契约（D-909）：服务器发行仅管理员、本地 / 试用发行任意已登录用户、
+ * `/api/settings/network` 的授权与数据契约（D-909）：服务器发行仅管理员、本地发行任意已登录用户、
  * 未登录 401；密码永不回显（GET / PUT 的 200、400、409 都不含提交的值）；逐行直连规则错误；revision 冲突 409。
  *
  * 真实 SQLite（`:memory:`）+ 真实路由与保存命令；只打桩会话、`next/headers` 的 cookie 与进程级系统代理探测。
@@ -96,21 +96,15 @@ describe("authorization", () => {
     expect((await GET()).status).toBe(200);
   });
 
-  it.each([
-    ["NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local"],
-    ["NEXT_PUBLIC_MUVKA_EDITION", "trial"],
-  ])(
-    "local and trial editions (%s=%s): any signed-in user can read and write, anonymous 401",
-    async (name, value) => {
-      vi.stubEnv(name, value);
-      mocks.currentUser.mockResolvedValue(null);
-      expect((await GET()).status).toBe(401);
-      mocks.currentUser.mockResolvedValue(ordinary);
-      expect((await GET()).status).toBe(200);
-      const saved = await PUT(put(customBody()));
-      expect(saved.status).toBe(200);
-    },
-  );
+  it("local edition: any signed-in user can read and write, anonymous 401", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
+    mocks.currentUser.mockResolvedValue(null);
+    expect((await GET()).status).toBe(401);
+    mocks.currentUser.mockResolvedValue(ordinary);
+    expect((await GET()).status).toBe(200);
+    const saved = await PUT(put(customBody()));
+    expect(saved.status).toBe(200);
+  });
 });
 
 describe("GET and PUT contract", () => {

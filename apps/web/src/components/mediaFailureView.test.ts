@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
 
 /**
- * 失败媒体的呈现决策（设计 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 1–5 行）。
+ * 失败媒体的呈现决策。
  *
  * 决策本身是纯函数，直接调用即可覆盖；「失败模式不挂载任何媒体元素」「图片与音频两条分支
  * 都要渲染失败提示」只存在于 `MediaPreview.tsx` 的 JSX 里，SSR 需要外部媒体数据不好构造，

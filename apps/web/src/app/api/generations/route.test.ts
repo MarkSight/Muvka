@@ -230,7 +230,7 @@ describe("POST /api/generations", () => {
     expect(requestRows()).toHaveLength(1);
   });
 
-  // route → 真实requestJson → 客户端；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
+  // route → 真实requestJson → 客户端。
   it("regression: 真实图片422响应必须转为首页可渲染的字段冲突（2026-10-06）", async () => {
     const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@muvka/providers");
     const recipe = {

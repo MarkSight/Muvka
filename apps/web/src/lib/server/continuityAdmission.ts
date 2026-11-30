@@ -10,7 +10,7 @@
  * 拒绝的可见后果：页面与 Agent 拿 `decision` + `errorCode` 展示原因与处置建议，任务不创建；
  * `requires_confirmation` 时用户显式传 `confirmed: true` 才放行，`blocked` 时确认也不能绕过。
  *
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-016、D-017）
+ * （D-016、D-017）
  */
 import { type MuvkaDb, scriptEpisodes } from "@muvka/db";
 import {

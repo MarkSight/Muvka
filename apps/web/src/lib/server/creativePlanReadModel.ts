@@ -7,7 +7,7 @@
  * 失败语义：`readCreativePlan` 的失败（工作区不存在、信封不合法）原样透出，本模块不吞错、
  * 不降级出空视图——调用方看到的就是「这个项目还没有可用的方案」。
  *
- * @see docs/backlogs/2026-09-06-unified-creation/D-backlog.md（D-01 计划保存读取与版本命令）
+ * （D-01 计划保存读取与版本命令）
  */
 
 import type { MuvkaDb } from "@muvka/db";

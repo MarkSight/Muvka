@@ -96,7 +96,7 @@ line endings, run `pnpm normalize-line-endings`.
 pnpm package:portable
 ```
 
-The output folder under `release/` contains its own Node runtime, the compiled Next application, production
+The output folder `release/Muvka-Windows-x64/` contains its own Node runtime, the compiled Next application, production
 dependencies, the SQLite native binary, migrations and the skill library, and excludes source, tests, source
 maps and build caches. Keep the folder structure intact and run `Muvka.exe`. The folder can be moved or copied
 to another path; the data directory still follows `MUVKA_DATA_DIR` or the default user directory.

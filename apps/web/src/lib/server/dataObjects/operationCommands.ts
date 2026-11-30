@@ -18,8 +18,6 @@
  * 本文件是该聚合的 command owner（query owner 是 `operationReadModel.ts`），注释里不得出现
  * 调用形态的表写入。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 import { createHash } from "node:crypto";
 import { operationCommandReceipts } from "@muvka/db";
@@ -488,7 +486,7 @@ function addOperationCommand(
   if (!portCheck.ok) return portCheck;
 
   // legacy-only 类型（TTS、口型）只许历史导入：调用方显式声明 legacyOnly=true 才放行，
-  // 否则新图不得创建。来源见 docs/designs/2026-09-11-原生音画节点制作重塑.md。
+  // 否则新图不得创建。来源。
   if (cmd.kind && isLegacyOnlyKind(cmd.kind) && !cmd.legacyOnly) {
     return productionError(
       "invalid_input",

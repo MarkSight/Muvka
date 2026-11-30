@@ -5,7 +5,7 @@
  * 数据通道：`manifest` props（`PromptDependencyManifest`）+ 调用方拼好的 `labels`，本组件不发请求、不改数据。
  * 渲染状态：`nodes` 为空显示 `labels.empty`（面板本身仍显示）。
  * 响应式：≥768px（`md`）起卡片排两列，窄屏单列；无动画。
- * 依赖节点与消费回执的契约见 `docs/designs/2026-06-22-unified-prompt-authoring-design.md`。
+ * 依赖节点与消费回执的。
  */
 import type { PromptDependencyManifest, PromptDependencyRequirement } from "@muvka/shared";
 
@@ -25,7 +25,7 @@ export interface PromptBasisPreviewLabels {
  * 节点没有 `detail` 时把 `summary`（截断的 JSON 审计片段）收进折叠区，不当作正文展示——
  * 界面不直接铺原始 JSON。节点与回执按 `nodeId` 对齐，缺回执时退回节点自己的 `source`。
  * 纯展示组件：不发请求、不改数据，`onClose` 只通知调用方收起面板。
- * 依赖节点与消费回执的契约见 `docs/designs/2026-06-22-unified-prompt-authoring-design.md`。
+ * 依赖节点与消费回执的。
  * 响应式：≥768px（`md`）起卡片排两列，窄屏单列；无动画。
  */
 export function PromptBasisPreviewPanel({

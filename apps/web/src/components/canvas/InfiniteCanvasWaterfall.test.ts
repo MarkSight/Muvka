@@ -9,7 +9,6 @@
  *  - 没有纯函数等价物的交互（框选、键盘删除、双击灯箱、批量按钮、Agent 命令条、promoMode 列、既有的
  *    positions/viewport 保存器）按源码 tripwire 验证，用例名里已标出。
  * 注意：`infiniteCanvasSource` 在模块加载时读一次整份文本。
- * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md`。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

@@ -13,8 +13,8 @@
  * fixture 说明：审批时钟固定在 2026-07-05T00:00:00.000Z；凭证 `expiresAt` 用 1783209900000
  * （2026-07-05T00:05:00Z，未过期）与 1783209599000（前 1 秒，已过期）区分两种情况；
  * 凭证里的参数哈希由 `toolApprovalArgsHash` 现算，保证与调用参数同源。
- * 设计来源：`docs/designs/2026-07-10-项目安全审计与修复规划.md`（D-009 审批）与
- * `docs/fixlog/20260623-agent生成任务类型错误.md`（派生资产任务类型回归）。
+ * （D-009 审批）。
+ * （派生资产任务类型回归）。
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -803,7 +803,6 @@ describe("ToolRegistry contextSchema minimization", () => {
 });
 
 describe("regression: 对象服务委托保留准入边界（2026-10-20）", () => {
-  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
   it.each(["asset", "derived_asset", "storyboard", "video_track"])(
     "明确 %s 目标可以从小说页委托标准服务",
     async (kind) => {

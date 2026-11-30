@@ -9,7 +9,7 @@
  * （标 `keep` 的必须在、标 `source-only` 的必须不在、dist 不许多出源里没有的目录）；
  * `dist/library` 不得被手工改过；库里的 SKILL.md 都有 `name`/`description` 的 frontmatter。
  * `dist` 不存在时相关用例直接跳过（没构建过就无从对账）。
- * 来源：docs/backlogs/2026-09-06-unified-creation/M-backlog.md（M-02）与
+ * （M-02）。
  * scripts/repository-policy.mjs 的文件头不变量。
  */
 import assert from "node:assert/strict";

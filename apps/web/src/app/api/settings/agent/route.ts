@@ -18,7 +18,7 @@ import { NextResponse } from "next/server";
  *
  * 鉴权与隔离：系统管理员；设置是全局单例，没有用户维度。
  * 成功返回 `{ settings }`，缺字段由 schema 补默认值。
- * 错误：未登录 401 `unauthorized`；非管理员、预览态或本地/试用发行 403 `forbidden`；
+ * 错误：未登录 401 `unauthorized`；非管理员、预览态或本地发行 403 `forbidden`；
  * 存量值不是合法 JSON 时原样抛错（500），不返回默认值掩盖数据损坏。
  * 副作用：无。
  */

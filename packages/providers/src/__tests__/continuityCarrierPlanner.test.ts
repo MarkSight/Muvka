@@ -9,7 +9,7 @@
  * fixture 取值：三个 profile 按真实能力声明裁成 H3 式、多参考图式、仅关键帧式，规划器
  * 本身不认识 vendor；`order` 刻意乱序（3/2/1），用来验证排序键是 (order, materialId)
  * 而非数组下标；materialId、storyboardId 与 `sha-*` 哈希都是固定字面量，无随机数和时钟。
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-009 CarrierPlan 与能力准入）
+ * （D-009 CarrierPlan 与能力准入）
  */
 import {
   type CapabilityProfile,
@@ -135,7 +135,6 @@ function scene(materialId: string, order: number, subjectId: string, required = 
 
 /**
  * 第三种语义参考角色：`style`。`prop`（道具，见
- * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md 的 D-008）在规划器里走同一条
  * 路径——非帧角色都按通用参考素材处理，需要时可直接替换这里用的角色。
  */
 function style(materialId: string, order: number, subjectId: string, required = false) {

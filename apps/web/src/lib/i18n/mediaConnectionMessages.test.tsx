@@ -10,7 +10,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-// 回归来源：docs/fixlog/2026-10-01-media-connections.md。
 describe("regression: 媒体接入三语配置提示（2026-10-01）", () => {
   it.each(["zh", "en", "ja"] as const)("%s 渲染路径、异步格式和Coding Plan提示", (locale) => {
     localStorage.setItem("mal_locale", locale);

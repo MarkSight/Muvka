@@ -20,7 +20,7 @@ import test from "node:test";
 import { resolvePnpmCommand } from "./muvka.mjs";
 import {
   assertInside,
-  buildObfuscatedBoot,
+  portableBootSource,
   publishStage,
   requiredPortablePaths,
   resolvePortableWebDistDir,
@@ -57,7 +57,6 @@ function fixture(t, { previous = true } = {}) {
   return { releaseRoot, releaseName, stage, finalDir, verify };
 }
 
-// 复盘：docs/fixlog/2026-09-30-audit-auth-portable-relocation.md
 test("regression: 便携依赖真实发布后搬移并移除原路径仍能执行入口（2026-09-30）", async (t) => {
   const portable = await import("./package-portable.mjs");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mal-portable-move-")));
@@ -204,7 +203,6 @@ test("真实离线pnpm hoisted部署保留循环与嵌套版本解析，搬移�
   verify(moved);
 });
 
-// 复盘：docs/fixlog/2026-09-30-audit-auth-portable-publish.md
 for (const phase of ["unlink", "symlink", "verify"]) {
   test(`regression: 发布rename后${phase}失败恢复旧好包并保留失败诊断（2026-09-30）`, (t) => {
     const value = fixture(t);
@@ -397,19 +395,22 @@ test("portable manifest requires every runtime component that can fail after lau
     "runtime/boot.cjs",
     "app/package.json",
     "app/scripts/runtime-host.mjs",
+    "app/scripts/portable-launcher.mjs",
     "app/apps/web/.next/BUILD_ID",
     "app/apps/web/node_modules/next/dist/bin/next",
     "app/apps/web/node_modules/better-sqlite3/package.json",
   ]);
 });
 
-test("portable boot carries compressed code without readable policy source", () => {
-  const boot = buildObfuscatedBoot("export const secretName = 'TRIAL_EXPIRED';");
-  assert.match(boot, /gunzipSync/);
-  assert.doesNotMatch(boot, /TRIAL_EXPIRED|secretName|2026-09-30/);
+test("portable boot imports the in-package launcher by file URL", () => {
+  const boot = portableBootSource();
+  assert.match(boot, /MUVKA_PORTABLE_APP_ROOT/);
+  assert.match(boot, /portable-launcher\.mjs/);
+  assert.match(boot, /runPortableLauncher/);
+  assert.doesNotMatch(boot, /gunzipSync|data:text\/javascript/);
 });
 
-// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——打包也是会写 apps/web/.next
+// apps/web/.next
 // 的路径，必须与 next-build 用同一个「运行实例存活则改道 .next-verify」的决策。
 test("portable web dist dir redirects to .next-verify only while a serving lock is alive", (t) => {
   const root = mkdtempSync(join(tmpdir(), "mal-portable-dist-"));

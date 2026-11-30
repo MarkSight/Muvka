@@ -13,7 +13,7 @@
  *
  * 边界：纯计算；不起任务、不写计划。与 `productPromoChangesModule` 组合后由
  * `productionScenarioRegistry` 注册到 `ad_series` 场景。
- * 来源：L-01，`docs/backlogs/2026-09-06-unified-creation/L-backlog.md`。
+ * 来源：L-01。
  */
 import {
   type CreativePlan,

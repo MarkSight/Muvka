@@ -7,7 +7,6 @@
  * 守护的契约：`createdAt` 缺失回落 0（保留字段而不是省略）；无法解析的画幅回落 9:16 占位；`searchText` 为
  * name+title+subtitle+prompt 小写去空白拼接；重复 id 只留第一条并 `console.warn`；空输入返回空数组；纯函数
  * 同输入同输出。
- * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md` 的 D-028（模块边界）与 D-029（读模型）。
  */
 import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";

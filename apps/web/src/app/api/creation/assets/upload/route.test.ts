@@ -97,7 +97,7 @@ describe("POST /api/creation/assets/upload", () => {
   });
 
   it("regression: chunked multipart stops at the total budget (2026-09-21)", async () => {
-    // 原始失败见 docs/fixlog/2026-09-21-eight-fixes.md（F2/F5）：旧实现先 `request.formData()`
+    // 原始失败（F2/F5）：旧实现先 `request.formData()`
     // 解析全文、超限后还继续排空攻击者的流等 EOF，等于把整份正文收下。契约是读到总量预算立即
     // 停并回 413 `payload_too_large`，一个字节都不落盘。
     // 用同一个 1 MiB 缓冲反复投喂 514 片（514 MiB > 512 MiB 的 `MAX_GENERATED_MEDIA_BYTES`），

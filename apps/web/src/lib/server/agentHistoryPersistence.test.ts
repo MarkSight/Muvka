@@ -12,8 +12,6 @@
  *   4. 失败或半途中断的回合在抛错前先落盘；
  *   5. 展示历史与 provider 上下文分离；新建会话立即置为活动；
  *   6. 项目状态写入走带 action 的单一网关，版本化文档写入与叙事写入各自委托 owner。
- * 来源：`docs/designs/2026-06-19-agent-interruption-transcript-recovery.md`、
- * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`。
  *
  * 被扫文件（`agent.ts`、`agentConversations.ts`、`agentStreamWriter.ts`、`workers.ts`、
  * `textGenerationStateRecovery.ts` 与 `agent`/`novel` 路由）的注释不得写出被否定断言的调用形态：
@@ -164,7 +162,7 @@ describe("agent history persistence contract", () => {
   it("keeps agent project-state mutations behind one action-aware gateway", () => {
     const agent = source("src/lib/server/agent.ts");
 
-    // 事故与真实版本竞争回归：docs/fixlog/2026-09-30-audit-agent-chain.md。
+    // 事故与真实版本竞争。
     // 此处仅守接线形态；agentStoryboardApproval.audit.test.ts 验证实际拒绝与零写入。
     expect(agent).toContain("async write(kind, data, action, options)");
     expect(agent).toContain("current?.stateVersion !== options.expectedApprovalVersion");

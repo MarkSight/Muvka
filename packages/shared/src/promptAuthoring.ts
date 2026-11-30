@@ -110,12 +110,10 @@ export const GenerateObjectPromptInputSchema = z.object({
   authoringModel: z.string().nullable().default(null),
   /**
    * 为 true 时不写数据库，只通过生成流返回候选文本，调用方可先对比再提交；
-   * 见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 reviewMode 分支。
    */
   reviewMode: z.boolean().default(false),
   /**
    * 设置后，拼好的 system prompt 末尾追加「改写为目标语言、保持语义与风格」的指令，供生成栏的译文预览入口使用；
-   * 见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` D-023。
    */
   translateTo: z.enum(["en", "zh"]).nullable().default(null),
 });

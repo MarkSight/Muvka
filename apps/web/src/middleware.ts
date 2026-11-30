@@ -1,12 +1,12 @@
 /**
- * 边缘 middleware：每个请求依次过试用期判定、变更请求元数据校验、CSP 响应头与请求级 nonce 注入。
+ * 边缘 middleware：每个请求依次过变更请求元数据校验、CSP 响应头与请求级 nonce 注入。
  *
- * 为什么放在这一层：这三件事都要在路由处理器之前生效，而且必须覆盖不经过 handler 的请求（页面、静态资源、
+ * 为什么放在这一层：这两件事都要在路由处理器之前生效，而且必须覆盖不经过 handler 的请求（页面、静态资源、
  * 重定向）；CSP 的 per-request nonce 也得在框架渲染前交给它，见 `app/layout.tsx` 读 `x-nonce`。
  * 边界：不做鉴权、不查库、不改业务数据——权限与项目隔离在 route 层的 `requireProject` 等处。
  * 不变量：
  *   1. 请求头注入 `x-nonce` 与 CSP，响应头同时回写 CSP：页面读前者，浏览器执行后者。
- *   2. 试用判定只在 trial 版本生效；变更校验（`validateMutationMetadata`）只对写方法（POST/PUT/PATCH/
+ *   2. 变更校验（`validateMutationMetadata`）只对写方法（POST/PUT/PATCH/
  *      DELETE）生效，具体判据与错误 code 见 `lib/server/requestSecurity.ts` 的文件头，本文件只是调用点。
  * 被 `apps/web/src/lib/server/contentSecurityPolicy.test.ts` 与 `scripts/security-policy.test.mjs` 按源码文本
  * 扫描：脚本来源必须保住 per-request nonce 与 `'strict-dynamic'`；eval 放行只能由下面那个
@@ -15,11 +15,6 @@
 
 import { validateMutationMetadata } from "@/lib/server/requestSecurity";
 import { type NextRequest, NextResponse } from "next/server";
-import {
-  evaluateTrialDate,
-  shouldEnforceTrial,
-  trialErrorMessage,
-} from "../../../scripts/trial-policy.mjs";
 
 /**
  * 生成请求级 nonce：16 字节随机数的 base64。
@@ -65,37 +60,9 @@ function buildCsp(nonce: string): string {
 }
 
 /**
- * 试用期已结束时的 403。
- *
- * `/api/` 下的请求回 JSON（`{ error: code }`，code 是 `scripts/trial-policy.mjs` 里的稳定值），
- * 页面请求回一段自带样式的静态 HTML——此时不该再走应用渲染，也不该让用户看到半截界面。
+ * Next.js 的 middleware 入口：变更元数据校验 → 注入 nonce 与 CSP。
  */
-function expiredTrialResponse(request: NextRequest, code: string) {
-  if (request.nextUrl.pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: code }, { status: 403 });
-  }
-  const message = trialErrorMessage(code);
-  return new NextResponse(
-    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Muvka 试用版</title><body style="font-family:system-ui;padding:48px"><h1>试用期已结束</h1><p>${message}</p><code>${code}</code></body></html>`,
-    { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } },
-  );
-}
-
-/**
- * 一次请求的完整处理链：试用判定 → 变更元数据校验 → 注入 nonce 与 CSP。
- *
- * 顺序有讲究：试用过期直接短路，不再做后面的校验；`edition` 与 `now` 走参数是为了让测试能注入，
- * 线上调用点见 {@link middleware}。
- */
-export function middlewareForEdition(
-  request: NextRequest,
-  edition: string | undefined,
-  now = new Date(),
-) {
-  if (shouldEnforceTrial(edition)) {
-    const trial = evaluateTrialDate(now);
-    if (!trial.ok) return expiredTrialResponse(request, trial.code);
-  }
+export function middleware(request: NextRequest) {
   const error = validateMutationMetadata(request);
   if (error) {
     return NextResponse.json({ error: error.code }, { status: error.status });
@@ -110,13 +77,6 @@ export function middlewareForEdition(
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
   return response;
-}
-
-/**
- * Next.js 的 middleware 入口；版本号取自 `NEXT_PUBLIC_MUVKA_EDITION`（非 trial 即不判试用）。
- */
-export function middleware(request: NextRequest) {
-  return middlewareForEdition(request, process.env.NEXT_PUBLIC_MUVKA_EDITION);
 }
 
 /** 匹配所有路径——CSP 与 nonce 必须覆盖每个响应，静态资源也不例外。 */

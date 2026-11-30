@@ -2,7 +2,7 @@
  * 项目级默认可见集合的契约测试：资产集合查询的并集语义与 UI 分组切分。
  *
  * 两个 describe 一个验路由（真实 SQLite + 真实 route，只打桩项目守卫），一个验纯函数
- * `splitEpisodeAssetIds`。设计来源 docs/designs/2026-08-12-资产柜与引用反查.md 的 D-019/D-020。
+ * `splitEpisodeAssetIds`。 的 D-019/D-020。
  * 契约要点：不给 `scriptEpisodeId` 时返回全部项目资产、不受默认可见影响；给了就只回显式挂载，
  * 只有带 `projectLibrary=1` 才并上 `projectDefaultVisible=true` 的资产；`links` 始终只装显式挂载，
  * 界面据此分组；同一资产既挂载又默认可见时去重且归「已用于本集」。

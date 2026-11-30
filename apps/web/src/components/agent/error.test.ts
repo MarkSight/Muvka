@@ -12,7 +12,7 @@ describe("coerceChatError", () => {
   });
 });
 
-// 回归记录：docs/fixlog/2026-10-20-agent-error-presentation.md；复现截图中的 SDK 校验载荷形状。
+// 复现截图中的 SDK 校验载荷形状。
 const validationError =
   'Type validation failed: Value: {"type":"tool-output-available","toolCallId":"call_fixture","output":{"error":{"code":"workflow_task_wrong_stage"}},"isError":true}. Error message: [{"code":"invalid_union","errors":[{"code":"invalid_value","path":["type"]}]}]';
 

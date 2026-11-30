@@ -20,7 +20,7 @@ import { NextResponse } from "next/server";
  * 输入：无。
  * 输出：`{ user: { id, name, locale, role, canPreview, preview } }` 或 `{ user: null }`。
  * `role` 在管理员开启预览（`mal_admin_preview=1`）时降级成 `user`，让界面按普通用户渲染；
- * `canPreview` 只对「非本地发行的 admin」为真，本地/试用发行没有服务端可信边界，不给预览能力。
+ * `canPreview` 只对「非本地发行的 admin」为真，本地发行没有服务端可信边界，不给预览能力。
  * 副作用：首个请求会顺带跑一次账号引导（`currentUser` 里的 `initializeAccounts`，本地发行是空操作），
  * 可能建出初始管理员；除此之外只读。
  */

@@ -27,7 +27,6 @@ They are not changed by the Muvka license.
    zod                           MIT
    zustand                       MIT
    lucide-react                  ISC
-   zod-to-json-schema            ISC
 
    Each package's license text is shipped with the package in node_modules and in the
    production bundle. Transitive dependencies are covered by their own licenses.

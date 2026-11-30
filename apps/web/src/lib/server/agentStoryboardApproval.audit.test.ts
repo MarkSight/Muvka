@@ -109,7 +109,7 @@ beforeEach(() => {
   storyboardId = db.select().from(storyboards).all()[0]!.id;
 });
 
-// 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-B2-003）。
+// 事故与验收：（F-B2-003）。
 describe("regression: 分镜审批按实际替换效果判断（2026-09-30）", () => {
   it.each(["implicit", "specialized", "references"])(
     "已有内容的 %s 替换暂停且不产生副作用",

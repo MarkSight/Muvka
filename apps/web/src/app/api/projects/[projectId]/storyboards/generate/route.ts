@@ -35,8 +35,8 @@ const Body = z.object({
    * 图片家族时按每个镜头的引用数自动选档（见 `routeStoryboardImageModel`）。
    */
   model: z.string().nullable().default(null),
-  // regenerate：派发前先走标准提示词服务写一版新提示词（见
-  // docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。默认 reuse 是旧行为，
+  // regenerate：派发前先走标准提示词服务写一版新提示词
+  // 默认 reuse 是旧行为，
   // 还没传这个字段的调用方保持原样。
   promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
   /** 用户在连续性确认弹窗上点过确认后传 true；没传时准入可能要求确认。 */

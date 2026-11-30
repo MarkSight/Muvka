@@ -5,7 +5,7 @@
  * 数据通道：分镜行的 `videoDesc.continuityState` 与 `blocking`（都由 `StoryboardRowInput` 的写入方
  * 落库）→ 本模块 → `continuityAudit` 的审计 finding → 分集准入 gate（`continuityGenerationAdmission`）。
  *
- * 校验项的来源是 `docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md` 的 D-006（结构化镜头状态）
+ * 校验项的来源是 的 D-006（结构化镜头状态）
  * 与 D-007（镜头序列状态机）：天气/时段不得无因跳变；服装、伤势、持有物和位置跨镜头保持，除非
  * `continuityState.allowedChanges` 对相应字段给出了非空理由；180 度轴线与 actor 朝向冲突产出
  * deterministic issue；旧镜头缺结构化状态标 `unverifiable`，不伪造 pass。

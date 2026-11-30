@@ -5,8 +5,7 @@
  * 数据来源：`git ls-files`，天然排除未跟踪与 `.gitignore` 忽略的文件；二进制文件只计文件数与字节，
  * 不进行数合计。
  * 不变量：`scripts/repository-stats.test.mjs` 守着分类口径、末行换行不多算一行、以及输出每行在默认
- * 命令行 80 列内（2026-06-23 双击窗口裁掉字节列之后定的，见
- * docs/fixlog/20260623-repo-stats-cmd-window-flash-exit.md）。
+ * 命令行 80 列内
  */
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";

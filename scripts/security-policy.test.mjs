@@ -7,7 +7,6 @@
  * 守护的契约：mutation 校验、审批上下文、凭证封存与回环绑定仍在位；`storage.ts`、
  * `comfyClient.ts` 与 agent stream 路由不得回到整段 `arrayBuffer()` 或无预算的 base64 解码；
  * 运行时代码里不得出现形如密钥的字面量；负向 fixture 文件必须仍然存在。
- * 来源：docs/designs/_map.md「安全组合门禁」与 docs/designs/2026-07-10-项目安全审计与修复规划.md。
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";

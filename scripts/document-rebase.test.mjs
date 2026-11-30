@@ -6,7 +6,6 @@
  * 守护的契约：托管文档冲突就地合并并继续变基、不留冲突标记；非文档冲突抛错并附人工指引，
  * 不猜测处理；提交方删掉基础文件时保留提交侧内容；从分歧的本地 main 提交时只重放新提交。
  * fixture 里的临时仓库文件都是最小文本，断言只比较合并后的字面内容。
- * 来源：docs/designs/2026-06-18-deterministic-document-merge.md。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

@@ -9,7 +9,6 @@
  * 且不打扰别的监听者；`MUVKA_HOST` 设了才对外绑定，健康检查与浏览器 origin 始终是
  * 127.0.0.1；停进程失败保留锁；以 `reused` 关窗口不碰别人的锁；导入本模块不注册全局崩溃处理器。
  * 版本从根 `package.json` 读（不写死的理由见回归来源），用于伪装健康响应。
- * 回归来源：docs/fixlog/20260812-runtime-host-test-version-drift.md。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -324,7 +323,6 @@ test("spawn ENOENT is reported and releases the reserved runtime lock", async ()
   assert.equal(existsSync(layout.lockPath), false);
 });
 
-// 回归来源：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——构建路径需要只读的
 // 「有实例在服务吗」判定；比 findReusableRuntime 宽松：不探身份、不清理死锁、不抛错。
 test("serving lock check returns the lock only while its pid is alive", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-serving-"));
@@ -467,7 +465,6 @@ test("a startup that never finishes ends the wait with a clear message", async (
   );
 });
 
-// 回归来源：docs/fixlog/2026-10-20-runtime-lock-startup.md。
 // 外层进程负责超时，避免锁预约同步空转时连测试自己的定时器也无法触发。
 test("regression: invalid runtime locks cannot hang desktop startup（2026-10-20）", async (t) => {
   const moduleUrl = new URL("./runtime-host.mjs", import.meta.url).href;

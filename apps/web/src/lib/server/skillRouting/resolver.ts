@@ -9,7 +9,6 @@
  * 未命中时：`required` 抛 `skill_route_miss`，否则返回 `null`。
  * 性能：生效行量级 < 100 且 better-sqlite3 同步读取，直查不缓存，配置变更即时生效。
  *
- * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  *
  * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：`SkillRouteError("…")` 的四个码会经
  * `creativeDocumentTasks` 透传成 409 进界面，必须登记三语白话。

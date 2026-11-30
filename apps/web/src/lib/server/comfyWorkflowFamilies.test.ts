@@ -6,7 +6,7 @@ import {
   comfyWorkflowGenerationFamily,
 } from "./comfyWorkflowFamilies";
 
-// 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-006）：族标注是
+// 2026-10-09 族选档：族标注是
 // `/api/comfy-files` 与工具条族折叠之间的协议值，判定源与 productionProfiles 的钉住 id 同源。
 describe("comfyWorkflowGenerationFamily", () => {
   it("studio 图片五档归 qwen-image-studio 族", () => {

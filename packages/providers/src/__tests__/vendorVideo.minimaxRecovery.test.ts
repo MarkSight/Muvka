@@ -9,7 +9,7 @@
  * `submission_unknown` 并保留 `requestKey`（重试据此复用，不会重复计费）；provider 显式
  * 拒绝是 `failed`；`AbortSignal` 触发时立即停止轮询。
  * `pollIntervalMs: 1`、空 `sleep` 与固定 URL 都是为了让测试快且可复现，不真等待。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018）
+ * （D-018）
  */
 import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";

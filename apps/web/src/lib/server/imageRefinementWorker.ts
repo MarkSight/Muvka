@@ -9,7 +9,7 @@
  * 依赖注入：派发与计费、连续性评估都在 `workers.ts` 里（`billedMediaDispatch` 等是它的模块内函数），
  * 本模块不反向 import 它，由注册节点把实现经 {@link ImageRefinementDeps} 传进来。
  *
- * @see docs/designs/2026-11-05-图像精修.md（D-707）
+ * （D-707）
  */
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

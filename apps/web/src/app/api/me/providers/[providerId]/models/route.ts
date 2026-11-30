@@ -7,7 +7,7 @@
  * 是这条连接自己那份定义与凭证——个人定义因此用自己声明的 baseUrl 与 key 去发现。
  * 降级：协议上没有发现端点的连接返回稳定的 `discovery_not_supported`，界面据此提示手工添加模型，
  * 绝不能表现成一次成功的空列表（D-003/D-008）。
- * @see docs/designs/2026-09-21-api-connections-design.md（D-007 缓存与状态更新）
+ * （D-007 缓存与状态更新）
  */
 
 import { currentUserId } from "@/lib/server/auth";

@@ -1,6 +1,5 @@
 /**
  * 守护存量音效转换、备份恢复和原样保留边界。
- * 原始失败：docs/fixlog/2026-10-20-storyboard-sound-effects.md。
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

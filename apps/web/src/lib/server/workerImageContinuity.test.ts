@@ -280,7 +280,7 @@ describe("image worker continuity manifest", () => {
     expect(submitBody()?.images).toEqual([current]);
   });
 
-  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-005）：
+  // 2026-10-12 图片参考容量准入：
   // 载体规划失败只抛码时，界面分不清「模型没有参考位」和「参考图超容量」。失败原因必须带
   // 英文说明与判定详情里可机读的拒绝原因，诊断码才能分叉到「换模型」那条白话。
   it("fails with the carrier rejection reasons when the model declares no reference mode", async () => {
@@ -581,7 +581,7 @@ describe("image worker visual gate selection", () => {
   });
 });
 
-/** 原始重复受理失败见 docs/fixlog/2026-10-16-漫剧全流程故障修复.md。 */
+/** */
 describe("regression: 图片已受理后不能整任务重提（2026-10-16）", () => {
   function seedSimpleShot(db: ReturnType<typeof makeDb>) {
     db.insert(storyboards)

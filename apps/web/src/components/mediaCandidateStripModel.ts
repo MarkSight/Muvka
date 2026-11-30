@@ -4,9 +4,8 @@
  * 分区、显隐与采用 / 门禁判据都是纯函数（无 React、无查询）；末尾两个传输函数
  * （`adoptCandidatesSequentially`、`approveCandidateGate`）只拼接口调用，请求函数由调用方注入，
  * 缓存失效与错误展示归组件。失败候选一律不进 `visible`，但失败详情（条数、原因）不再由候选条
- * 呈现——失败原因只在任务中心显示（docs/designs/2026-10-09-生成失败详情收敛到任务中心.md，
- * 修订 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 6～8 行）；采用 / 人工批准见
- * `docs/designs/2026-10-05-e2e-20集漫剧测试` 的 D-063、D-066；用例见
+ * 呈现——失败原因只在任务中心显示
+ * 修订 分支表 6～8 行）；采用 / 人工批准。
  * `mediaCandidateStripModel.test.ts`（该测试另按源码文本扫描 `MediaCandidateStrip.tsx`）。
  */
 

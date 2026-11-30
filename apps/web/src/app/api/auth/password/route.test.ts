@@ -101,7 +101,6 @@ it("正常改密也占用一次预算并撤销全部旧会话后签发新会话"
   expect(sessions.filter((session) => session.revokedAt === 0)).toHaveLength(1);
 });
 
-// 复盘：docs/fixlog/2026-09-30-audit-auth-password.md
 it("regression: 耗尽预算后的正确或错误口令都不再执行KDF（2026-09-30）", async () => {
   for (let index = 0; index < LOGIN_ATTEMPT_LIMIT; index++) await patch("wrong-password");
   mocks.verifyPassword.mockClear();

@@ -8,7 +8,6 @@
  * 守护的契约：相机预设枚举与强度标签前缀；运动区域上限 5 与三个轴
  * （`horizontal`、`vertical`、`proximity`）；关键帧数量范围与 provider 能力提示；
  * 候选回填不触发计算且跨轨；口型同步的四项前置条件；景别文案必须走 `shotSize_*` 字典键
- * （2026-09-05 治理，见 docs/fixlog/20260905-操作界面配置控件喧宾夺主与消息折叠治理.md）。
  */
 
 import { readFileSync } from "node:fs";

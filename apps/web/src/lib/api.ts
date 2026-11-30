@@ -19,7 +19,6 @@ import { activityKindForRequest, beginActivity } from "./client/activity";
 /**
  * 默认用 JSON 编码 body；`FormData` 必须保留浏览器生成的 multipart boundary——若我们自己
  * 塞 `Content-Type: application/json`，boundary 会被冲掉，服务端就解析不了上传
- * （上传接口按 scope 区分，见 `docs/designs/2026-09-13-首页规范与owner回归.md` D-011）。
  */
 function bodyHeaders(body: BodyInit | null | undefined, headers: HeadersInit | undefined) {
   if (body instanceof FormData) return { ...headers };

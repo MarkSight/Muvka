@@ -10,7 +10,6 @@
  * 加 `predecessorStoryboardId` 规则声明、缺资产报 gap 而不编造、不得自行生成
  * `associatedAssetsIds`（该字段由共享投影产生）。
  * 边界：只保证契约文本不退化，不校验模型是否照做。来源：C-03，
- * 见 docs/backlogs/2026-09-06-unified-creation/test-migration.md。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

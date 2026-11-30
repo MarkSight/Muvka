@@ -10,7 +10,6 @@
  *      同步另一处；只存模型名的遗留值读进来时 `providerId` 为空串，由服务端的解析链兜底；
  *   2. `providerId` 只是一个引用，不代表解析优先级——服务端模型解析只有一条链，没有项目级层
  *      （全局默认绑定 → 首个启用 provider），见
- *      docs/fixlog/20260622-模型解析折叠为单一全局默认.md）。
  */
 
 /** 选择器第一级的一项：一个启用中、且声明了当前类别的 provider。 */
@@ -43,7 +42,7 @@ export interface PickerComfyFile {
 
 /**
  * ComfyUI 图片工作流的「模型族」折叠常量（2026-10-09 族选档，与
- * docs/designs/2026-10-09-资产清单图片模型选择.md D-004 同源）。族标注字符串与
+ * 同源）。族标注字符串。
  * `lib/server/comfyWorkflowFamilies.ts` 同口径，族 ref 裸名与 `storyboardImageModelRouting.ts`
  * 的 `STUDIO_IMAGE_FAMILY_MODEL` 同口径——跨 API 边界的协议值，两侧各自声明、测试对账。
  */

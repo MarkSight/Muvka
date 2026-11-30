@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { type TtsRequestError, createTtsTransport } from "../tts.js";
 
-// 期望值来自 docs/designs/2026-10-12-音色设计与本地音效素材库.md D-401 / D-402 / B-402-*。
+// 期望值来自 / B-402-*。
 // 官方 vLLM-Omni 字段形状为文档佐证，本机部署未核实：这里只锁请求体契约，不证明服务端行为。
 const config = (providerId: string): ProviderConfig => ({
   id: "cfg",

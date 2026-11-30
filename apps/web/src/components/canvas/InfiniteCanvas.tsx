@@ -26,8 +26,6 @@
  *   `progressiveLoading.test.ts`（保留 `activeOnlyQueryRefetchInterval`）、
  *   `resultVisualSystem.test.ts`（Inspector 之后不得出现 result-surface 类名）、`promptEntryPolicy.test.ts`
  *   （单对象提示词只走 `/prompts/generate`）。
- * @see docs/designs/2026-08-12-无限画布瀑布视图.md
- * @see docs/designs/2026-09-11-canvas-workspace-redesign.md
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -556,7 +554,7 @@ export function buildPromptGenerationRequest(
 }
 
 /**
- * 串行提交选中的一批节点，单个请求失败不影响后续节点（复盘：docs/fixlog/2026-09-07-无限画布批量生成部分失败.md）。
+ * 串行提交选中的一批节点，单个请求失败不影响后续节点。
  * 已活动或不在 `nodeById` 里的 id 直接跳过；返回按提交顺序收集的失败原因，由调用方决定怎么提示。
  */
 export async function runSelectedGeneration<T>(

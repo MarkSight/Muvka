@@ -272,7 +272,7 @@ describe("workflow guide server contracts", () => {
 });
 
 // ── 起步引导阶段：空项目不误报全部完成，六类场景落入正确阶段 ───────────────
-// 设计来源：docs/designs/2026-09-21-product-review.md（D-007 修正新项目起步引导）。
+// （D-007 修正新项目起步引导）。
 
 describe("D-007 workflow guide stages", () => {
   /** 只有用户、项目和一部 novel 的空项目；调用方按用例需要再插章节、剧本和轨道。 */

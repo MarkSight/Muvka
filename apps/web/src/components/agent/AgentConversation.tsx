@@ -21,7 +21,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
  *      不得出现被否定断言的模型栏属性名与旧加载文案，`ChatInput` 段内不得出现结果层语义类名，
  *      全文不得出现 Tailwind 调色板类、不带尺寸后缀的圆角写法与方括号字号写法；
  *   5. 审批卡按 requestId 去重渲染（terminal 卡盖过 requested 卡）：服务端按 requestId 原位更新
- *      part 的方案已登记债务（`docs/designs/_map.md` 债务台账「审批 part 服务端按 requestId 原位
+ * part 的方案已登记债务（ 债务台账「审批 part 服务端按 requestId 原位
  *      更新」），本轮以前端兜底，见 `hiddenApprovalPartIndexes`。
  */
 import { MarkdownView } from "@/components/MarkdownView";
@@ -1483,7 +1483,7 @@ type AgentMessagePart = UIPart | AgentApprovalDataPart;
  * 审批卡按 requestId 去重：返回这批 parts 里不应渲染的审批 part 下标集合。
  *
  * 服务端目前把审批终态（approved/denied/expired/invalidated）以「追加新 part」落库，原 requested
- * part 不按 requestId 原位更新——该方案已登记债务（`docs/designs/_map.md` 债务台账「审批 part
+ * part 不按 requestId 原位更新——该方案已登记债务（ 债务台账「审批 part
  * 服务端按 requestId 原位更新」），本轮以前端兜底：同一 requestId 存在任一 terminal part 时只渲染
  * terminal 卡（requested 全部不渲染）；仅剩 requested 时只渲染最新一条，旧的 requested parts 不再
  * 渲染。不做的话重载后同一 requestId 出现双卡，旧卡仍可点、点按必 409。归一化失败的块照旧跳过，

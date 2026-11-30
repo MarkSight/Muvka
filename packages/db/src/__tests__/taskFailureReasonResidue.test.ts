@@ -1,5 +1,5 @@
 /**
- * 终态任务行残留 `failure_reason` 的收敛守卫（docs/fixlog/2026-10-05-task-failure-reason-residue.md）。
+ * 终态任务行残留 `failure_reason` 的收敛守卫。
  *
  * 为何这么测：bug 出在「自动重试成功/取消后旧失败原因留在行上」，修复分两层——写入侧由
  * 任务中心在终态迁移时清空（packages/tasks 的回归测试覆盖），存量行由 `runMigrations` 的

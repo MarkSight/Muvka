@@ -7,7 +7,7 @@ import { type RefObject, useEffect, useRef } from "react";
  *
  * 数据通道：父组件传入的 `open`（只读）→ 本 hook → 原生 `showModal`/`close`；原生 `close` 事件
  * （Escape、点 backdrop）→ `onClose` 桥回父组件。React 从不渲染 `open` 属性：两个写者抢同一个状态
- * 正是弹窗静默停在非模态的原因（UI-01，见 docs/designs/2026-09-21-product-review.md）。
+ * 正是弹窗静默停在非模态的原因。
  * 焦点圈定、Escape、关闭后的焦点恢复都由原生 `dialog` 负责，本 hook 不自建替代实现。
  * `onClose` 存在 ref 里，effect 只依赖 `open`：父组件异步刷新导致回调标识变化时不会重跑 open/close，
  * 编辑中的输入焦点不会被重置。

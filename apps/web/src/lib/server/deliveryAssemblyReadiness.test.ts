@@ -254,7 +254,6 @@ describe("assemblySourceHash（D-507）", () => {
     expect(after.tracks[0]?.sourceCandidateId).toBe(before.tracks[0]?.sourceCandidateId);
   });
 
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 新配音半批未采用不改变旧装配哈希或对白时长判定（2026-10-16）", async () => {
     const db = makeAssemblyDb();
     const { storyboardId } = addTrack(db, 1, { dialogueLines: 1, audioPath: "old_mix.wav" });

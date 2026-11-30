@@ -7,7 +7,7 @@
  * 外部文件引用。被删时各自留下静默故障——任务永远卡住、默认模型解析不到、已上传文件取不回来。
  * 边界：本模块只读不写，不级联删任务，也不改默认模型指向；清引用要去引用自己的 owner 那里做。
  * 隔离：`ownerId` 为 null 表示系统层凭证，只统计 `userId IS NULL` 的配置行（D-024）。
- * @see docs/designs/2026-09-21-api-connections-design.md（D-006）
+ * （D-006）
  */
 import {
   type MuvkaDb,

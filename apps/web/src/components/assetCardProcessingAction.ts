@@ -18,7 +18,7 @@ export type AssetProcessingInput =
   /** 用户手动编辑并保存：先 PATCH 原样写入键入的文本，再以该文本派发，不让标准服务改写用户刚输入的内容。 */
   | { prompt: string; promptMode: "reuse" }
   /** 没有手改：首次「生成图片」直接用现有提示词（`reuse`）；「重新生成」先走标准服务重写提示词再派发
-   * （`regenerate`）。见 docs/designs/2026-09-05-提示词生成与媒体生成原子化.md。 */
+   * （`regenerate`）。 */
   | { prompt?: undefined; promptMode: "reuse" | "regenerate" };
 
 /**
@@ -26,9 +26,8 @@ export type AssetProcessingInput =
  *
  * `model` 是调用方面板选中的显式图像模型 ref（`providerId::modelName` 或 comfyui 工作流引用）；
  * 传入时写进 POST body，缺省 / null 不带该字段，服务端按默认解析链选模型
- * （docs/designs/2026-10-09-资产清单图片模型选择.md D-003）。
  * `confirmed` 为真时在 POST body 里带 `confirmed: true`——用户在连贯性确认弹框里确认过，服务端据此
- * 补确认人与理由放行准入（docs/designs/2026-10-09-连贯性确认记忆与自动修复.md D-02）。
+ * 补确认人与理由放行准入。
  * 顺序固定且不合并：PATCH 失败即抛出，不再派发（避免用旧提示词生成出用户不想要的结果）。
  * 没有幂等键——重复调用会产生新的生成请求，去重由按钮禁用与服务端任务归口负责。
  */

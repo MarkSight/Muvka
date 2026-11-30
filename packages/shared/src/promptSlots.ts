@@ -51,7 +51,6 @@ export function slotsToText(slots: PromptSlots): string {
   }
   // 尾部空槽位不输出；中间空槽位以空段占位（产生连续分隔符），保证
   // textToSlots(slotsToText(s)).slots === s 的往返不变量；
-  // 见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` D-011～D-012。
   while (parts.length && !parts[parts.length - 1]) parts.pop();
   // 分隔符固定为全角逗号，必须落在 textToSlots 的切分字符集内，否则往返不成立。
   return parts.join("，");

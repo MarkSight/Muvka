@@ -32,7 +32,7 @@
  * 性能/时序：异步云端 provider 在提交成功后立即释放 provider 槽位
  *   （`shouldReleaseSchedulingSlotAfterProviderSubmission`）；本地 ComfyUI 占 GPU，作业结束才释放。
  * 历史：2026-08-06 九类场景任务标为可创建却没有 worker，任务行停在 pending 且永不失败 → 已为它们
- *   注册抛错 worker；见 docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md。
+ * 注册抛错 worker。
  */
 import { createHash } from "node:crypto";
 import {
@@ -3282,8 +3282,8 @@ const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 
 /**
  * 解析一个能服务 `kind` 的已启用 provider：显式模型 → 全局默认绑定 → 第一个启用的连接。
- * 凭证层按 projectId 的 owner 解析（个人连接 → 系统兜底，见
- * docs/designs/2026-08-20-用户绑定LLM连接隔离.md），保证一个用户的生成不会跑在另一个用户的 key 上。
+ * 凭证层按 projectId 的 owner 解析
+ * ，保证一个用户的生成不会跑在另一个用户的 key 上。
  */
 export function resolveJobProvider(
   db: MuvkaDb,
@@ -4967,7 +4967,7 @@ export async function runImageGeneration(
   let submittedJobId: string | undefined;
   let generatedRef: string | undefined;
 
-  // 合并「重生成再 dispatch」（docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）：
+  // 合并「重生成再 dispatch」：
   // 调用方要求重生成时，先经标准服务写好提示词再去读它 dispatch——消除标准服务那边异步、
   // best-effort 的授权还没落地就被读走的竞态，这个竞态曾让未经授权的原始提示词直达图片模型。
   // 只覆盖这三种目标；image_flow 保持原有的「复用已存内容」行为。

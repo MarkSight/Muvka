@@ -39,7 +39,7 @@ import {
  * 旧库（兼容钩子先建表、少登记迁移、18 条或 14 条旧迁移记录）经 `runMigrations`
  * 调和后不重建表、不丢既有行，且调和幂等。
  * 来源：20260706-schema压平与迁移基线化、20260708-server_error-旧库迁移不兼容、
- * 2026-07-28-旧数据读取兼容回归（见 docs/fixlog/），以及 D-022。
+ * 2026-07-28-旧数据读取兼容回归，以及 D-022。
  * 对被扫描文件的要求：本测试只读 `packages/db/drizzle/**`，该目录是冻结文件
  * （D-011），任何情况下不加注释、不改字节；新增迁移一律按 `drizzle-kit generate`
  * 输出原样提交。
@@ -136,7 +136,7 @@ describe("migration integrity", () => {
     // 落回主干序列尾部（在 0005_provider_user_scope 之后的 idx 6），不再抢占既有 idx。
     // 20260826: idx 7 追加 storyboards.blocking（多模态创作工作台对标优化 D-002）。
     // 20260905: idx 8 追加 assets/derived_assets/storyboards.prompt_status（提示词生成
-    // 与媒体生成原子化，见 docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。
+    // 与媒体生成原子化，）。
     // 20260912: idx 9 补跑迟到的 db generate——视听创作方案（ON 操作节点图）落地时
     // 遗漏了这一步，schema.ts 早已声明 operation_edges/operation_node_revisions/
     // production_runs 等表，迁移目录却从未追上；一并带上 legacy_only 列与
@@ -155,9 +155,9 @@ describe("migration integrity", () => {
     // 原始文件名，@ 参考菜单显示图片名与缩略图）；reconcile 里按列存在性幂等
     // 重放并登记，见 migrate.ts 的 idx 12 块。
     // 20261009: idx 13 为 script_episodes 增加 nullable continuity_ack（连贯性
-    // 确认记忆，docs/designs/2026-10-09-连贯性确认记忆与自动修复.md D-01）。
+    // 确认记忆，）。
     // 20261012: idx 14 为 projects 增加 nullable narration_voice_id（项目级旁白音色，
-    // docs/designs/2026-10-12-成片质量审计与配音架构调整.md D-303/U4）。
+    // /U4）。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
     // 20261012: idx 15 为 assets 增加 nullable sheet_confirmed_image_path（角色设定板人工确认门，
     // U2），并把存量角色资产的当前图一次性标为已确认。
@@ -166,7 +166,7 @@ describe("migration integrity", () => {
     // audio_bindings 与 assets.voice_id，assets 增 voice_profile_id / voice_locked_at。
     // 20261012: idx 18 新建 delivery_compilations / delivery_compilation_members（全片合集）。
     // 20261105: idx 19 能力升级三期单条迁移（候选血缘 / 拉片 / Agent 排队 / 试生成等新表新列，
-    // 末尾追加视频候选失败终态 recovered -> ignored 的数据迁移），见 docs/designs/2026-11-05-*.md。
+    // 末尾追加视频候选失败终态 recovered -> ignored 的数据迁移）。
     expect(sqlFiles).toHaveLength(20);
     expect(journal.entries).toHaveLength(20);
     expect(journal.entries.map((entry) => entry.idx)).toEqual([

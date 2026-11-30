@@ -14,7 +14,7 @@
  * 目录组装与按用户的可用性判定在 `lib/server/creationGenerationRegistry.ts`，家族标签与推荐值在
  * `creationModelCatalog.ts`；本模块不新增能力断言（相关契约测试：`creationGenerationRegistry.test.ts`）。
  * 不变量：任何重映射都不删输入——模式接不下的参考会出现在冲突与确认移除流程里（D-009）。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-009 / D-016）
+ * （D-009 / D-016）
  */
 
 import type {

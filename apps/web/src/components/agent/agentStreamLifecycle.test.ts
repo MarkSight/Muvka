@@ -16,7 +16,7 @@
  *   5. 已流过 `assistant_delta` 时抑制 `assistant_text`，否则同一段内容出现两遍；
  *   6. 重连保留 GET `?chatId=` 且按会话 id 复位；画布命令栏没有确切会话 id 不得提交或取消；
  *   7. 草稿挂在稳定的宿主作用域上，不用服务端每次响应重发的会话 id。
- * 来源：`docs/designs/2026-06-19-agent-interruption-transcript-recovery.md` 第 5 步的
+ * 第 5 步的
  * POST/GET/DELETE 契约清单。
  */
 import { readFileSync } from "node:fs";

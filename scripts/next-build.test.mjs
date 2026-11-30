@@ -120,7 +120,6 @@ function buildFixture(
   };
 }
 
-// 复盘：docs/fixlog/2026-10-07-web-startup-build-cache.md。
 test("regression: Web 重建保留编译缓存且先废弃旧成功标记（2026-10-07）", (t) => {
   const fixture = buildFixture(t, { warm: true });
   const result = fixture.run();
@@ -172,7 +171,6 @@ test("隔离输出目录的缓存与元数据均归该目录", (t) => {
   );
 });
 
-// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——锁内存活的服务实例正把
 // `.next` 当工作目录，包装器必须把本次构建改道 `.next-verify`，且不碰 `.next` 的任何文件。
 test("regression: 运行实例存活时构建改道 .next-verify 不覆盖服务的 .next（2026-10-09）", (t) => {
   const fixture = buildFixture(t, { serving: true });
@@ -196,7 +194,7 @@ test("运行实例的锁属于别的 web 目录时不改道", (t) => {
 
 const NEXT_ENV_DOT_NEXT = '/// <reference path="./.next/types/routes.d.ts" />\n';
 
-// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——改道构建会让 Next 把跟踪文件
+// Next 把跟踪文件
 // next-env.d.ts 的 routes 引用写成隔离目录；悬空引用让别的 checkout 的 typecheck 报 TS6053
 //（2026-10-09 主仓实测）。改道构建后必须恢复原文件，普通构建维持 Next 的正常刷新。
 test("regression: 改道构建后 next-env.d.ts 的 routes 引用保持指向 .next（2026-10-09）", (t) => {

@@ -6,7 +6,7 @@
  * `reasoning_content` 要落到 `result.reasoningText`；消息没有 reasoning 时不得凭空补字段。
  *
  * 用注入 `fetch` 截获请求体做断言，不触网；response 是手写的最小 wire body。
- * @see docs/designs/2026-07-04-ai-sdk-7-chat能力优化专用设计.md（B3）
+ * （B3）
  * @see packages/agent/src/aiSdkClient.ts（`reasoningPartsForMessage` / `openAICompatibleReasoningContent`）
  */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";

@@ -1,7 +1,7 @@
 /**
  * 登录限流回归守卫：成功登录只退还本次消耗的 IP 计数，同一来源先前的失败累计必须留下。
  *
- * 原始失败见 docs/fixlog/2026-09-21-eight-fixes.md（F4）：限流键不做账号归一，且成功登录会清空整个
+ * 原始失败（F4）：限流键不做账号归一，且成功登录会清空整个
  * 来源 IP 桶，攻击者夹一次成功登录就能重置爆破预算。
  * 用真实 SQLite（`VITEST` 下是 `:memory:`）与真实 route，只打桩 `next/headers` 的 cookie 写入；
  * `beforeEach` 清空 `login_attempts`，让每个用例从零预算起算。断言里的状态码是唯一观测点，
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 it("regression: successful login does not reset shared IP attempts (2026-09-21)", async () => {
-  // 原始失败与修复记录见 docs/fixlog/2026-09-21-eight-fixes.md（F4）。
+  // 原始失败与修复记录（F4）。
   const name = "budget-owner";
   registerUser({ name, password: "strong-password" });
   const login = (username: string, password: string) =>

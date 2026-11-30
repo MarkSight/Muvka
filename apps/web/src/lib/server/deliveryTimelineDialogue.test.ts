@@ -58,7 +58,6 @@ describe("时间线源指纹纳入对白身份（D-507、B-507-tts-stale）", ()
     expect(status(seed).stale).toBe(true);
   });
 
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 仅有新配音半批不使旧选中时间线过期（2026-10-16）", () => {
     const seed = seedTimeline();
     const before = status(seed);

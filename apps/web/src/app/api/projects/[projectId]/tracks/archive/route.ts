@@ -31,7 +31,7 @@ import { NextResponse } from "next/server";
  * 镜头不该让另外二十个也拿不到。
  * 副作用：无，只读数据库与本地文件，不建任务。
  * 用 GET 而不是 POST：浏览器把响应直接流到磁盘，不在页面里缓存 blob。
- * @see docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md（D-011）
+ * （D-011）
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;

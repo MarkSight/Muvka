@@ -72,7 +72,6 @@ describe("runOpenAiImage", () => {
   });
 
   // 端点路径重复自愈（2026-10-08）：Base URL 粘成完整端点时不得把 submitPath 拼两遍。
-  // 真实事故见 docs/fixlog/2026-10-08-端点路径重复自愈.md。
   it("self-heals a saved baseUrl that already ends with the submit path", async () => {
     const seen: { url: string }[] = [];
     const fetchImpl = vi.fn(async (url: string) => {
@@ -215,7 +214,6 @@ describe("runOpenAiImage", () => {
   });
 });
 
-// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
 describe("regression: 同步图片区分明确拒绝与受理不明并禁止重复提交（2026-10-16-漫剧全流程故障修复）", () => {
   it.each([400, 401, 403, 404, 422])("HTTP %i 明确拒绝时禁止重试", async (status) => {
     const fetchImpl = vi.fn(async () =>

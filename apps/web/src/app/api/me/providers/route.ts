@@ -7,7 +7,7 @@
  * 本路由不代管它。body 里没有 `userId` 字段，伪造不进来。
  * 兼容口径：读响应保留旧的 `providers`/`configs` 字段给既有调用方，另加 `definitions`，带上分类视图
  * 要的 origin、capabilities 与 revision。
- * @see docs/designs/2026-09-21-api-connections-design.md（D-002 分类、D-006 持久化、D-008 服务端边界）
+ * （D-002 分类、D-006 持久化、D-008 服务端边界）
  */
 
 import { currentUserId } from "@/lib/server/auth";

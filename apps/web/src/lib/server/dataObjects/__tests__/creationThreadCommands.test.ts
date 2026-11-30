@@ -185,7 +185,6 @@ describe("creation scope/thread commands (T019)", () => {
     expect(db.select().from(creationThreads).all()).toHaveLength(1);
     db.$client.close();
   });
-  // 复盘：docs/fixlog/2026-09-30-audit-auth-thread-idempotency.md
   it("regression: 创建响应丢失后重放返回同一会话，改名不改变原创建身份（2026-09-30）", () => {
     const db = makeDb();
     seedUserAndProject(db);

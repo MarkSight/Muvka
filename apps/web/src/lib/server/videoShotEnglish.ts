@@ -10,7 +10,6 @@
  * → `packages/providers/src/videoPrompt.ts:renderMinimaxH3Basic`。
  * 边界：只负责「清洗输入 + 校验输出」，LLM 调用由调用方注入；校验失败返回 `undefined`，渲染器退回
  * 只含景别与自然动作的通用英文句——绝不把中文原文发给模型。设计见
- * `docs/designs/2026-10-07-成片台词字幕与首帧坏图修复.md` D-205。
  */
 import {
   type VideoDesc,

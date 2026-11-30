@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  *      再套 `aspect-ratio`（2026-09-22 媒体预览布局契约）。
  *   2. §2.4 / D-006：连续性面板的 gate / stale / carrier 三张状态表只用登记的 `-soft` / `-fg` /
  *      `-border` 三元组，owner 范围内没有原色类与裸颜色字面量。
- * 来源：`docs/design-rules/DESIGN.md`、`docs/designs/2026-09-22-media-preview-layout-contract.md`；
+ * 来源：`docs/design-rules/DESIGN.md`；
  * token 单一来源 `apps/web/src/app/tokens.css`。
  * 对被扫描文件注释的限制：这些断言按源码全文（含注释）匹配，注释里不得出现 Tailwind 原色类、
  * 6 位 hex 或 `rgb(`/`rgba(` 数字字面量、`text-[<数字>` 任意值字号、后跟空白或引号的裸

@@ -234,7 +234,6 @@ describe("asset generation continuity admission route", () => {
     expect(modelByAsset).toEqual({ canonical: STUDIO_REF1, initial: STUDIO_T2I });
   });
 
-  // 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
   it("regression: API 返回完整原因，确认后同一资产再次提交不再要求确认（2026-10-20）", async () => {
     state.defaultModel = STUDIO_T2I;
     const first = await POST(request({ assetIds: ["canonical"] }), context);
@@ -397,7 +396,7 @@ describe("asset generation continuity admission route", () => {
     expect(state.created).toHaveLength(0);
   });
 
-  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-002 / D-004）：
+  // 2026-10-12 图片参考容量准入：
   // 模型声明没有参考位而目标有参考需求时，必须在建任务前拒绝——真实现场是个人连接
   // 「火山agent」的文字模型配已有选中图的资产，任务建了才失败，重试无用。
   it("默认模型没有参考位时在建任务前拒绝，不留下注定失败的任务", async () => {
@@ -443,7 +442,7 @@ describe("asset generation continuity admission route", () => {
     expect(state.created).toHaveLength(0);
   });
 
-  // 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-005）：工具条传族 ref，
+  // 2026-10-09 族选档：工具条传族 ref，
   // 路由按各资产参考数落具体档后再冻结任务，worker 不见裸族名。
   it("显式族 ref 按资产参考数落具体档：1 参考资产 → ref1，无图资产 → t2i", async () => {
     const response = await POST(

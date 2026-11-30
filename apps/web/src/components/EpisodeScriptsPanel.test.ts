@@ -10,7 +10,7 @@
  *      原生确认框 `window.confirm`；
  *   3. 保存撞上 409 `version_conflict` 时必须失效重取拿回最新版本（否则 staleTime 内重试永远带旧
  *      `expectedVersion`，409 死循环），并显示专用三语文案 `t.versionConflict`。
- * 来源：`docs/designs/_map.md`「操作确认 owner」；被扫描的 `EpisodeScriptsPanel.tsx` 文件头已登记同一注释禁区。
+ * 被扫描的 `EpisodeScriptsPanel.tsx` 文件头已登记同一注释禁区。
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

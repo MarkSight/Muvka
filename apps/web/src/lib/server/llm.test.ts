@@ -6,7 +6,6 @@
  * `function mergePerformance`、`timeToFirstOutputMs: timing.timeToFirstOutputMs`
  * 与 `LlmResponsePerformance`，防止重构时把字段装配整个删掉。
  * 行为级覆盖在会话级测试（断言 performance 进入 usage SessionEvent）。
- * 来源：docs/designs/2026-07-05-ai-sdk-7-lifecycle-audit-contract-design.md。
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

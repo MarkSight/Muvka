@@ -80,7 +80,7 @@ node scripts/muvka.mjs start-web           # 访问 http://127.0.0.1:4520
 pnpm --filter @muvka/web dev
 ```
 
-桌面窗口（固定版 Electron）：`node scripts/muvka.mjs start-desktop`；自包含的 Windows 试用目录：`pnpm package:portable`。
+桌面窗口（固定版 Electron）：`node scripts/muvka.mjs start-desktop`；自包含的 Windows 目录：`pnpm package:portable`。
 全部启动器命令见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ### 连接你的模型
@@ -95,6 +95,7 @@ pnpm --filter @muvka/web dev
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `MUVKA_DATA_DIR` | `~/.muvka` | 项目、媒体与 SQLite 数据库所在目录 |
+| `MUVKA_HOST` | `127.0.0.1` | 监听地址；除非自行加访问控制，请保持本机回环 |
 | `MUVKA_PORT` | `4520` | Web 应用端口 |
 | `MUVKA_ALLOWED_HOSTS` | – | 额外允许的主机名（仅开发调试） |
 | `MUVKA_TRUST_PROXY` | – | 在反向代理后信任 `X-Forwarded-*` |
@@ -139,6 +140,7 @@ Muvka 是**源码公开**软件（不是 OSI 认可的开源软件），采用 [
 [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) 加一组补充条款。
 
 - **免费**：个人、学生、教育者、非营利组织，以及不超过 8 人且年收入不超过 10 万美元的公司或工作室。
+- **评估试用**：任何组织可连续评估 30 天。
 - **需要商业授权**：更大规模的工作室与公司。
 - **产出归你**：你用 Muvka 创作的剧本、分镜、图像和视频归你所有。
 

@@ -1,5 +1,5 @@
 /**
- * ComfyUI workflow 文件的列表与导入入口，服务器发行仅系统管理员可用，本地 / 试用发行任意已登录用户可用。
+ * ComfyUI workflow 文件的列表与导入入口，服务器发行仅系统管理员可用，本地发行任意已登录用户可用。
  *
  * 数据通道：管理页 → 本模块（导入并校验 JSON）→ `systemConfigCommands` 落 `comfyApiFiles` 行 →
  * `comfyAdapt` 在后台适配并回写 `status`（`adapting` → `ready` | `failed`）→ 管理页轮询 GET。

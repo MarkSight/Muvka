@@ -7,7 +7,6 @@
  * 只能改本文件，禁止在消费方散写维度组合。配置行的非空条件集必须恰好等于某一级的维度集，
  * 否则该行永远不可达——`config.ts` 保存期拒绝这类行。
  *
- * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  */
 import type { SkillRouteDimension, SkillRouteSlot } from "@muvka/shared";
 

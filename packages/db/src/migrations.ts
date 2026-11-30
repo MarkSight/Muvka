@@ -266,7 +266,7 @@ export function ensurePersonalProviderSchema(db: MuvkaDb): void {
  * 模型工作流节点架构（ON，2026-09-07 新增）的存储：
  * workflow_definitions / operation_node_revisions / operation_edges / operation_command_receipts。
  *
- * 见 docs/designs/2026-09-07-模型工作流节点架构设计.md；列形状与 `schema.ts` 一致。
+ * 列形状与 `schema.ts` 一致。
  * 每条语句幂等，启动时收敛功能上线前建的库；末尾还负责给 receipt 表补上
  * 以列（project_id, request_id）为契约的唯一索引——老库可能只有行内 UNIQUE 自动索引。
  */

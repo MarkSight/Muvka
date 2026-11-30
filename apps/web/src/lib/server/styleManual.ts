@@ -11,7 +11,6 @@
  * 且不等于整包、两行视频标签齐全、正负锚点成对——改解析器或改包之前先跑它。
  * 历史：2026-09-05 某风格包的 prelude 混入受众说明、场景/道具目录与排期章节，与角色小节互相稀释，
  * 出图背景不干净、视图数量漂移 → 已删除那五个章节；
- * 见 docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
  */
 import { type DbTransaction, type MuvkaDb, directorStyles, projects } from "@muvka/db";
 import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";

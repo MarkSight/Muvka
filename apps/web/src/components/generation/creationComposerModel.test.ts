@@ -3,7 +3,7 @@
  *
  * fixture：`VIDEO_PROJECTION` / `IMAGE_PROJECTION` 是最小的能力投影样本；选项顺序的期望值来自
  * `docs/design-rules/DESIGN.md` §7.1 的目录顺序（画幅、分辨率档、时长 chip），能力投影与配方的
- * D-009/D-016/D-017 出处见 `docs/designs/2026-09-11-首页会话式生成与项目选择.md`。
+ * D-009/D-016/D-017 出处。
  */
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
 import { localCatalogFixture, seedreamCatalogFixture } from "@/lib/creationModelCatalog.fixture";
@@ -55,7 +55,7 @@ import {
 } from "./creationComposerModel";
 
 describe("VIDEO-RES-001", () => {
-  // 对应 docs/fixlog/2026-10-07-video-resolution-fixed.md；同档别名不能变成额外按钮。
+  // 同档别名不能变成额外按钮。
   it("regression: 标准视频档优先原生别名且不显示额外档（2026-10-07）", () => {
     const mode: UiModeCapability = {
       ...VIDEO_PROJECTION.modes[0]!,
@@ -608,7 +608,7 @@ describe("select option helpers (invalid values stay visible)", () => {
   });
 });
 
-/* 20261007 图片分辨率 K 档兜底（docs/designs/2026-10-07-图片分辨率K档兜底.md）：
+/* 20261007 图片分辨率 K 档兜底：
    图片与视频的无投影兜底梯拆分，图片侧与真实图片模型目录的 K 梯口径一致。 */
 describe("image K-ladder fallback (20261007 图片分辨率 1K/2K/4K)", () => {
   it("image fallback ladder is 1K/2K/4K while video keeps 480p/720p/1080p", () => {

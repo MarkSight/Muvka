@@ -12,7 +12,7 @@
  *   2. 非法选择不静默丢弃：只提出修法，应用与否由用户点按钮决定（D-009）；
  *   3. `null` 投影表示能力数据还没到（首次校验往返前），走 `FALLBACK_*` 兜底值；投影的 `modes`
  *      为空按同一路径处理；投影的 modality 与入参不一致时整块忽略。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-009 / D-016 / D-017）
+ * （D-009 / D-016 / D-017）
  */
 
 import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
@@ -461,7 +461,7 @@ export function resolutionOptionsFor(modeCapability: UiModeCapability): string[]
   return sortResolutions(modeCapability.resolutionDurations.map((entry) => entry.resolution));
 }
 
-/** VIDEO-RES-001：用户固定裁决的产品档位；原生别名只参与参数映射，不进入控件标签。 */
+/** VIDEO-RES-001：项目已固定的产品档位；原生别名只参与参数映射，不进入控件标签。 */
 const VIDEO_RESOLUTION_TIERS = [
   { label: "480P", aliases: ["480p"] },
   { label: "720P", aliases: ["720p", "768p"] },

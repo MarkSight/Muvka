@@ -145,7 +145,6 @@ describe("regression: 原创设定保存只持久化不生成（2026-10-05-novel
   });
 });
 
-// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
 describe("regression: 小说导入拒绝空白且失败不留半成品（2026-10-16-漫剧全流程故障修复）", () => {
   let db: ReturnType<typeof createDb>;
 

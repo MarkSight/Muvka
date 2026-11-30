@@ -4,7 +4,7 @@
  * 失败与取消一律不写，免得把坏配置固化成默认值；「恢复默认」只清当前目标类型，其他类型各留一份。
  * 数据只存 localStorage（键前缀 `mal:genbar:`），没有服务端表。
  * 降级：非浏览器环境、键损坏、字段越界都退回默认值或逐字段夹取，不抛错。
- * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-004 增强三态与候选交付）
+ * （D-004 增强三态与候选交付）
  */
 
 import type { PromptTargetKind } from "@muvka/shared";
@@ -12,7 +12,7 @@ import type { PromptTargetKind } from "@muvka/shared";
 /**
  * `auto` 增强模式的文本长度阈值，单位：字符；达到阈值才先出候选走复核，短文本直接走原有的直写路径。
  *
- * 阈值由设计文档要求以固定常量给出（`docs/designs/2026-08-12-提示词可控编辑与增强.md` D-004～D-006
+ * 阈值由设计文档要求以固定常量给出
  * 第 3 条）；依据是短文本的改写幅度本来更大、长文本更值得走一遍复核。
  */
 export const AUTO_ENHANCE_THRESHOLD = 80;

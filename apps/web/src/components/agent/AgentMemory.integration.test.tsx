@@ -8,8 +8,7 @@
  * 项目（`prj_memory` / `prj_other`）用来验证项目隔离；LLM 由 `LlmResponse` 假响应顶替，不访问网络；组件文案
  * 以 props 传入标签对象，不依赖 i18n Provider。
  * 被扫描文件：`AgentConversation.tsx` 与 `components/settings/MemorySection.tsx`，前者文件头登记了注释禁区。
- * 来源：`docs/designs/2026-08-12-产品核心工作流闭环演进.md` 第 6 节（MEM 归档/召回/决策与 Pin）；owner 表见
- * `docs/designs/_map.md` 的域归属表。
+ * 第 6 节（MEM 归档/召回/决策与 Pin）；owner 表。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

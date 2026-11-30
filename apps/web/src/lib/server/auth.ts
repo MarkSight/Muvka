@@ -6,7 +6,7 @@
  * 不变量：
  *   1. 会话 token 只在签发时返回明文，库里只存 sha256；密码用 scrypt，存 `salt:hash` 形式。
  *   2. 管理员只以显式配置引导一次；已有角色、密码与旧引导标记保持不变。
- *   3. local/trial 发行不引导默认管理员，也拒绝创建 admin 角色。
+ *   3. local 发行不引导默认管理员，也拒绝创建 admin 角色。
  * 性能/时序：`resolveSessionToken` 每个请求都跑；`lastSeenAt` 每小时最多写一次。
  */
 
@@ -92,7 +92,7 @@ function matchingAccounts(name: string) {
     .filter((user) => normalizedAccountName(user.name) === key);
 }
 /**
- * 以显式环境凭据首次引导服务端管理员；local/trial 发行直接返回。
+ * 以显式环境凭据首次引导服务端管理员；local 发行直接返回。
  *
  * settings 里的 `accounts.bootstrap.server.v1` 是「只引导一次」的标记：标记已存在就什么都不做，
  * 所以后续启动不会改写角色或密码。没有标记但已有管理员时只补标记。
@@ -159,7 +159,7 @@ export function registerUser(raw: unknown) {
 /**
  * 建号：名字/密码按注册 schema 校验，事务内查重后插入一行 `users`，返回新建的行。
  *
- * 只有此处能创建 `admin` 角色，且 local/trial 发行直接抛 `forbidden`；重名抛 `user_exists`。
+ * 只有此处能创建 `admin` 角色，且 local 发行直接抛 `forbidden`；重名抛 `user_exists`。
  * 默认 locale 是 `en`（初始 Mark 管理员是 `zh`）。
  */
 export function createUserByAdmin(name: string, password: string, role: UserRole = "user") {

@@ -7,7 +7,6 @@
  *
  * 为什么认冻结快照：用户在等待期间可能改提示词或参考素材，按当前值回捞会把另一个请求的结果记到这条轨上。
  * 历史：2026-06-22 远端迟到结果没有接入口、可能丢结果或覆盖选中，见
- * docs/fixlog/20260622-视频远端结果超时回收.md。
  * 时间控制：用例把固定时间戳传给 `nowMs`，并用 stub 的 fetch 模拟远端状态，不依赖真实时钟与网络。
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -219,7 +218,6 @@ describe("video remote recovery", () => {
     rmSync(storageRoot, { recursive: true, force: true });
   });
 
-  // docs/fixlog/2026-09-30-audit-media-poll.md
   it.each([503, 429, "network"] as const)(
     "regression: 回收查询 %s 保留回执并退避，下一次 200 收回同一结果（2026-09-30）",
     async (failure) => {
@@ -955,7 +953,6 @@ describe("video remote recovery: download failures and interruption window (D-11
     rmSync(storageRoot, { recursive: true, force: true });
   });
 
-  // docs/fixlog/2026-11-05-视频远端恢复下载失败无限重试.md
   it("regression: 远端结果下载 403 不落状态且每轮无限重试（2026-11-05）", async () => {
     const db = makeDb();
     const timestamp = now();

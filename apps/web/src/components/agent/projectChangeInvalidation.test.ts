@@ -8,7 +8,7 @@
  * `overview`，表现为 Agent 说数据已写好而界面要离开再回来才变；见 `projectChangeInvalidation.ts` 文件头。
  * 守护的契约：项目内全部 query 失效；`usage` 全局键单独失效；agent 自己的两类键不参与这轮失效，只有
  * `agent_history` 变更才显式刷新会话列表；别的项目不受影响。
- * 来源：`docs/reference/regression-test-audit-2026-07-07.md` 第 151 条。
+ * 第 151 条。
  */
 import { describe, expect, it, vi } from "vitest";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";

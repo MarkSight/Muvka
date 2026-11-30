@@ -93,7 +93,6 @@ beforeEach(() => {
 });
 
 describe("POST /api/creation/threads", () => {
-  // 复盘：docs/fixlog/2026-09-30-audit-auth-thread-idempotency.md
   it("regression: 同一意图的并发首建和回包丢失重试只产生一条会话（2026-09-30）", async () => {
     const body = { scope: { kind: "private" }, requestId: "same-intent", title: "我的创作" };
     const responses = await Promise.all([post(body), post(body)]);

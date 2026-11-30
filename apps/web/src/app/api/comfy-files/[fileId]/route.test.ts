@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * `DELETE /api/comfy-files/[fileId]` 的授权契约（D-110），与同级列表 / 导入路由同口径：
- * 服务器发行仅管理员；本地 / 试用发行任意已登录用户；未登录一律 401。
+ * 服务器发行仅管理员；本地发行任意已登录用户；未登录一律 401。
  */
 
 const mocks = vi.hoisted(() => ({

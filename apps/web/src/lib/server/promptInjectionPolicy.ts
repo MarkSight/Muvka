@@ -12,7 +12,6 @@
  *   2. 注入是幂等的：`appendPhraseOnce` 保证同一锚点不会因重复派发被拼两次。
  * 历史：2026-09-05 图片派发既不校验 `assets.prompt` 是否已被标准服务授权、也不给基础资产注入
  * 质量锁锚点，角色图丢三视图结构且风格漂移 → 本模块加 `structuredAssetPrompt` 兜底；见
- * docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
  */
 import {
   type MuvkaDb,
@@ -583,8 +582,8 @@ function structuredAssetPrompt(type: string, prompt: string): string {
  * 末尾再确保带一次 `16:9 canvas`。
  *
  * 这些比例来自风格手册里的多视图画布建议，曾被写进 `assets.prompt` 并落库；不改库，
- * 只在发送前替换，否则通用图片模型会按角色表/道具图的宽幅出图（见
- * docs/fixlog/20260623-资产图片比例统一16-9.md）。替换保留原句其余部分，不重写整段提示词。
+ * 只在发送前替换，否则通用图片模型会按角色表/道具图的宽幅出图
+ * 替换保留原句其余部分，不重写整段提示词。
  */
 function normalizeVisualAssetPromptCanvas(prompt: string): string {
   const cleaned = prompt

@@ -7,7 +7,6 @@
  * 汇总每行不超过 80 列（默认命令窗口宽度），宽字符按两列计。
  * golden 数值来源：列宽用例里的汇总是一个固定快照，只用于把格式断言钉在真实量级上，
  * 不随仓库增长更新。
- * 回归来源：docs/fixlog/20260623-repo-stats-cmd-window-flash-exit.md。
  */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";

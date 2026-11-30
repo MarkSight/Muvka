@@ -5,7 +5,7 @@
 ## 使用规则
 
 - 新增或修改界面、组件、布局、样式、动效或 UI 文案前，必须先读取相关设计规范。
-- 产品目标与能力边界放在 [`../product-rules/`](../product-rules/README.md)，代码架构与工程实现约束放在 [`../dev-rules/`](../dev-rules/README.md)，不混入本目录。
+- 产品目标与能力边界放在 [`../product-rules/`](../product-rules/README.md)，代码架构与工程实现约束放在 `../dev-rules/`，不混入本目录。
 - 能由设计 token、组件原语、lint 或测试保证的规则，必须同步落实到代码和自动检查（`tokens.css`、`designSystemDiscipline.test.ts`、`themeTokens.test.ts`、`ui-evidence-check`），不能只依赖阅读文档。
 
 ## 当前规范
@@ -15,4 +15,4 @@
 
 ## 规则变更
 
-改数值走「改 `tokens.css` → 同 PR 更新守卫 / 基线 / `DESIGN.md` → 任务记录写明依据」；改规则先在 `DESIGN.md` 登记再使用；两者都在 `CHANGELOG.md` 声明。
+改数值走「改 `tokens.css` → 同 PR 更新守卫 / 基线 / `DESIGN.md` → PR 描述写明依据」；改规则先在 `DESIGN.md` 登记再使用；两者都在 `CHANGELOG.md` 声明。

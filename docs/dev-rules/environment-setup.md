@@ -18,7 +18,7 @@ node scripts/muvka.mjs install        # 等价于一键菜单 1「安装或修�
 ```
 
 - `install` 先按锁文件在隔离目录准备 pnpm 缓存，再执行冻结、离线、跳过生命周期脚本的安装；每个源最多 120 秒，可 Ctrl+C；**不会**通过删除依赖或 force 重装来恢复。失败只报错，由用户决定下一步。
-- 已有可用的 SQLite 原生模块不重复下载；同一次安装会准备固定版 Electron 运行时（见 [launcher-and-desktop-shell.md](launcher-and-desktop-shell.md)）。
+- 已有可用的 SQLite 原生模块不重复下载；同一次安装会准备固定版 Electron 运行时（见 launcher-and-desktop-shell.md）。
 - 菜单 2 / 3 与 `pull-main` 不安装依赖；拉取后锁文件变化时显式再跑一次菜单 1。
 - `postinstall` 只注册文档三方合并驱动（`git config merge.muvka-document.driver`），不下载任何二进制。
 
@@ -34,7 +34,7 @@ pnpm lint / pnpm lint:fix                 # biome check .
 pnpm typecheck                            # turbo run typecheck
 pnpm test                                 # 根级政策测试 + 各包 vitest
 pnpm validate                             # 行尾规范化 → lint → typecheck → test → build（合入前唯一门禁）
-pnpm package:portable                     # Windows x64 绿色试用包
+pnpm package:portable                     # Windows x64 绿色包
 pnpm fonts:build                          # 按 scripts/fonts/manifest.json 重建 public/fonts（需 Python 3 + fonttools，不属于 validate）
 ```
 
@@ -48,7 +48,7 @@ pnpm fonts:build                          # 按 scripts/fonts/manifest.json 重�
 - **turbo 缓存假绿**：行为类改动收尾用 `TURBO_FORCE=true pnpm validate`；`.next` 产物陈旧会让 provider / route 改动不可见（`scripts/next-build.mjs` 按 clean HEAD 判断复用，脏工作区会重建）。
 - **UTF-8 无 BOM**：Windows PowerShell 的 `Set-Content` / `Out-File` 默认编码曾把 CJK 写成乱码。写文本文件用编辑器工具或 `-Encoding utf8NoBOM` 等价写法，提交前检查 diff 没有乱码。
 - **行尾**：跟踪文本一律 LF，`.cmd/.bat/.ps1` 为 CRLF（`.gitattributes` + `repository-policy` 测试强制）；编辑器引入混合行尾时跑 `pnpm normalize-line-endings`，不加每机器例外。
-- **`.worktrees/` 与 `.claude/worktrees/`**：被根级 lint / format 扫描排除；每个 worktree 从自己的根验证；用完即删（见 [development-workflow.md](development-workflow.md)）。
+- **`.worktrees/` 与 `.claude/worktrees/`**：被根级 lint / format 扫描排除；每个 worktree 从自己的根验证；用完即删（见 development-workflow.md）。
 
 ## 不变量
 

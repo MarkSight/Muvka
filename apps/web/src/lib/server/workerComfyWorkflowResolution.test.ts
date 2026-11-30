@@ -134,7 +134,6 @@ describe("resolveComfyWorkflow with a pinned built-in id", () => {
 });
 
 describe("resolveComfyWorkflow 按可提供的参考图数选档（2026-10-09）", () => {
-  // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
   /** 一份可探测的最小文生图工作流；`referenceCount` 个 LoadImage 位即它需要的参考图数。 */
   function composeGraph(referenceCount: number): string {
     const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {

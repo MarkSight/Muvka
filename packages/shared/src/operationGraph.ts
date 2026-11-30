@@ -5,8 +5,6 @@
  *
  * E04 增加了生产阶段顺序、备注节点限制和资源端口校验。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import { z } from "zod";

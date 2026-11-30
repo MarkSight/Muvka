@@ -6,7 +6,7 @@
  * 保留语义职责且不占帧槽；有合格关键帧时只占首帧槽、不带参考图（H3 的帧与参考图互斥）；关键帧资格只从
  * `deliveryGateRuns` 的门结果读。fixture 形状（两集六镜头两人物两场景两道具）由最后一个用例锁定。
  * fixture 说明：厂商传输与存储都被 mock，`runVendorVideoJob` 捕获实际发出的 body。
- * 来源：docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-008、D-009、D-011、D-013）。
+ * （D-008、D-009、D-011、D-013）。
  */
 import {
   type MuvkaDb,

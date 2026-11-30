@@ -11,7 +11,6 @@ import { describe, expect, it } from "vitest";
  *    `'strict-dynamic'` 加请求级 nonce 收紧，无条件放行等于把它悄悄让掉；
  *  - 反过来在开发态去掉放行：Next 的 dev server 用 eval 跑 HMR 运行时，去掉后 React 不水合，
  *    页面看着正常但所有控件都没反应。
- * 来源：`docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md`。
  *
  * 对被扫文件 `middleware.ts` 的要求：含 `script-src` 的那一行不得出现 eval 放行字样（注释里也不行），
  * 全文只允许保留 `NODE_ENV` 守卫那一处 `unsafe-eval` 常量；否则本测试的计数与正则断言会失败。

@@ -1,7 +1,6 @@
 /**
  * 审计回归：真实生产 worker、冻结请求编译、SQLite 与 generic HTTP transport。
  * 只替换 fetch 边界，媒体写入临时目录；不连接外部 provider。
- * @see docs/fixlog/2026-09-30-audit-media-production.md
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

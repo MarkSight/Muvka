@@ -4,7 +4,6 @@
  * 守护的契约：没有 id 的生成行按「集 + 场次 + order」槽位 upsert；修复流程把对象字符串提示词补成文本、
  * 合并同一槽位的重复行，并把资产链接、媒体候选与遗留的 `video_tracks.storyboardId` 指针都改指到存活行；
  * `@图N` 这类旧引用归一到 `@[asset:<id>]`，第二遍不再改动。
- * 回归来源：docs/fixlog/20260623-分镜提示词引用格式归口.md。
  */
 import { join } from "node:path";
 import {

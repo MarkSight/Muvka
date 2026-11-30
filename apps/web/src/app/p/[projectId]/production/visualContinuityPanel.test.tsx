@@ -13,7 +13,7 @@ import "@testing-library/jest-dom/vitest";
  * 边界：这里不计算任何 hash、相似度或容量 —— 面板只渲染 owner 给出的事实和稳定 code。
  * 最后一条用例按源码文本断言 production/page.tsx 里三个 tab 的 panel 接线：页面是超大
  * 客户端组件，渲染它要备齐整套查询与 SSE，接线这类结构事实用源码断言更直接。
- * 来源 docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-006 结构化镜头状态、
+ * （D-006 结构化镜头状态、
  * D-009 CarrierPlan 与能力准入、D-014 生成后视觉证据 gate、D-015 失效传播）。
  */
 

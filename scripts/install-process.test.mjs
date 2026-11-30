@@ -6,14 +6,12 @@
  * 守护的契约：进度输出在结束前就开始转发；持续输出的子进程不能靠「有新输出」延长截止时间；
  * 超时/取消后返回 `{ timedOut | cancelled }` 且 `error` 为 undefined；取消要清掉子孙进程并
  * 复原 SIGINT 监听器数量。
- * 来源：docs/fixlog/20260920-runtime-install-boundary.md。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { runInstallProcess } from "./install-process.mjs";
 
-// 回归来源：docs/fixlog/20260920-runtime-install-boundary.md
 test("progress arrives before completion; trickling output cannot extend the deadline", async () => {
   let progress = "";
   let finished = false;

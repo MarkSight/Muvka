@@ -9,7 +9,6 @@
  * UI owner：列表展示与「用这条」的回传；本组件不改提示词本身，落库由调用方的 `onUseText` 决定。
  * 渲染状态：预设与历史各自为空时显示 `t.genBarHistoryEmpty`；没有 `currentText` 时保存按钮不可用。
  * 响应式：纵向堆叠，长文本靠 `truncate` 收窄，无断点分支；无动画。
- * 契约见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-014。
  */
 
 import {

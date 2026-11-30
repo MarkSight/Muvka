@@ -100,7 +100,7 @@ function scripted(calls: string[], failAt?: string) {
   };
 }
 
-// 对应 docs/fixlog/2026-10-07-story-skeleton-resume.md；真实任务/SQLite/版本命令，只有模型调用替代。
+// 真实任务/SQLite/版本命令，只有模型调用替代。
 describe("regression: 骨架一口气生成超时后无法续接（2026-10-07）", () => {
   it("每段保存，中断后新任务跳过已完成段且最终完整覆盖集数", async () => {
     const { db, center, task } = fixture();
@@ -342,7 +342,7 @@ describe("regression: 单段失败自动重试直到成功（2026-10-10-生成�
   });
 });
 
-// 对应 docs/fixlog/2026-10-11-skeleton-planning-context.md；使用真实检查点与文档命令，模型为脚本。
+// 使用真实检查点与文档命令，模型为脚本。
 describe("regression: 总体规划超限反复重试与旧正文误作进度（2026-10-11）", () => {
   it("规划材料与多集批次超限后改变输入，父批次无损组装且不重复分集", async () => {
     const { db, task } = fixture();

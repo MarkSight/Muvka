@@ -8,7 +8,7 @@ import "@testing-library/jest-dom/vitest";
  *
  * 渲染真实的制作页资产页签，只 mock 网络层、i18n、路由与几个与本路径无关的重型子组件——这样才复现得出
  * 「409 `continuity_confirmation_required` 后确认框不出现」这类需要真实 hook 时序的问题。
- * 守护的契约（回归来源 docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md）：资产类生成原先没有
+ * 守护的契约：资产类生成原先没有
  * 确认流程，409 只会被显示成一句错误文案，生成永远发不出去；现在必须弹确认框，确认后带
  * `confirmed: true` 重提一次，并按失败项里的 `details.episodeId` 落一次确认记忆。
  */

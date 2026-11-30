@@ -7,7 +7,7 @@
  * 这个用户自己的凭证行时 400 `not_configured`——那是可诊断的状态，不是「找不到」。
  * 只测已保存的版本：拿未保存的值下结论等于给一条还不存在的连接背书，界面必须先提示保存。结论还绑定
  * 凭证指纹，保存与在途探针竞态时丢掉过期结论，而不是把它写进库。
- * @see docs/designs/2026-09-21-api-connections-design.md（D-007 缓存与状态更新、D-009 测试分支）
+ * （D-007 缓存与状态更新、D-009 测试分支）
  */
 
 import { currentUserId } from "@/lib/server/auth";

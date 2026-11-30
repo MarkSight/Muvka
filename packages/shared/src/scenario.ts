@@ -151,7 +151,7 @@ export type ScenarioConfigUpdate = z.infer<typeof ScenarioConfigUpdateSchema>;
 
 /**
  * 在写入边界拒绝重复阶段 id，避免导航重复项和阶段 key 冲突；
- * 见 `docs/designs/2026-07-03-模块化场景配置体系.md` D9。
+ * D9。
  */
 export function findDuplicateStageIds(stages: ScenarioStageConfig[]): string[] {
   const seen = new Set<string>();

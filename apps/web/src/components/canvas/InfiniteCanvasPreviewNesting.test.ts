@@ -9,19 +9,14 @@
  * 守护的契约（与 fixlog 逐条对应）：
  *   1. 灯箱关闭层与可交互媒体分层，媒体预览不被按钮包裹；
  *   2. Inspector 提示词只有一个可编辑面（`MentionTextarea`），没有只读副本；来源见
- *      `docs/fixlog/20260622-canvas-prompt-duplicate-display.md`（画布重复提示词复盘）；
+ * （画布重复提示词复盘）；
  *   3. 画布节点屏蔽原生媒体拖拽、统一走 pointer 入口：
- *      `docs/fixlog/20260621-无限画布拖拽与动作状态修复.md`；
  *   4. Inspector 连接列表只出现一处蓝色资产名组件：
- *      `docs/fixlog/20260622-无限画布资产连接名称显示.md`；
  *   5. 拖动在判定移动阈值前不选中节点、分镜卡不再暴露连线上移/下移控件：
- *      `docs/fixlog/20260629-无限画布拖动误开属性与分镜连接控件.md`；
- *   6. 资产与衍生资产预览不继承项目视频比例：`docs/fixlog/20260623-资产图片比例统一16-9.md`；
+ * 6. 资产与衍生资产预览不继承项目视频比例：；
  *   7. 端口、边锚点与框选命中用每节点真实几何：
- *      `docs/fixlog/20260629-无限画布资产尺寸与连线定位.md`；
  *   8. 删除确认与任务提交走共享 owner，不得回退到 `window.confirm`。
  * 被扫描文件：`InfiniteCanvas.tsx`，其文件头登记了注释禁区；灯箱归属见
- * `docs/designs/2026-08-12-画布直接操作与语义吸附.md`。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

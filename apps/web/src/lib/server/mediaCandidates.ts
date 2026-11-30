@@ -179,7 +179,7 @@ export interface SelectMediaCandidateInput {
   /**
    * 乐观并发守卫：只在这个值等于当前选中候选（含 null）时才替换。
    * 对应资产重生成 `replace_identity` 的显式替换语义，见
-   * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-010）。
+   * （D-010）。
    */
   expectedSelectedCandidateId?: string | null;
 }

@@ -13,7 +13,7 @@
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
  * 本文件是 `mediaAssetVersions` / `mediaAssetMemberships` / `generationRequestOutputs` 的命令 owner，
  * 注释里不得出现调用形态的表写入。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-023/D-024/D-025）
+ * （D-023/D-024/D-025）
  */
 import type { MuvkaDb } from "@muvka/db";
 import {

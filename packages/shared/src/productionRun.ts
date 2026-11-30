@@ -2,7 +2,7 @@
  * 定义 production run、操作尝试、人工决策和预算账本的共享数据契约。
  *
  * RUN — E（命令与协调）、I（HTTP）和 C（Agent）共用这些契约；
- * 见 `docs/backlogs/2026-09-06-unified-creation/contracts.md` §RUN。
+ * §RUN。
  * 本模块只保存可序列化数据与纯 helper；持久化、CAS 事务和 TaskCenter 入队由 E 的命令层负责。
  */
 import { z } from "zod";
@@ -206,7 +206,7 @@ export const RunEventTypeSchema = z.enum([
   "revision_committed",
   "budget_recorded",
   "deliverable_completed",
-  // 原生音视频工作流事件；来源见 `docs/designs/2026-09-11-原生音画节点制作重塑.md`。
+  // 原生音视频工作流事件；来源。
   /**
    * 原生音视频生成操作已提交给 provider。
    * payload 包含模型、模式和参考素材信息。

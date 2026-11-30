@@ -196,7 +196,7 @@ describe("资产入口仍按参考数走 ref 档位（同一人物变体）", ()
   });
 });
 
-// 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-001～D-003）：
+// 2026-10-12 图片参考容量准入：
 // studio 档位之外（个人连接、内置云模型）的模型也要按定义声明的参考位判一次，容量不足就在建任务前
 // 拒绝，而不是建出注定失败的 worker 任务。
 const TEXT_ONLY_CLOUD = "personal_fire::doubao-seedream-5.0-pro";
@@ -321,7 +321,7 @@ describe("storyboardImagePromptDialect", () => {
   });
 });
 
-// 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-005）：资产清单工具条
+// 2026-10-09 族选档：资产清单工具条
 // 选「模型族」时产出裸族 ref，服务端按用途档位梯落具体档后再冻结任务。
 const FAMILY = "comfyui::comfyui-studio-image";
 

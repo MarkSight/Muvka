@@ -4,7 +4,7 @@
  * 进程角色：库 + CLI。调用方是启动器 `scripts/muvka.mjs`（菜单 1 首次准备、菜单 3 校验后启动）、
  * `scripts/desktop-main.mjs`（读版本号）与 `pnpm desktop:prepare`
  * （`node scripts/electron-runtime.mjs prepare`）。
- * 依据：用户决定 2026-09-20，见 docs/designs/2026-09-20-runtime-install-boundary.md——版本写死，
+ * 依据：用户决定 2026-09-20；
  * 只允许首次准备，升级与重装永久禁用，损坏或首次失败只报错、不自动下载。
  * 不变量：`ELECTRON_VERSION` 是全仓唯一版本来源，`package.json` 与 `pnpm-lock.yaml` 由
  * `scripts/runtime-dependency-policy.test.mjs` 锁定为同一版本；receipt 一旦写入永不删除。

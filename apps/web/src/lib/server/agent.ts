@@ -3406,8 +3406,8 @@ export function registerProductionAgentTools(
  *
  * LLM 调用：`llm` 用 `buildRecordingLlmClient` 包了记账与审计，`agent_chat` 是来源标签；
  * provider/model 由 `resolveTextLlm` 解析——全局默认文本模型绑定 → 首个启用的 provider，
- * 凭证按个人连接 → 系统连接回退；模型选择保持全局，不得再引入项目级层（见
- * `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）。`resolveModel` 每个用户回合重解析，
+ * 凭证按个人连接 → 系统连接回退；模型选择保持全局，不得再引入项目级层
+ * `resolveModel` 每个用户回合重解析，
  * 设置页一改就生效。回合输出是自由文本加工具调用，没有 response schema，结构化产物只由
  * 工具参数的 zod schema 约束；单次输出上限、墙钟超时与总调用预算是 `llmExecution.ts` 里
  * `DEFAULT_LLM_POLICIES` 按 purpose 给的（聊天回合 `agent_turn`，技能内 `isolated_skill`），
@@ -3423,7 +3423,6 @@ export function registerProductionAgentTools(
  * 没满足就注入催促并暂停原轮重试（2026-10-10 产品决策，不再抛 `stalled`），否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
  * 有未完成的必写工具才硬失败。调用次数预算不会低于 `maxToolRounds + 2`（给收尾留余量），
  * 而输出 token 预算与墙钟超时仍是固定的真实成本上限，不随轮数放大；
- * 见 docs/fixlog/20260622-agent空转死循环与预算硬失败.md。
  */
 function createProjectAgentSession(
   projectId: string,
@@ -3459,8 +3458,8 @@ function createProjectAgentSession(
   registerProductionAgentTools(tools);
 
   // 自动生产模式在会话创建时读一次：开启后系统提示词追加「全流程自动执行、不逐步征求确认」段，
-  // 且 `request_user_feedback` 不再把回合停成等待输入（见 packages/agent session 与设计文档
-  // docs/designs/2026-11-26-自动生产与零人工确认.md）。提示词与模式一起冻结，保证持久化比较一致。
+  // 且 `request_user_feedback` 不再把回合停成等待输入
+  // 提示词与模式一起冻结，保证持久化比较一致。
   const automationMode = automationActive(db);
 
   // 提示词在这里冻结——项目标题、风格、模型选择都刻意不进提示词（前缀缓存要稳定）。

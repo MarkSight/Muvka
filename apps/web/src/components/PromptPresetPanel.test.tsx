@@ -6,7 +6,6 @@
  * fixture：`beforeEach` 用内存 `Map` 顶替 `window.localStorage`，每个用例一份，不跨用例残留；不挂
  * `I18nProvider`，`useI18n` 回落到 `DICTIONARIES.en`，所以断言里出现英文文案（对应 `t.genBarPresets`、
  * `t.genBarHistory`、`t.genBarSavePreset`、`t.genBarHistoryEmpty` 几个 key），不是硬编码。
- * 来源：`docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-014/D-015。
  */
 import {
   PROMPT_HISTORY_WINDOW,

@@ -6,7 +6,6 @@
  * - resolver.ts：逐级 first-hit 解析 + priority 优选 + 决策记录
  * - config.ts：CRUD + 配置期冲突拒绝（同键同优先级 409）
  *
- * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
  */
 export {
   SKILL_ROUTE_SLOT_DECLARATIONS,

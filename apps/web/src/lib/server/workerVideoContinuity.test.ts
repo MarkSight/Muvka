@@ -4,7 +4,6 @@
  * 为何用假 provider 捕获载荷：连续性契约体现在「发给 provider 的载荷」上——哪些引用进入
  * `images`/`referenceImages`、首尾帧有没有被填、快照与指纹是否自洽。真实 provider 不可控，
  * 所以只 mock 出站与 provider 调用，把每次请求体收进 `capture` 逐字段断言。
- * 守护的契约（设计 `docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md`）：
  *   1. D-009 载体准入：引用模式与首尾帧模式互斥，两种载体不得混用；关键帧必须先过 storyboard
  *      质量门且快照 subjectIds 覆盖全部必需主体，才能占帧位；容量装不下必需引用时返回
  *      `reference_capacity_insufficient`，且不建候选、不扣费、不提交远端。
@@ -469,7 +468,6 @@ function materialValues(value: unknown): string[] {
 }
 
 describe("video worker continuity manifest", () => {
-  // 回归：docs/fixlog/2026-10-20-video-approved-keyframe.md。
   it.each([
     ["comfyui", "comfyui-minimax-h3-studio-t2v:wf_1"],
     ["generic-video", "seedance-2-0"],

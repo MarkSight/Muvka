@@ -11,7 +11,7 @@
  * 里的 SKILL.md 与 references 仍写着编译器依赖的段落名与工具名——这些是给模型看的文本契约，
  * 只能读文件比对，跑编译器看不出文档被改坏。
  * fixture 的 materialId、`sha-*` 哈希与 storyboardId 都是固定字面量，无随机数与时钟依赖。
- * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-008、D-009）
+ * （D-008、D-009）
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

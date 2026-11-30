@@ -5,7 +5,7 @@
  * 直接把 XML 文本放进 JSON 响应（本仓库不落盘，写盘由客户端触发下载完成）。
  * 边界：同步纯投影，不建任务、不调 provider、不碰文件系统；媒体是否可读由命令层的本地 resolver 判定。
  * 不变量：`missing` 非空就没有 XML——不返回半份工程文件，也不静默丢掉缺媒体的时间线条目。
- * @see docs/designs/2026-08-26-空间预演与剪辑工程交接.md（C-D2 缺媒体必须拒绝写文件、C-D6 unmapped 只作提示）
+ * （C-D2 缺媒体必须拒绝写文件、C-D6 unmapped 只作提示）
  */
 import { serverContext } from "@/lib/server/context";
 import { createOperationContext } from "@/lib/server/dataObjects/contracts";

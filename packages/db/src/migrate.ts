@@ -55,7 +55,7 @@ export function ensureTaskExecutionLeaseSchema(db: MuvkaDb): void {
 }
 
 /**
- * 清掉终态任务行残留的 `failure_reason`（docs/fixlog/2026-10-05-task-failure-reason-residue.md）。
+ * 清掉终态任务行残留的 `failure_reason`。
  *
  * 自动重试会把上次失败的原因写在行上供排队期展示；旧写入侧在任务随后成功/取消时不清它，
  * 前端按「failure_reason 非空就渲染失败详情」在已完成/已取消卡片下显示「任务失败」。
@@ -613,7 +613,6 @@ interface DrizzleJournal {
  * 背景：20 个迁移被压平成单一 0000_baseline，而旧库 `__drizzle_migrations` 里有 18 条记录；
  * drizzle migrator 取最大 created_at 与 baseline 的 when 比较，baseline 更大会去重跑 CREATE TABLE，
  * 抛错让 `serverContext()` 初始化失败，所有 API 返回 server_error。见
- * `docs/fixlog/20260708-server_error-旧库迁移不兼容.md`。
  *
  * 策略：旧库已有业务行时把 baseline（以及各后续条目的 hash 在形状已存在时）登记为已应用，
  * 让 drizzle 跳过。设计上只承诺「不崩溃」，不保证老库 schema 与当前完全等价。

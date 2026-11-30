@@ -156,7 +156,6 @@ const context = {
 };
 
 describe("regression: 已有分镜预警没有进入自动修订（2026-10-20）", () => {
-  // 对应 docs/fixlog/2026-10-20-已有分镜自动修订.md。
   it("已有行与旧表不阻止修订入队，重复启动复用活动任务", () => {
     const { db, center } = fixture();
     const input = { target: "storyboard_table" as const, episodeId: "ep", mode: "repair" as const };

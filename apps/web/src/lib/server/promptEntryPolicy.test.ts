@@ -11,8 +11,8 @@
  * 守护的契约：单对象与批量入口都走 `enqueueObjectPromptGeneration` / `respondToPromptGeneration`；
  * 首次创建对象的三个 owner 都调 `autoEnqueueObjectPrompt`；退役的 `video_prompt_generation`
  * 与 polish 函数不再出现；快照编译必须过指纹授权与人工锁。
- * 来源：`docs/fixlog/20260622-提示词注入链统一收编所有入口.md`（新增本 tripwire 防 wiring 被移除）、
- * `docs/designs/2026-06-22-unified-prompt-authoring-design.md`（C-05）。
+ * （新增本 tripwire 防 wiring 被移除）、
+ * （C-05）。
  */
 
 import { readFileSync } from "node:fs";

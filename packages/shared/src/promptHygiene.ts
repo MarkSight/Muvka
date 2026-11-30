@@ -3,7 +3,7 @@
  *
  * 为什么存在：MiniMax H3 是原生音视频模型，提示词里的中文会被当成台词念出来、画成乱码字幕；
  * 分镜里的 `(承接上镜:…)` 标记、`→` 动作链、`名字: 台词`、`Reference bindings: mat_…` 都是给人和流程用的，
- * 一旦原样进入模型文本就会被朗读或渲染（2026-10-07 实验，设计见 `docs/designs/2026-10-07-成片台词字幕与首帧坏图修复.md`）。
+ * 一旦原样进入模型文本就会被朗读或渲染。
  *
  * 边界：全部是纯函数，不读库、不调模型；只负责「剥掉不该进模型的文字」，不做翻译与创作。
  * 调用方：`packages/providers/src/videoPrompt.ts`（H3 基础档）、`apps/web/src/lib/server/promptInjectionPolicy.ts`

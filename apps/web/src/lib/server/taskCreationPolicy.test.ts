@@ -12,7 +12,7 @@
  *   3. `resolveProjectTaskBinding` 让产出该对象的节点优先于只消费它的节点；没有候选时非严格模式
  *      返回空对象、`strict` 也不抛，候选存在却匹配不到时只有 `strict` 抛 `workflow_task_unbound`；
  *      三种结果都写审计事件，审计 observer 出错不影响建任务。
- * 来源：D-013、D-014；绑定口径见 docs/designs/2026-07-07-工作流对象化改造设计.md。
+ * 来源：D-013、D-014；绑定。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

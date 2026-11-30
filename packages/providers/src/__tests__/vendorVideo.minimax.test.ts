@@ -7,7 +7,7 @@
  * Ref2VA 上限 9 图 / 12 混合、帧与参考互斥、H3-Max 不收多模态参考但首尾帧合法；
  * v1 模型继续走扁平 `prompt` body，与旧版本字节兼容。
  * fixture 的 URL、`requestKey` 与 prompt 都是固定字面量，无网络与时钟依赖。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018 MiniMax H3 优先合同）
+ * （D-018 MiniMax H3 优先合同）
  */
 import { describe, expect, it } from "vitest";
 import { buildHailuoBody, buildHailuoV2Body, validateVendorVideoParams } from "../vendorVideo.js";

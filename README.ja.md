@@ -80,7 +80,7 @@ node scripts/muvka.mjs start-web           # http://127.0.0.1:4520 で起動
 pnpm --filter @muvka/web dev
 ```
 
-デスクトップウィンドウ（固定バージョンの Electron）は `node scripts/muvka.mjs start-desktop`、自己完結型の Windows 試用フォルダーは `pnpm package:portable` で作成できます。
+デスクトップウィンドウ（固定バージョンの Electron）は `node scripts/muvka.mjs start-desktop`、自己完結型の Windows フォルダーは `pnpm package:portable` で作成できます。
 ランチャーの全コマンドは [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) を参照してください。
 
 ### モデルを接続する
@@ -95,6 +95,7 @@ pnpm --filter @muvka/web dev
 | 変数 | 既定値 | 用途 |
 | --- | --- | --- |
 | `MUVKA_DATA_DIR` | `~/.muvka` | プロジェクト、メディア、SQLite データベースの保存先 |
+| `MUVKA_HOST` | `127.0.0.1` | バインドアドレス。独自のアクセス制御を用意しない限りループバックのままにしてください |
 | `MUVKA_PORT` | `4520` | Web アプリの HTTP ポート |
 | `MUVKA_ALLOWED_HOSTS` | – | 追加で許可するホスト名（開発時のみ） |
 | `MUVKA_TRUST_PROXY` | – | リバースプロキシ配下で `X-Forwarded-*` を信頼 |
@@ -139,6 +140,7 @@ Muvka は**ソース公開（source-available）**のソフトウェアで、OSI
 [Muvka Source-Available License](LICENSE)（[PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0) に追加条項を加えたもの）で提供されます。
 
 - **無料**：個人、学生、教育者、非営利団体、および従業員・外注の合計が 8 人以下かつ年間売上が 10 万米ドル以下の企業・スタジオ。
+- **評価利用**：どの組織も連続 30 日まで評価できます。
 - **商用ライセンスが必要**：それ以上の規模のスタジオ・企業。
 - **成果物はあなたのもの**：Muvka で作った脚本、絵コンテ、画像、動画の権利はあなたに帰属します。
 

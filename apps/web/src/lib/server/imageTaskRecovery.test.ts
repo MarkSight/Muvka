@@ -1,4 +1,4 @@
-/** 受理证据的优先级回归；见 docs/fixlog/2026-10-16-漫剧全流程故障修复.md。 */
+/** 受理证据的优先级回归。 */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDb, projects, runMigrations, tasks, users } from "@muvka/db";

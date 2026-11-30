@@ -5,7 +5,6 @@
  * 与 20260622 折叠掉的项目默认层的区别在「显式」：它只能由用户在项目内选择器主动写出、面板
  * 实时回显、可一键清除回全局链；解析链上不存在读不到的隐藏层。当年删层删的是设置页暗中遗留、
  * 静默压过全局绑定的那层，不是「用户可见的逐项目选择」本身。
- * 见 `docs/fixlog/2026-10-07-项目级模型覆盖.md`。
  *
  * 数据通道：`AgentConversation` 的 ModelPicker → `/api/projects/[projectId]/model-override`
  * → 本模块 → `model_bindings` 的项目行（`projectId` 非空、`slot=default`）→ `defaultModels` /

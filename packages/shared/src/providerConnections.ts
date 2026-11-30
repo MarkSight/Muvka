@@ -1,7 +1,7 @@
 /**
  * provider 连接分类、个人 provider 定义和路由错误的共享契约，供表单与服务端共同校验。
  *
- * 文中 D-xxx 均指 `docs/designs/2026-09-21-api-connections-design.md`。
+ * 文中 D-xxx 均指 。
  *
  * 表单和服务端共同依赖此处的三项规则，避免双方各自演化出不同解释：
  * 1. 稳定的连接类别（`text/image/video/tts`）及展示顺序；
@@ -697,7 +697,7 @@ export function auditConnectionInputValues(
     advice.push({
       key: "baseUrl",
       reason: "base_url_repeats_submit_path",
-      // 请求面已自动剥重（docs/designs/2026-10-08-端点路径重复自愈.md），文案如实说明
+      // 请求面已自动剥重，文案如实说明
       // 连接仍可用，只建议把保存值整理成不带请求路径的 Base URL。
       message: `This Base URL already ends with the request path \`${submitPath}\`. The duplicated path is trimmed automatically before each request, so the connection works — but the saved value reads like a full endpoint URL. Suggested Base URL: \`${suggestion ?? baseUrl}\`.`,
       ...(suggestion ? { suggestion } : {}),

@@ -1,7 +1,7 @@
 /**
  * 衍生资产的尺寸与主图参考验收：真实 worker 编译、参考图内联和候选落盘，只替换 HTTP 边界。
  * 使用临时 Data Root 与内存库，不读取正式密钥或消耗真实生成配额。
- * 同因修复与红绿证据见 docs/fixlog/2026-10-20-seedream-pro-size.md。
+ * 同因修复与红绿证据。
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

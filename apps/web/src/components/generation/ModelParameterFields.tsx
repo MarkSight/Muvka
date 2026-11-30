@@ -3,7 +3,6 @@
 /**
  * 模型专属参数通用表单：根据模型声明的参数规格渲染四种类型（enum / boolean / integer / number）。
  *
- * 规则（docs/designs/2026-11-05-模型专属参数与配音剪辑.md D-1209）：
  * - 纯受控：`values` 只含用户覆盖的值；恢复默认时删除该键，不写入默认值。
  * - 规格渲染：enum ≤4 项渲染为分段控件，>4 项渲染为下拉；boolean 为开关；数值为滑杆 + 数字框（夹取并对齐 step）。
  * - 视觉：只使用既有 semantic tokens（无裸色值，Dark/Light 两套值由 token 层提供）。

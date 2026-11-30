@@ -124,7 +124,7 @@ describe("checkConnection", () => {
   });
 
   // regression: 火山 agent plan 网关不提供 /models，带有效密钥的列表探测 404 被判成
-  // 未连接（docs/fixlog/2026-10-07-连接测试对无模型列表端点的判定.md）。网关不暴露
+  // 未连接。网关不暴露
   // 列表不是断开证据：凭证被拒（401/403）与传输错误才是。
   it("regression: openai_compatible stays honest when the gateway serves no model listing (2026-10-07)", async () => {
     const openaiDef: ProviderDef = {
@@ -263,7 +263,6 @@ describe("checkConnection", () => {
   // regression: 图像个人连接与文本同族——「先鉴权后路由」的网关上（现场：豆包图像连接，
   // 2026-10-07 用户回访截图），带密钥 404 与无密钥 401 的差分同样证明凭证被接受，必须给
   // connected；停在「无法判定」会把可用图像连接留在灰色区。与 openai_compatible 同一契约，
-  // 见 docs/designs/2026-10-07-连接测试对无模型列表端点的判定.md D-4。
   it("regression: openai_image upgrades a keyed listing 404 via the anonymous differential (2026-10-07)", async () => {
     const imageDef: ProviderDef = {
       id: "test-openai-image",
@@ -681,7 +680,6 @@ describe("probeProviderModel", () => {
     }
   });
 
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
   it.each(["openai_image", "seedance_ark"] as const)(
     "%s 媒体模型从远端清单验证",
     async (transport) => {
@@ -711,7 +709,7 @@ describe("probeProviderModel", () => {
   // regression: 无模型列表网关上的行级差分升级——产品决策（2026-10-07）：URL + 密钥 + 官网模型
   // 即「能过」。「先鉴权后路由」网关（现场：火山 plan /api/plan/v3，无密钥 401、有效密钥 404）
   // 上，带密钥列表 404 与无密钥 401 的差异证明凭证被接受，链接测试据此给 ok；模型 id 在无列表
-  // 网关上无从核对，以实际生成为准（docs/designs/2026-10-07-连接测试对无模型列表端点的判定.md D-6）。
+  // 网关上无从核对，以实际生成为准。
   it("regression: a listing-404 probe upgrades to ok when the anonymous differential hits the auth wall (2026-10-07)", async () => {
     const imageDef: ProviderDef = {
       ...openaiDef,

@@ -21,7 +21,7 @@ import { NextResponse } from "next/server";
  * 成功返回 `{ providers, configs }`：`configs` 每行带脱敏后的 `inputValues`（密码字段换成已保存标记，
  * 非敏感声明字段回显）与 `setKeys`（已设置值的声明键）。库里已有定义之外 providerId 的历史行也会返回，
  * 它们取不到定义，`inputValues`/`setKeys` 都是空。
- * 错误：未登录 401 `unauthorized`；非管理员、预览态或本地/试用发行 403 `forbidden`。
+ * 错误：未登录 401 `unauthorized`；非管理员、预览态或本地发行 403 `forbidden`。
  * 副作用：无，只读。
  */
 export async function GET() {

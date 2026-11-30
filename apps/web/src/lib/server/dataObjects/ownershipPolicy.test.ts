@@ -5,7 +5,6 @@
  * 为什么用源码断言：要守的是「不存在未登记的写入口」这个全仓静态属性，运行时没有任何调用点能观察到
  * 「某个文件没写表」；因此扫描源文本（注释也在扫描范围内，约束见 `ownership.ts` 文件头）。
  * 不变量：`temporaryDirectWriters` 保持为空；例外路径只能是 `.ts`/`.mjs`；债务必须带 `retireTask` 任务 id。
- * 来源：docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";

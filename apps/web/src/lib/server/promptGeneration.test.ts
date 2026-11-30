@@ -4,12 +4,9 @@
  * 夹具边界：`./llm` 被整体替掉——`buildRecordingLlmClient` 只返回记录调用的桩，需要模型输出时
  * 按用例 `llmCall.mockResolvedValue(...)`；SQLite、迁移、任务中心与技能库都走真实实现。断言里的
  * 提示词正文来自桩返回的文本，不依赖真实模型。
- * 回归分组来源：单对象入口与依赖闭包见 `docs/fixlog/20260622-单对象提示词入口与依赖闭包统一.md`，
- * 旧画幅拒写见 `docs/fixlog/20260623-资产图片比例统一16-9.md`，引用格式归口见
- * `docs/fixlog/20260623-分镜提示词引用格式归口.md`，单发违约硬失败见
- * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`，入队预检见
- * `docs/fixlog/20260702-视频轨道提示词入队预检缺失.md`，原子化 `authorObjectPrompt` 见
- * `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`。
+ * 回归分组来源：单对象入口与依赖闭包，
+ * 旧画幅拒写，引用格式归口。
+ * 原子化 `authorObjectPrompt`。
  */
 
 import { join } from "node:path";
@@ -883,7 +880,6 @@ describe("regression: 提示词生成与媒体生成原子化 authorObjectPrompt
 });
 
 describe("regression: 批量生成撰写调用回落到第一个启用 provider 的占位模型（2026-10-09）", () => {
-  // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
   beforeEach(() => {
     llmCall.mockReset();
   });
@@ -2171,7 +2167,6 @@ describe("D-311 角色资产提示词带锚点与设定板标准", () => {
 });
 
 describe("regression: 当前智能体从小说页委托服务端改写并保存提示词（2026-10-20）", () => {
-  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
   it("真实工具调用进入标准队列，worker 按已修改的角色来源保存结果", async () => {
     const { AgentSession, FrozenPrompt, buildAgentToolRegistry } = await import("@muvka/agent");
     const db = makeDb();

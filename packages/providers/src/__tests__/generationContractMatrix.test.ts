@@ -48,7 +48,7 @@ import {
  * 全部走注入的 fake fetchImpl（不触网、不访问付费端点）；golden body 是
  * `fixtures/generationContracts.ts` 工厂手写的期望值，不是线上抓包，
  * 由 `fakeFetch` 记录的真实请求 method/url/auth/body 与之逐字段比对。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-021）
+ * （D-018～D-021）
  */
 
 function providerDef(id: string) {

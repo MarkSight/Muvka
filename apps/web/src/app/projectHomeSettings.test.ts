@@ -37,7 +37,7 @@ describe("project home global settings access", () => {
     expect(section).toContain("PREF-001");
     expect(section).toContain("主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）");
     expect(section).toContain("不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单");
-    expect(section).toContain("只有用户明确要求改变此裁决");
+    expect(section).toContain("变更本条需要维护者批准");
     expect(rules).not.toContain("主题 / 语言切换在下拉菜单内");
     expect(rules).not.toContain("主题切换保持在下拉中");
   });

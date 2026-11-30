@@ -6,7 +6,6 @@
  * 运行时观察不到「某个 route 没有绕过 owner」；行为级覆盖在 creationBatchLifecycle、scopeTaskSubmission 等测试。
  * 扫描范围：`assets/[assetId]/route.ts`、`tracks/[trackId]/route.ts`、`canvas/node/route.ts`、`agent.ts`、
  * `dataObjects/assetCommands.ts` 与 `workers.ts`；断言按子串匹配，改这些文件时同步改本测试。
- * 来源：docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

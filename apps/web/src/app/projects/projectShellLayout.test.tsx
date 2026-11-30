@@ -9,7 +9,6 @@
  *
  * 实测回归（1600px 视口）：aside 宽 1600px，main 在 x=1600 处、宽 64px。项目列表和创建
  * 表单都看不见，点「New project」看起来像没反应。
- * 来源 docs/fixlog/2026-09-21-项目页侧栏占满视口.md。
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

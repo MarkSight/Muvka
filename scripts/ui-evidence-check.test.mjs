@@ -1,6 +1,6 @@
 /**
  * `ui-evidence-check.mjs` 的分支测试：路径分类、证据节切分与裁决。守护的契约是
- * docs/design-rules/design-governance.md §4（UI 改动必须有 Dark / Light 视觉证据或「不涉及」声明）。
+ * （UI 改动必须有 Dark / Light 视觉证据或「不涉及」声明）。
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 /**
  * regression: 项目资料未进入小说原创设定（2026-10-05-novel-project-prefill）
- * 复盘：docs/fixlog/2026-10-05-novel-project-prefill.md
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

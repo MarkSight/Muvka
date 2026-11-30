@@ -8,7 +8,7 @@
  * `adopt` 的格子以人工确认方式选中（用户在预览里逐格勾选本身就是人工决定）；门判 `fail` 的格子不采用，
  * 记 `gridSplit.adoptRejected`，任务仍成功。
  *
- * @see docs/designs/2026-11-05-图像精修.md（D-710、D-711）
+ * （D-710、D-711）
  */
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

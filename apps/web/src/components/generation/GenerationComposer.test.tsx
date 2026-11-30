@@ -33,7 +33,7 @@ describe("continuous output settings", () => {
   it.each(["en", "zh", "ja"] as const)(
     "regression: 视频规格只能显示480P/720P/1080P（2026-10-07） %s",
     (locale) => {
-      // 对应 docs/fixlog/2026-10-07-video-resolution-fixed.md；真实目录复现用户截图的原生三档。
+      // 真实目录复现用户截图的原生三档。
       localStorage.setItem("mal_locale", locale);
       const catalog = localCatalogFixture();
       const entry = catalog.find((item) => item.capability.modality === "video")!;

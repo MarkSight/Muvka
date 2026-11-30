@@ -15,8 +15,6 @@
  * （resource/operation/gate/group/note）与原生音画操作读模型；遗留节点类型
  * （tts_generation、video_lipsync、voice_binding）标为 legacyOnly，新图不得再创建。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import type { MuvkaDb } from "@muvka/db";

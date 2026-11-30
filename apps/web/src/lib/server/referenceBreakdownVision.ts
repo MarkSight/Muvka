@@ -9,7 +9,7 @@
  * 失败口径：单镜失败只标该镜 `failed`；连续 {@link BREAKDOWN_VISION_CONSECUTIVE_FAILURE_LIMIT} 镜
  * 失败视为模型不可用，剩余镜头标 `failed` 且不再调用；取消信号触发时抛出，不吞成失败。
  * 边界：不走 Skill；不做节奏小结（那是另一次纯文本调用）。
- * 设计来源：docs/designs/2026-11-05-拉片与语音识别.md（D-805）。
+ * （D-805）。
  */
 
 import type { LlmCallInput, LlmResponse } from "@muvka/agent";

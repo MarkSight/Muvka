@@ -20,7 +20,6 @@ const genericConfig: ProviderConfig = {
 };
 
 describe("runAsyncJobTransport", () => {
-  // docs/fixlog/2026-09-30-audit-media-poll.md
   it("regression: HTTP submit 503 的 run 与 submit 均保留未知受理且不轮询（2026-09-30）", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -328,7 +327,6 @@ describe("createAsyncJobTransport baseUrl self-heal", () => {
   });
 });
 
-// docs/fixlog/2026-10-16-漫剧全流程故障修复.md
 it("regression: HTTP 408 不能断言未受理，run与submit都保留未知（2026-10-16）", async () => {
   const calls: string[] = [];
   const transport = createAsyncJobTransport(genericDef, genericConfig, async (_input, init) => {
@@ -344,7 +342,6 @@ it("regression: HTTP 408 不能断言未受理，run与submit都保留未知（2
   expect(calls).toEqual(["POST", "POST"]);
 });
 
-// docs/fixlog/2026-10-20-queue-without-timeout.md
 describe("排队不占执行预算", () => {
   it.each(["queued", "pending", "waiting"])(
     "regression: %s 超过执行预算仍等待，恢复执行后成功且只提交一次（2026-10-20）",

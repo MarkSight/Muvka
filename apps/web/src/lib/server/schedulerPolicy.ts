@@ -304,7 +304,7 @@ function decodePoolKey(poolKey: string): { providerId: string; configId: string 
  * （`slot = default` 且 `projectId IS NULL`）→ 第一个提供该能力且有启用连接的 provider。
  * 返回胜出配置行自己的 id，让池键按凭证隔离并发与限流（同 provider 的两个连接互不挤占）。
  *
- * @see docs/designs/2026-08-20-用户绑定LLM连接隔离.md（D-024）
+ * （D-024）
  */
 function resolveProviderConfigForTask(
   db: MuvkaDb,

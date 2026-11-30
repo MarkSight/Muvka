@@ -4,7 +4,6 @@
  * 为什么用源码断言：三者都是薄适配层，行为由 `lib/server/workflowGuide.ts` 的单元测试覆盖；运行时
  * 跑一遍要真库与项目夹具，而这里只是防「适配层被顺手改造」——换了 owner、绕开项目守卫、或者又造一份
  * 存储。文本断言最省事，也不随业务数据变化而波动。
- * 守护的契约（来源 docs/designs/2026-08-12-工作流引导与续接定位.md 的「函数与 API 契约」）：
  *   1. session 的 GET/PUT 仍走 `requireProject(projectId)`，读写仍归 `readWorkflowSession` 与
  *      `writeWorkflowSession`，局部更新仍用 `WorkflowSessionSchema.partial()`；
  *   2. todo 仍调 `computeWorkflowTodo` 并读取 `session.trackModeByEpisode`；search 仍调

@@ -156,7 +156,7 @@ describe("ModelPicker state helpers", () => {
   });
 });
 
-// 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-004/D-006）：
+// 2026-10-09 族选档：
 // comfyui 图片工作流按「模型族」折叠，已退役族隐藏；旧的具体档位 ref 归一到族选中态。
 const STUDIO_FILE_IDS = ["cwf_t2i", "cwf_ref1", "cwf_ref2", "cwf_compose1", "cwf_compose2"];
 const familyComfyFiles = [

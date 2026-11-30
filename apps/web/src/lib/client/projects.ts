@@ -4,7 +4,7 @@
  * 读 `/api/projects` 的消费方都走同一个缓存键，首页货架与 `/projects` 列表因此天然一致；
  * 写操作（新建、回收、恢复）统一经 `invalidateProjectSummaries` 失效，页面里不得再手写
  * `["projects"]`。`projectType` 是场景 id，展示时经场景注册表转成显示名，不直接露出原值。
- * 相关决定见 `docs/designs/2026-09-13-首页规范与owner回归.md`（D-007、D-008、D-016）。
+ * 相关决定（D-007、D-008、D-016）。
  */
 
 import type { QueryClient } from "@tanstack/react-query";

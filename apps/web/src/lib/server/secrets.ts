@@ -7,7 +7,7 @@
  * 数据通道：设置页提交 inputValues → `sealProviderInputValues` 换成引用后写库（明文落密钥文件）→
  * 调用方（`llm.ts`、provider 测试路由、远端视频恢复等）在服务端用 `hydrateProviderConfig` 换回明文。
  * 边界：本模块只按 `configId` 取密钥，不判断调用方是否有权读这一行；归属解析由
- * `resolveProviderConfigForOwner` 负责，两者一起构成隔离（docs/designs/2026-08-20-用户绑定LLM连接隔离.md）。
+ * `resolveProviderConfigForOwner` 负责，两者一起构成隔离。
  * 不变量：
  *   1. 明文不写日志、不进错误信息、不入库；给客户端的形态只由 `maskedProviderInputValues` 产出。
  *   2. `configId` 是 `provider_configs` 行主键，所以个人连接与系统连接的密钥天然不共用。

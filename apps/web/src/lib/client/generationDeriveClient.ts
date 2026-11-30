@@ -4,7 +4,7 @@
  * 数据通道：本模块 → `POST /api/generations/derive`（经 `requestJson`，保留结构化错误体）→ 服务端按
  * `sourceCandidateId` 加操作创建新的请求/尝试并排入执行任务。
  * 支持三种操作：`variant` 变体、`extend` 延长、`regenerate` 重跑。
- * @see docs/designs/2026-09-13-首页规范与owner回归.md（F-017 派生三动作）
+ * （F-017 派生三动作）
  */
 
 import { requestJson } from "../api";

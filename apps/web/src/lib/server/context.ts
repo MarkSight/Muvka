@@ -6,7 +6,7 @@
  * 初始化顺序（不可调换）：建库 → 跑迁移 → 启动修复 → 建任务中心 → 注册 worker → 启动投递 → 对账。
  * 隔离：db 连接由 `@muvka/db` 决定 Data Root；本模块只做进程内装配。
  * 历史：2026-09-12 旧库迁移冲突（`table operation_command_receipts already exists`）让启动失败，且失败的连接
- * 句柄没有关闭；现在初始化抛错时立即关闭句柄，见 docs/fixlog/20260912-旧库迁移冲突与数据恢复.md。
+ * 句柄没有关闭；现在初始化抛错时立即关闭句柄。
  */
 
 import { type MuvkaDb, createDb, dataPath, runMigrations } from "@muvka/db";

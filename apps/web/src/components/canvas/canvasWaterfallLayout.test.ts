@@ -6,7 +6,7 @@
  * `COLUMN_WIDTH_BY_DENSITY.comfortable` 与设计文档 D-006 的列数公式，列数 =
  * `floor((964 + 16) / (300 + 16))` = 3 列。
  * `headerHeight: 32` 与 `chromeHeight: 64` 是用例自己给的 fixture 输入，不是生产常量，改它们只影响高度断言。
- * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md`（L2/L3/L4/L5/L10 条目与 D-006）。
+ * （L2/L3/L4/L5/L10 条目与 D-006）。
  */
 import { describe, expect, it } from "vitest";
 import { normalizeRatio, pruneRatios, ratioResolver, shouldAdoptRatio } from "./canvasMediaRatio";

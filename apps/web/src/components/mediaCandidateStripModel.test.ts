@@ -17,8 +17,8 @@ import {
 } from "./mediaCandidateStripModel";
 
 /**
- * 候选条的分区与渲染门（原分支表见 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 行 6～8，
- * 行 6～8 已被 docs/designs/2026-10-09-生成失败详情收敛到任务中心.md 修订）。
+ * 候选条的分区与渲染门（原分支表 行 6～8，
+ * 行 6～8 已被 修订）。
  *
  * 源码 tripwire：`partitionCandidates` 与 `shouldRenderCandidateStrip` 是纯函数，直接调用即可
  * 覆盖；「组件只从 visible 集合渲染、保留回填与选中入口」只存在于 `MediaCandidateStrip.tsx`
@@ -27,7 +27,7 @@ import {
  * `visible.map` 恰好两处（主网格 + 音频分支）、失败候选不得回到格子、
  * 生成失败详情（失败摘要行、失败重试、原因映射）不得回到候选条——失败原因只在任务中心呈现；
  * 选择/回填/选中文案键仍在。
- * 来源：docs/designs/2026-10-09-生成失败详情收敛到任务中心.md（D-002）。
+ * （D-002）。
  * 对被扫描文件的要求：`MediaCandidateStrip.tsx` 的注释不得改变上述调用形态。
  */
 

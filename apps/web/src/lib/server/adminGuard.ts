@@ -26,7 +26,7 @@ export type SystemAdminAuthorization =
  * （否则 403）。
  *
  * 三条都是必要条件：`mal_admin_preview` cookie 由管理员主动开启，管理接口在预览态一律拒绝，
- * 不只是前端隐藏入口；本地/试用发行没有服务端可信边界，所以永不承认管理员。
+ * 不只是前端隐藏入口；本地发行没有服务端可信边界，所以永不承认管理员。
  * `preview` 由调用方从 cookie 读出后传入，本函数只做判定，不读请求上下文。
  */
 export function authorizeSystemAdmin(
@@ -63,7 +63,7 @@ export async function requireSystemAdmin(): Promise<SystemAdminAuthorization> {
 
 /**
  * 判定 ComfyUI workflow 文件的管理权限（仅 `app/api/comfy-files/*` 使用）：服务器发行沿用
- * `authorizeSystemAdmin`；本地 / 试用发行没有管理员概念，任意已登录用户都可管理。
+ * `authorizeSystemAdmin`；本地发行没有管理员概念，任意已登录用户都可管理。
  *
  * 这是产品决策的窄放宽（D-110）：本地与服务器的 ComfyUI 能力重复，本地需要自行导入工作流。
  * 不改 `authorizeSystemAdmin` 的语义，其它管理路由在本地发行依旧一律 403；预览 cookie 在本地发行无意义，忽略。
@@ -86,7 +86,7 @@ export async function requireComfyWorkflowManager(): Promise<SystemAdminAuthoriz
 
 /**
  * 判定出站网络设置（代理）的管理权限（仅 `app/api/settings/network/*` 使用）：服务器多用户部署沿用
- * `authorizeSystemAdmin`；本地 / 试用发行里已登录用户就是设备主人，任意已登录用户都可读写与测试。
+ * `authorizeSystemAdmin`；本地发行里已登录用户就是设备主人，任意已登录用户都可读写与测试。
  *
  * 这是产品决策的窄放宽（出站网络代理设计 U-901）：本地发行没有管理员概念，代理却是本机用户最常需要的设置。
  * 不改 `authorizeSystemAdmin` 的语义，其它管理路由在本地发行依旧一律 403；预览态在本地发行无意义，忽略。

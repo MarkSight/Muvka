@@ -7,7 +7,7 @@
  * 隔离：只看当前用户那一层（个人连接优先，系统连接兜底），他人的连接不会反映到指示灯上。
  * 降级：本机服务发真实 HTTP 探测，结果进共享健康缓存；远端 provider 不消耗额度，在真实调用证明
  * 之前按有无 key 归 `unknown`（琥珀色的「未验证」）。
- * @see docs/designs/2026-08-20-用户绑定LLM连接隔离.md（默认绑定保持全局单层、凭证按 owner 分层）
+ * （默认绑定保持全局单层、凭证按 owner 分层）
  */
 
 import { currentUserId } from "@/lib/server/auth";
@@ -63,7 +63,7 @@ export async function GET(req: Request) {
   const result: Record<string, ConnectionStatus | null> = {};
 
   for (const kind of kinds) {
-    // 默认绑定是全局的，不随项目变（2026-08-20 范围收缩；见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md）：
+    // 默认绑定是全局的，不随项目变：
     // 没有项目可传的调用方（创作首页）也要拿到真正的默认值，而不是随便挑一个。
     const modelRef = projectId
       ? defaultModelRefForKind(db, projectId, kind)

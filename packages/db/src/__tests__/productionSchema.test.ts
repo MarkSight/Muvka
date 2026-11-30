@@ -9,7 +9,7 @@
  *
  * 为何用真库 insert 断言而不是读源码文本：唯一约束是否真的生效只有 SQLite 说了算，
  * 读 `schema.ts` 只能看到声明，看不出迁移目录有没有把它建出来。
- * 来源：D-025；docs/designs/2026-09-11-原生音画节点制作重塑.md。
+ * 来源：D-025。
  */
 import { join } from "node:path";
 import {

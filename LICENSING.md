@@ -16,7 +16,7 @@ short set of additional terms that, among other things, lower the small-business
 | A student, teacher, school or research institution | Yes | Teaching, learning and academic research |
 | A registered non-profit | Yes | For its non-commercial mission |
 | A company, studio or freelancer with **no more than 8 people** (employees + contractors, including affiliated organizations) **and no more than 100,000 USD revenue** in the prior tax year | Yes | Commercial use included |
-| Any organization, evaluating Muvka | Yes, for 30 days | Whatever the size |
+| Any organization, evaluating Muvka | Yes, for up to 30 consecutive days per organization | Whatever the size |
 | A company or studio above either limit | **Commercial license required** | See below |
 
 Both conditions of the small-business rule must hold: a company with 5 people and 500,000 USD of revenue is
@@ -80,7 +80,7 @@ Muvka 是**源码公开**软件：可以阅读、构建、运行和修改源码�
 | 学生、教师、学校与研究机构 | 免费 | 教学、学习与学术研究 |
 | 注册的非营利组织 | 免费 | 用于其非商业使命 |
 | 公司、工作室或自由职业者：员工与外包合计**不超过 8 人**（含关联组织）**且**上一税年收入**不超过 10 万美元** | 免费 | 含商业使用 |
-| 任意组织的评估试用 | 30 天内免费 | 不论规模 |
+| 任意组织的评估试用 | 每个组织连续 30 天内免费 | 不论规模 |
 | 任一指标超过上限的公司或工作室 | **需要商业授权** | 见下 |
 
 两个条件必须同时满足才算小企业：5 人但年收入 50 万美元的公司、12 人但年收入 5 万美元的公司都已超过阈值。人数与收入按"你的公司"口径合并计算，包含同一控制下的关联公司；

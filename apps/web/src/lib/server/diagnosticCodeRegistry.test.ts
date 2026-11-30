@@ -154,7 +154,7 @@ interface UnmappedExemption {
 
 /**
  * 允许不登记白话的码。只允许「码不进用户界面」这一种理由，且必须给出可核对的证据位置；
- * 「以后再登记」不是理由——真要以后再登记，得先在 `docs/designs/_map.md` 债务台账立行。
+ * 「以后再登记」不是理由——真要以后再登记，得先在 债务台账立行。
  */
 const UNMAPPED_ALLOWLIST: readonly UnmappedExemption[] = [
   {

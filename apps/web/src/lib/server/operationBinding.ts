@@ -7,7 +7,7 @@
  * 边界：只管部署绑定，不解析凭证、不解析默认模型。默认模型走 `defaultModels.ts` 那套入口
  * （全局 binding → 首个可用 provider），两套入口的层级不要互相借用。
  *
- * @see docs/designs/2026-09-07-模型工作流节点架构设计.md §D-003
+ * §D-003
  */
 
 import type { ProductionResult } from "@muvka/shared/creativePlan";

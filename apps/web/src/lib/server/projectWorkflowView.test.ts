@@ -11,7 +11,7 @@
  * 守护的契约：对象实例按 `relatedObject.kind` 聚合、节点按 `workflowNodeId` 分组并统计状态分布；
  * `unboundTasks` 只收 objectGraph 内、但 `workflowNodeId` 缺失或指向不存在节点的任务；未知
  * `projectType` 回落 `comic_drama`。
- * 来源：`docs/fixlog/20260708-最近三天提交测试覆盖审查与补全.md`（原测试全是字符串存在性检查，
+ * （原测试全是字符串存在性检查，
  * 核心分支无运行时覆盖；修复后保留 2 条字符串契约加 7 条运行时用例）。
  */
 

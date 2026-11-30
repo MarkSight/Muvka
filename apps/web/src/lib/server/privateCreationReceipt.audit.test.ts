@@ -201,7 +201,6 @@ describe("私人生成验收补证 TU01", () => {
     }
   });
 
-  // docs/fixlog/2026-10-20-queue-without-timeout.md
   it("regression: 私人视频排队超过预算仍交付，沿用原回执且不重提（2026-10-20）", async () => {
     const f = fixture("hailuo-minimax", "https://private-vendor.test");
     let clock = 1_700_000_000_000;

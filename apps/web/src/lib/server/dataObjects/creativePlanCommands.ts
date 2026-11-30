@@ -3,7 +3,7 @@
  *
  * 计划存在既有 `clip_plan` 脚本工作区的 `structured` JSON 里，外面套一层严格的
  * format/schema 信封；历史修订走工作区常规保存路径进入 `version_snapshots`。
- * 设计来源：`docs/backlogs/2026-09-06-unified-creation/contracts.md`（CP）。
+ * （CP）。
  * 幂等与并发：命令用 `requestId` + bodyHash 判重，用工作区版本做 CAS；没有任何读路径会改状态。
  * 事务：保存走 `documentCommands.saveScriptWorkspace`，更新工作区行与写版本快照在同一个事务里，
  * 不会出现「快照写了、工作区没改」的半成品（首次建工作区行时还没有快照可写）。

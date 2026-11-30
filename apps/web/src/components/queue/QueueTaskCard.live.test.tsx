@@ -39,7 +39,7 @@ const task = (overrides: Partial<QueueTask> = {}): QueueTask => ({
 });
 afterEach(cleanup);
 
-// 对应 docs/fixlog/2026-10-11-skeleton-planning-context.md；只替代hook入口，组件及字典真实执行。
+// 只替代hook入口，组件及字典真实执行。
 describe("regression: 续生成任务仍显示第0章旧正文（2026-10-11）", () => {
   it.each(["en", "zh", "ja"] as Locale[])("%s显示保存进度、重试原因和当前预览", (locale) => {
     state.locale = locale;

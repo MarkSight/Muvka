@@ -1,5 +1,5 @@
 /**
- * 删除一个 ComfyUI workflow 文件的入口，管理员可用；本地 / 试用发行任意已登录用户可用（与 `../route.ts` 同口径）。
+ * 删除一个 ComfyUI workflow 文件的入口，管理员可用；本地发行任意已登录用户可用（与 `../route.ts` 同口径）。
  *
  * 数据通道：管理页 → 本模块 → `systemConfigCommands.deleteComfyWorkflowFile`（硬删 `comfyApiFiles` 行）。
  * 隔离（D-024）：`comfyApiFiles` 没有 userId，是系统级表；管理接口只触达系统行，没有管理员改他人

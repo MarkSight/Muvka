@@ -7,7 +7,7 @@ import type { TaskSubmissionFailure } from "@/lib/client/taskSubmission";
  * 守护的契约：分集 id 只取自失败项 `details.episodeId`；只在确有 `continuity_confirmation_required`
  * 且用户确认时才重提，且只重提一次；失败项没有 `episodeId`（项目级资产生成的常态）也照常弹框重提，
  * 只是不写确认记忆。
- * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md（资产生成入口原先没有确认流程，
+ * （资产生成入口原先没有确认流程，
  * 只会把 409 的码显示成一句错误文案，生成永远发不出去）。
  */
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
@@ -161,7 +161,6 @@ describe("acknowledgeEpisodeContinuity", () => {
   });
 });
 
-// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
 describe("regression: 弹框说明具体警告（2026-10-20）", () => {
   it.each(["en", "zh", "ja"] as const)(
     "%s 显示全部本地化原因及资产名，不暴露机器码",

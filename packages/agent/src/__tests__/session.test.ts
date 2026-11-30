@@ -13,9 +13,9 @@
  *      其提示词不进主历史，只把结果作为工具结果回传；
  *   5. 超时按空闲窗口计（`llmTimeoutMs` 硬上限 + `llmIdleTimeoutMs` 空闲窗口），流式有增量就不算卡住；
  *      中止信号要立刻释放挂起的 provider 调用。
- * 原始失败来源：`docs/fixlog/20260622-agent空转死循环与预算硬失败.md`（轮次上限优雅收尾）、
- * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`（停滞打断的注入生命周期）、
- * `docs/fixlog/20260904-游戏宣传远端流式空闲超时.md`（30 秒默认空闲窗口与可配置窗口）。
+ * 原始失败（轮次上限优雅收尾）、
+ * （停滞打断的注入生命周期）、
+ * （30 秒默认空闲窗口与可配置窗口）。
  */
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -3686,7 +3686,7 @@ describe("AgentSession", () => {
     }
   });
 
-  // 对应 docs/fixlog/2026-10-07-story-stream-idle.md；工具循环真实执行，只有模型传输与时钟替代。
+  // 工具循环真实执行，只有模型传输与时钟替代。
   it.each(["slow_tool", "queued_next_call"])(
     "regression: 故事骨架跨轮等待 %s 被上一轮空闲计时中止（2026-10-07）",
     async (branch) => {
@@ -4614,7 +4614,6 @@ describe("regression: 停滞催促后继续，不抛 stalled（2026-10-10-生成
 });
 
 describe("regression: 当前智能体跨页面委托服务端改提示词并出图（2026-10-20）", () => {
-  // 复盘：docs/fixlog/2026-10-20-agent-server-prompt-delegation.md。
   it.each([false, true])("小说页续问不中断服务委托，scenario=%s", async (withScenario) => {
     const calls: string[] = [];
     const state = fakeState();

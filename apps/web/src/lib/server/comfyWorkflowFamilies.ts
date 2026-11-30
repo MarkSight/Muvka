@@ -1,7 +1,6 @@
 /**
  * ComfyUI 工作流行 → 生成模型族标注：把内容寻址的工作流 id 归入产品意义上的「模型族」，
- * 供 `/api/comfy-files` 行级标注与资产清单工具条的族折叠消费（2026-10-09 族选档，
- * docs/designs/2026-10-09-资产清单图片模型选择.md D-006）。
+ * 供 `/api/comfy-files` 行级标注与资产清单工具条的族折叠消费
  *
  * 边界：判定源是 `COMFYUI_LOCAL_WORKFLOW_IDS` 的钉住 id（与 `productionProfiles.ts` 同源），
  * 不解析工作流 JSON、不做能力断言；未登记 id 的个人自定义工作流返回 null，由调用方按

@@ -8,8 +8,8 @@
  * 守护的契约：状态列只有一个写者（worker 只执行、不写状态）；serial key 相同的任务不得并行；
  * 失主的 running 行只在心跳超期后回收，进程重启本身不是依据；注册了未实现 worker 的类型
  * 不得占住并发额度。
- * 回归来源：非法任务类型 docs/fixlog/20260623-agent生成任务类型错误.md；
- * 租约回收 docs/fixlog/2026-09-21-eight-fixes.md（F7）。
+ * 回归来源：非法任务类型 ；
+ * 租约回收 （F7）。
  */
 import { join } from "node:path";
 import { createDb, eq, runMigrations, tasks } from "@muvka/db";
@@ -142,7 +142,6 @@ describe("TaskCenter", () => {
     expect(retried?.state).toBe("pending");
   });
 
-  // 回归：docs/fixlog/2026-10-05-task-failure-reason-residue.md
   // 自动重试成功后，成功分支曾不清上次失败写下的 failureReason，
   // 前端按「failureReason 非空就渲染失败详情」在「已完成」卡片下显示「任务失败」。
   it("regression: 自动重试成功后清掉上次失败留下的 failureReason（2026-10-05-task-failure-reason-residue）", async () => {
@@ -474,7 +473,7 @@ describe("TaskCenter", () => {
     expect(center.get(otherProject.id)?.state).toBe("pending");
   });
 
-  // 回归前置：docs/fixlog/2026-09-21-eight-fixes.md（F7：短期重启漏过租约回收）
+  // （F7：短期重启漏过租约回收）
   it("regression: purge 提交删行后按项目中止内存 worker（2026-09-30-audit-purge）", async () => {
     const db = makeDb();
     const center = new TaskCenter(db);
@@ -1293,7 +1292,6 @@ describe("TaskCenter — provider-pool scheduler", () => {
   });
 });
 
-// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
 describe("regression: 图片派发事实不被旧任务快照覆盖且不破坏活动去重（2026-10-16-漫剧全流程故障修复）", () => {
   it("同一旧任务快照先后写入两个诊断键时均保留", () => {
     const db = makeDb();

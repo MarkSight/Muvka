@@ -11,7 +11,6 @@
  *   结算共用同一份快照，异步改配置不会把费用记到另一个 provider 上。
  * 不变量：禁止隐藏层——每一层默认都必须是用户可见、可主动改写、可清除的显式选择（项目覆盖在
  *   智能体面板回显，个人默认在设置页回显）；覆盖行指向的连接失效时硬失败，不静默回退。
- *   见 docs/fixlog/2026-10-07-项目级模型覆盖.md 与 docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
  */
 import {
   type AgentProviderOptions,
@@ -183,7 +182,7 @@ export function resolveTextModelCandidate(
 
 /**
  * 按项目解析要用的文本模型与凭证。凭证层按项目 owner 取：个人连接优先，回退系统共享连接
- * （见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md）；模型名匹配到哪个 provider 就用哪个，
+ * 模型名匹配到哪个 provider 就用哪个，
  * 没给模型名时取第一个已启用 provider 的首个文本模型。
  *
  * 解析不出来会抛错而不是回退到别的 provider：用户显式默认的连接失效时抛 `connection_unavailable`，

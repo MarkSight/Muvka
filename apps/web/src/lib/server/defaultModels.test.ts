@@ -3,7 +3,6 @@
  *
  * 回归守卫：
  *   1. 项目级模型层曾遮蔽全局默认，切换模型服务不生效、会话中途换 provider，
- *      见 docs/fixlog/20260622-模型解析折叠为单一全局默认.md；
  *   2. 2026-06-22 图片/视频解析返回 null，生成 route 以 409 `model_not_configured` 卡死发送。
  */
 import { join } from "node:path";
@@ -192,7 +191,7 @@ describe("defaultModelRefForKind — single global source of truth", () => {
   it("resolves the text model from the global binding when there is no project override", () => {
     // 回归：20260622 折叠掉的是隐藏项目层（设置页暗中遗留、静默压过全局绑定）。
     // 现在的项目覆盖是显式的（智能体面板选择、可清除），只在覆盖行真的存在时生效——
-    // 没有覆盖行时必须回到全局链，见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
+    // 没有覆盖行时必须回到全局链。
     const db = makeDb();
     db.insert(users).values({ id: "usr_1", name: "t", passwordHash: "x", createdAt: 0 }).run();
     db.insert(projects)

@@ -212,7 +212,6 @@ function renderMultiReference(raw: VideoPromptInput): VideoPromptRenderResult {
  * 首帧格式：关键帧图承载全部外观，提示词只描述运动与声音。缺首帧直接抛错——
  * 调用方必须在入队前做首帧预检（见 `promptGeneration` 的 `video_track_first_frame_missing`）。
  * History: 2026-07-02 视频轨道提示词入队缺少首帧预检 → 18 条批量任务到 worker 里才失败；
- * 见 `docs/fixlog/20260702-视频轨道提示词入队预检缺失.md`。
  */
 function renderFirstFrame(raw: VideoPromptInput): VideoPromptRenderResult {
   const input = cleanInput(raw);
@@ -494,13 +493,13 @@ export function renderLtxParagraph(raw: VideoPromptInput): VideoPromptRenderResu
 
 // MiniMax H3 官方提示词结构（Full-Reference / Ref2VA 模式）。来源：MiniMax-AI/MiniMax-H3
 // 的 `.claude/skills/h3-prompt-writing/references/ref-en.txt` 与 `base-en.txt`
-// （2026-09-03/04 取回，已镜像到 docs/designs/2026-09-03-minimax-h3提示词适配.md）。六个分节顺序固定：主体定义 subject_definitions、摘要 summary、
+// 六个分节顺序固定：主体定义 subject_definitions、摘要 summary、
 // 保留分析 retention_analysis、细节描述 detailed_description、整体声景 overall_soundscape、
 // 非叙事配乐 non_diegetic_music。
 // H3 没有负向提示概念——官方文档明确说「同一条提示词里既要求又禁止 BGM」是错误用法，
 // 所以这个渲染器永远不发负向/禁止段，`negativePrompt` 保持 undefined（契约测试断言）。
 /**
- * H3 单条提示词的字符上限，官方模型硬上限（见 `docs/designs/2026-09-03-minimax-h3提示词适配.md`
+ * H3 单条提示词的字符上限，官方模型硬上限
  * 的命名常量表）。超出时按参考图数量逐张降级，见 {@link renderMinimaxH3}。
  */
 const H3_MAX_PROMPT_CHARS = 7000;

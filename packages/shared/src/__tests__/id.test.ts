@@ -6,7 +6,6 @@
  * 直接失败），运行时测不出来——只能读源码断言没有 `node:` 前缀的 import。
  * 守护的契约：`newId` 输出 `前缀_` + 20 位十六进制且 50 次调用不重复；`now()` 是毫秒
  * 时间戳且落在调用前后两次 `Date.now()` 之间；`id.ts` 不得 import 任何 `node:` 模块。
- * 来源：docs/fixlog/20260707-windows-build-node-crypto-client-bundle.md。
  * 对被扫描文件的要求：`packages/shared/src/id.ts` 的 import 不得出现 `node:` 前缀，
  * 随机数只能走 Web Crypto。
  */

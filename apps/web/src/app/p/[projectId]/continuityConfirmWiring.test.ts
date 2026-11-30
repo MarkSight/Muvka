@@ -9,8 +9,6 @@
  * `errContinuityRequiresConfirmation`——后者同时是失败陈述，用作弹框提问读起来不像在问用户。
  * 行为细节由 `lib/client/continuityConfirm.test.ts` 与
  * `production/productionAssetsGenerate.test.tsx` 覆盖。
- * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md；
- * 正文分离：docs/fixlog/2026-10-09-连贯性确认框正文与错误条文案分离.md。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

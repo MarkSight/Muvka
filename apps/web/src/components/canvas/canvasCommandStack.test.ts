@@ -2,7 +2,6 @@
  * 画布历史栈的回归守卫：克隆函数不得以方法形式调用，否则真实浏览器里抛 `TypeError: Illegal invocation`。
  *
  * 原始失败（2026-08-31）：画布挂载时 `history.reset(...)` 触发该错误，瀑布与关系图两个视图整棵子树崩溃成
- * 空白页；见 `docs/fixlog/20260831-画布页浏览器崩溃structuredClone接收者.md`。
  * 为什么必须造假克隆：默认克隆是全局 `structuredClone`，它是 WebIDL 操作，拒绝除全局对象以外的任何接收者；
  * Node 实现不做这层检查，所以旧单测全绿而浏览器崩。`browserLikeClone` 复刻浏览器的接收者检查，不要换成直接
  * 调用 `structuredClone`。

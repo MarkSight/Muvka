@@ -35,7 +35,6 @@ assert_file "$ROOT_DIR/muvka.cmd"
 assert_executable "$ROOT_DIR/scripts/muvka.mjs"
 
 # regression: launcher imports before --help dispatch (2026-09-23)
-# Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
 "$ROOT_DIR/scripts/muvka.mjs" --help | grep -Fq "Usage:" ||
   fail "scripts/muvka.mjs --help does not print usage"
 "$ROOT_DIR/scripts/muvka.mjs" --menu-text | grep -Fq "提交当前工作到 main" ||

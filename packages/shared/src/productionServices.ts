@@ -25,7 +25,7 @@ import type { QualityEvidenceSchema, RepairProposalSchema } from "./productionQu
 import type { BudgetViewSchema } from "./productionRun.js";
 
 /**
- * PORTS — E 的 worker 消费的服务边界，见 `docs/backlogs/2026-09-06-unified-creation/contracts.md` §PORTS。
+ * PORTS — E 的 worker 消费的服务边界， §PORTS。
  * A 定义输入输出；每个端口由 C/D/F/B/G/H 中一个模块负责，只有 E 最终装配这些端口。
  *
  * 端口集合是封闭的，不是插件注册表。未接线端口调用时会抛错，避免 E-06 把桩误当成可运行路径。
@@ -303,7 +303,7 @@ export interface QualityRequirement {
 
 /**
  * 一个场景的专业语义。实现必须是纯逻辑，不访问队列、不批准费用、不写计划也不联网；
- * 见 `docs/backlogs/2026-09-06-unified-creation/contracts.md` §ScenarioProductionModule。
+ * §ScenarioProductionModule。
  * J/K/L 实现场景模块，D 负责注册。
  */
 export interface ScenarioProductionModule {

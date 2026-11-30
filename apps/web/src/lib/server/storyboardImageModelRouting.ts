@@ -50,7 +50,7 @@ function tierModelRef(tier: (typeof STUDIO_TIERS)[number]): string {
 
 /**
  * 工具条「模型族」选项产出的裸族 ref（不带档位与工作流 id）。族不是具体档：路由按用途档位梯
- * 落到具体档后才冻结任务（2026-10-09 族选档，docs/designs/2026-10-09-资产清单图片模型选择.md D-005）。
+ * 落到具体档后才冻结任务。
  */
 const STUDIO_IMAGE_FAMILY_MODEL = "comfyui-studio-image";
 

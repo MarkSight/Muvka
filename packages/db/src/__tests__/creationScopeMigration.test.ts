@@ -5,7 +5,6 @@
  * 只在当前 schema 上插数据测不出这条路径。fixture 会按 `packages/db/drizzle/meta/_journal.json`
  * 里 `idx <= 9` 的条目拼出一个上一版的迁移目录，让 SQLite 从旧形状升上来，并断言旧列一个不少
  * （drizzle 目录是冻结文件，这里只读不写）。
- * 守护的契约（设计 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-022）：
  *   1. 新库零回填债：`creation_scopes` 为空，回填报告各项计数为 0，不凭空造 private 作用域。
  *   2. 旧库升级：每个项目建一条 `project` 作用域（id 形如 `scs-proj-<projectId>`），并给
  *      tasks/media_candidates 投影 `scope_id`；旧列全部保留。

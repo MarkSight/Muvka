@@ -12,7 +12,7 @@
  * 边界：`ScenarioConfig` → 可渲染 `Scenario` 的合成在 registry 的 `composeScenario`，本模块只管
  * DB 覆盖、继承解析与保存校验。
  *
- * @see docs/designs/2026-07-03-模块化场景配置体系.md（D3～D6、D9）
+ * （D3～D6、D9）
  */
 import {
   BUILTIN_SCENARIOS,
@@ -117,7 +117,7 @@ export function listScenarioSummaries(db: MuvkaDb): ScenarioSummary[] {
  * 解析既有项目渲染用的场景；`projectType` 为空或未知值都回退 `comic_drama`。
  *
  * 这里刻意不看 `published`：放出开关只作用于创建入口，下架场景不得让已经在用它的项目瘫痪
- * （@see docs/designs/2026-07-03-模块化场景配置体系.md（A7））。解析结果保证有 stage，
+ * （（A7））。解析结果保证有 stage，
  * 见文件头的不变量。
  */
 export function resolveProjectScenario(

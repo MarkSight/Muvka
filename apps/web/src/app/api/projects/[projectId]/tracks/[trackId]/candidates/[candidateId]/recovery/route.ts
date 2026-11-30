@@ -8,7 +8,6 @@
  * 输出：200 `{ candidate }`；错误：404 `not_found` / `candidate_not_found`；400 `invalid_input`；
  * 409 `recovery_action_not_allowed`。
  * 副作用：写 `video_candidates`，并经 `publishProjectChanges` 推送轨道变更；不调用结算。
- * @see docs/designs/2026-11-05-画布与项目归档.md D-1116
  */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";

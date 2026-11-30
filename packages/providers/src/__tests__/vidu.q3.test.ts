@@ -6,7 +6,7 @@
  * 沿用旧的 text 推断；`seed`、`audio`/`audio_type`、`off_peak` 只在显式设置时出现；
  * 帧与参考图互斥、空参考集在编译前就被拒。
  * fixture 里的 URL、`requestKey` 与 prompt 都是固定字面量，无随机数与时钟依赖。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-019 Vidu Q3 合同）
+ * （D-019 Vidu Q3 合同）
  */
 import { describe, expect, it } from "vitest";
 import { VIDU_Q3_TURBO_MODEL } from "../productionProfiles.js";

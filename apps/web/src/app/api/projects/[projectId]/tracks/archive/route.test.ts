@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * 轨道归档（整集下载 ZIP）的端到端测试：真实 SQLite、磁盘上的真实文件、真实 route，
  * 打出来的字节再交给系统 `unzip` 校验。只打桩鉴权守卫，因为它需要本夹具给不了的请求作用域。
  *
- * 用例名里的「row 11～16」对应 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 第 5 节
+ * 用例名里的「row 11～16」 第 5 节
  * 分支表的行号（设计来源 D-011）。
  * fixture 在 `beforeAll` 铺一次：两条本地有成片的轨、一条只失败过、一条指向远端 URL、一条指向已删除
  * 的文件——目的是一次覆盖「打包哪些、跳过哪些」。`X-Archive-Entry-Count` 与 `X-Archive-Skipped`

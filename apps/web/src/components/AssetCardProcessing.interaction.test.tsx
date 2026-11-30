@@ -50,7 +50,6 @@ async function edit() {
 const submit = () =>
   fireEvent.click(screen.getAllByRole("button", { name: t().regenerate }).at(-1) as HTMLElement);
 
-// 复盘：docs/fixlog/2026-10-20-人物主卡提示词提交失败无反馈.md。
 describe("regression: 人物主卡修改提示词后生成无反应（2026-10-20）", () => {
   beforeEach(() => {
     harness.locale = "zh";

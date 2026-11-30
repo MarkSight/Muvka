@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * `/api/comfy-files` 的授权契约（D-110）：
- * 服务器发行仅管理员；本地 / 试用发行任意已登录用户；未登录一律 401。
+ * 服务器发行仅管理员；本地发行任意已登录用户；未登录一律 401。
  *
  * 真实 SQLite（`:memory:`）+ 真实路由；只打桩会话（`currentUser`）、`next/headers` 的 cookie
  * 与后台适配（适配本身由 `comfyAdapt` 自己的测试覆盖）。
@@ -65,14 +65,11 @@ describe("server edition", () => {
   });
 });
 
-describe("local and trial editions", () => {
-  it.each([
-    ["NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local"],
-    ["NEXT_PUBLIC_MUVKA_EDITION", "trial"],
-  ])("any signed-in user can list and import (%s)", async (key, value) => {
-    vi.stubEnv(key, value);
+describe("local edition", () => {
+  it("any signed-in user can list and import", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MUVKA_DEPLOYMENT", "local");
     mocks.currentUser.mockResolvedValue(ordinary);
-    const created = await POST(post({ ...workflow, name: `flow-${value}` }));
+    const created = await POST(post({ ...workflow, name: "flow-local" }));
     expect(created.status).toBe(200);
     const { file } = (await created.json()) as { file: { id: string } };
     const listed = await GET();

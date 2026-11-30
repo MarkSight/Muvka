@@ -12,7 +12,7 @@
  *
  * 边界：纯计算，不起任务、不写计划。与 `gamePromoVariantsModule` 组合后由
  * `productionScenarioRegistry` 注册到 `game_promo` 场景。
- * 来源：K-01，`docs/backlogs/2026-09-06-unified-creation/K-backlog.md`。
+ * 来源：K-01。
  */
 import {
   type CreativePlan,

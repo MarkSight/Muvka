@@ -8,7 +8,7 @@
  *   1. 用量通过显式 membership 行挂接，版本行内部不记「属于哪个项目」，同一版本可被多个项目同时看到；
  *   2. 提交的幂等键是 `(scope, version)` 唯一对，重放返回 `reused: true` 与同一个 `membershipId`；
  *   3. 目标项目与版本都先过归属/可见性校验，他人的、已删的与不存在的统一 404，越权探测拿不到区别。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（C-008）
+ * （C-008）
  */
 
 import { currentUserId } from "@/lib/server/auth";

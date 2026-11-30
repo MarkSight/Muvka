@@ -168,7 +168,7 @@ describe("regression: Agent 决策只使用认证用户身份（2026-09-30）", 
   });
 });
 
-// 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-B2-002/F-E2-001）。
+// 事故与验收：（F-B2-002/F-E2-001）。
 describe("regression: 生产控制必须绑定当前项目（2026-09-30）", () => {
   it.each(["pause", "resume", "cancel"] as const)(
     "owner 缺失范围拒绝 %s 且没有事件/更新",

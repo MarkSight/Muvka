@@ -222,7 +222,7 @@ describe("Agent 归档集中行为契约", () => {
     }
   });
 
-  // 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-E2-003）。
+  // 事故与验收：（F-E2-003）。
   it("regression: 超过1MiB中文原文压缩后仍可分片回查（2026-09-30）", async () => {
     const { db } = makeDb();
     const projectId = "prj_archive_large_audit";

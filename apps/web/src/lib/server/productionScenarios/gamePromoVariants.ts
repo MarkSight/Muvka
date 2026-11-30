@@ -8,7 +8,7 @@
  * `planRequirements`（变体分组继承主片锚点、批大小提示）、`qualityRequirements`（六条需求）。
  *
  * 边界：纯计算，不起任务、不写计划；单独可调用，注册表里与 `gamePromoModule` 组合。
- * 来源：K-03，`docs/backlogs/2026-09-06-unified-creation/K-backlog.md`。
+ * 来源：K-03。
  */
 import {
   type CreativePlan,

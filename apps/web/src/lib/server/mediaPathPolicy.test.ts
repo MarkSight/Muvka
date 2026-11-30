@@ -101,7 +101,6 @@ describe("旧媒体入口的真实授权", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  // 复盘：docs/fixlog/2026-09-30-audit-auth-media-access.md
   it("regression: 已知外部私有版本路径不能读取字节或命中缓存（2026-09-30）", async () => {
     for (const headers of [
       new Headers(),

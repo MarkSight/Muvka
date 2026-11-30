@@ -93,7 +93,6 @@ describe("shared continuity generation consumers", () => {
   });
 });
 
-// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
 describe("regression: 无分集资产确认后不再反复弹框（2026-10-20）", () => {
   it("明确确认保存到数据库，下次调用无需再次确认且明细点名缺少身份规范", () => {
     const db = fixture();
@@ -240,7 +239,6 @@ describe("regression: 确认记忆只接受相同问题（2026-10-20）", () => 
   });
 });
 
-// 回归：docs/fixlog/2026-10-20-连贯性警告明细与重复确认.md。
 it("regression: 旧图被更换及读模型不可用时不复用旧确认（2026-10-20）", () => {
   const db = fixture();
   const common = {

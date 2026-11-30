@@ -9,7 +9,7 @@
  * 只有唯一完成片段时才回退、多个未手选片段不猜、没有可用片段的轨道进 skippedTrackIds；路由按项目隔离、
  * 媒体闸门失败即跳过、zip 以附件形式返回。
  *
- * 来源：docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表第 11～16 行；D-013、D-014。
+ * 分支表第 11～16 行；D-013、D-014。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

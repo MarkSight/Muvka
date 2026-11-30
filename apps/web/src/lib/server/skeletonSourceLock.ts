@@ -1,7 +1,7 @@
 import { type DbTransaction, tasks } from "@muvka/db";
 import type { MuvkaDb } from "@muvka/db";
 /**
- * 骨架生成期间的来源锁（设计：docs/designs/2026-10-10-生成任务不停止与来源锁定.md D-004）。
+ * 骨架生成期间的来源锁。
  *
  * 骨架生成的输入 hash 含项目行、章节与章节事件（`skeletonGeneration.sourceIdentity`），生成期间
  * 任一者被修改都会触发 `skeleton_source_changed` / `skeleton_content_changed` 硬失败。产品决策：

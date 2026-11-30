@@ -3,7 +3,7 @@
  *
  * 数据通道：管理界面 → 本模块写 cookie → `requireSystemAdmin` 与 `/auth/me` 读它决定是否按普通用户
  * 处理。回读与判定都在 `adminGuard.ts`，本模块只负责写。
- * 边界：只在服务端可信边界内有效——本地/试用发行没有可信边界，`authorizeSystemAdmin` 一律拒绝。
+ * 边界：只在服务端可信边界内有效——本地发行没有可信边界，`authorizeSystemAdmin` 一律拒绝。
  */
 import { ADMIN_PREVIEW_COOKIE, authorizeSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUser } from "@/lib/server/auth";

@@ -2,9 +2,9 @@
 
 > **状态**：权威视觉规范 v2（2026-10-05 起生效）；v1 于 2026-09-25 生效，2026-10-05 迁入 `docs/design-rules/`
 > **读取时机**：新增或修改任何页面、组件、样式、动效或 UI 文案之前；做圆角分类、点击目标尺寸、双模式交付审查时
-> **章节号与 D 编号是稳定标识**，被代码注释、守卫测试（`designSystemDiscipline.test.ts`、`themeTokens.test.ts`）与 backlog 引用，不重编号。v2 的做法是在原章节内追加子节（§0.1、§3.5、§4.5、§5.9–§5.11）并新增章节（§14–§16），新增规则的编号接续 v1 的最后一号。数值在本文与 `apps/web/src/app/tokens.css` 之间冲突时，以 token 文件为数值真相、以本文为规则真相，并在同一 PR 修正其一。
-> 治理流程（管道 vs 记账、棘轮基线、证据合同、改值路径）见 [design-governance.md](design-governance.md)；本文只写视觉规则本身。
-> 历史：v1 由 `docs/designs/2026-09-25-视觉规范.md` 迁入，该路径保留 2026-09-25 改造的设计记录（必须保留的既有行为、逻辑分支、接口契约、根级验收）。v2 的审核决定点与批复结论见 [2026-10-05 统一 UI 视觉规范（设计记录）](../designs/2026-10-05-统一UI视觉规范.md)。配套：[媒体预览布局契约](../designs/2026-09-22-media-preview-layout-contract.md) · [结果视觉系统](../reference/RESULT_VISUAL_SYSTEM_DESIGN.md) · [创作首页重设计](../designs/20260912-creation-home-vidu-redesign.md)。
+> **章节号与 D 编号是稳定标识**，被代码注释与测试（`designSystemDiscipline.test.ts`、`themeTokens.test.ts`）引用，不重编号。v2 的做法是在原章节内追加子节（§0.1、§3.5、§4.5、§5.9–§5.11）并新增章节（§14–§16），新增规则的编号接续 v1 的最后一号。数值在本文与 `apps/web/src/app/tokens.css` 之间冲突时，以 token 文件为数值真相、以本文为规则真相，并在同一 PR 修正其一。
+> 改值与新增规则的流程见 §13；本文只写视觉规则本身。
+> 历史：v1 于 2026-09-25 生效，v2 于 2026-10-05 迁入本目录。
 > 迁移状态：v2 规则落地到代码的进度见 §16；§16 未标「完成」的项，存量代码不是新代码的先例。
 
 ## 0. 定位与总原则
@@ -14,10 +14,10 @@
 - **D-001 中性看片台**：工作区 chrome 只用中性灰，避免 UI 色偏影响用户对画面色彩的判断。彩色只来自：①媒体内容本身；②§2.4 登记语义色；③§2.6 登记分类色；④§12 登记品牌面。
   - **Dark 严格中性（R=G=B）**。**Light 允许极轻微暖偏**：§2.1/§2.2 的浅色 chrome 值取自参考的暖白色阶，`B−R` 在 `−5…0` 之间（约 0.8%–2%，如 `#f8f8f6`、`#efefec`、`#d7d7d4`）。该幅度不构成可感知的色偏，且 Light 是次要主题（D-002 默认 Dark）；**上限即 −5**，超出须改回中性或先在此登记。
   - 判断依据：`R=G=B` 是 Dark 的硬约束；Light 的暖白是**有意保留**的取值（见 §2.1/§2.2 值表与「决策记录」），本条的宽松化是为消除规则与值表之间的表述冲突，不改变任何已落地的 token 数值。
-- **D-002 Dark 优先、双模式交付**：默认主题 Dark（看片环境）。任何新增/修改 UI 必须同时实现 Dark 与 Light，覆盖所改动的全部状态（默认/hover/pressed/selected/focus/disabled/loading/empty/error/浮层与遮罩）。目检尽力而为，未目检的模式必须在任务记录中如实写明，不得把「用了 token」写成「双模式已验证」。
+- **D-002 Dark 优先、双模式交付**：默认主题 Dark（看片环境）。任何新增/修改 UI 必须同时实现 Dark 与 Light，覆盖所改动的全部状态（默认/hover/pressed/selected/focus/disabled/loading/empty/error/浮层与遮罩）。目检尽力而为，未目检的模式必须在 PR 描述中如实写明，不得把「用了 token」写成「双模式已验证」。
 - **D-003 零阴影 + 零渐变（工作区）**：层次靠背景色阶 + 1px 边框。阴影只允许 §6.3 登记的浮层；渐变只允许 §12 登记的品牌面。
 - **D-004 一面一意图**：每个面板只表达一个主要意图；信息多时渐进披露（折叠、抽屉、检查器），不压缩间距硬塞。
-- 存量不例外：已有页面按 backlog 逐步迁移；迁移前的存量不是新代码的先例。
+- 存量不例外：已有页面按 §16 逐步迁移；迁移前的存量不是新代码的先例。
 
 ### 0.1 设计原则（v2 新增，融合 Refactoring UI）
 
@@ -45,7 +45,7 @@
 
 - 断点只有这四档，唯一数值源是 `apps/web/src/components/home/viewportModel.ts:VIEWPORT_TIERS`，CSS 媒体查询与之逐字对应（768 / 1024 / 1440）；组件不得自行读取 `window.innerWidth` 另算断点。
 - 桌面壳（固定版 Electron 窗口）最小窗口 1024×640；低于 1024 宽时按 tablet 规则 reflow，不出现页面级横向滚动。
-- 平台目标：桌面 Windows 优先 + macOS；移动端 iOS / Android 为规划，规则见 §9 与 [mobile-development.md](../dev-rules/mobile-development.md)。
+- 平台目标：桌面 Windows 优先 + macOS；移动端 iOS / Android 为规划，规则见 §9。
 
 ## 2. 颜色
 
@@ -103,7 +103,7 @@
 
 ### 2.4 登记语义色（Tier-3，主题不可覆盖）
 
-> 2026-10-05 修订（**D-041**，决定点 M）：五态改为降饱和、亮度相近的互联网风格色组（用户反馈「不要大红大绿」）——饱和度约 55–60%、Dark 下亮度约 60%，彼此靠色相区分而不靠刺眼。旧值见 [设计记录 §0.2](../designs/2026-10-05-统一UI视觉规范.md)。信息蓝 `#417CDD` 不变。
+> 2026-10-05 修订（**D-041**）：五态改为降饱和、亮度相近的互联网风格色组（用户反馈「不要大红大绿」）——饱和度约 55–60%、Dark 下亮度约 60%，彼此靠色相区分而不靠刺眼。信息蓝 `#417CDD` 不变。
 
 | 语义 | solid（点/图标/条，两模式同值） | 文字 fg Dark / Light | 软底 Dark / Light | 描边 | 允许用途 |
 | --- | --- | --- | --- | --- | --- |
@@ -119,7 +119,7 @@
 Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`、`-soft`、`-border`。
 
 - **D-006 状态五态统一**：生成对象（资产、分镜、轨道、候选、任务）的状态呈现只有五态：`queued`（中性）/ `running`（橙）/ `awaiting`（青）/ `succeeded`（绿）/ `failed`（红）；`cancelled` 与 `stale` 用中性 `--mal-text-tertiary` + 图标区分。状态点 8px 圆形；状态 chip 为 pill，底用 `-soft`、文字用 `-fg`、左侧 8px 点用 solid。
-- **D-041 状态色降饱和组**（2026-10-05 决定点 M，旧值见 `docs/designs/2026-10-05-统一UI视觉规范.md` §0.2）：上表的 running / awaiting / success / warning / danger solid、fg、destructive 为 v2 目标值，`tokens.css` 同步前以本表为目标、以 §16 记录进度；`themeTokens.test.ts` 的对比度与 ΔL 校验必须仍通过，若某值不达标，按守卫要求微调并把最终值回写本表。状态仍必须配文字或形状，不只靠颜色（§10）。
+- **D-041 状态色降饱和组**（2026-10-05）：上表的 running / awaiting / success / warning / danger solid、fg、destructive 为 v2 目标值，`tokens.css` 同步前以本表为目标、以 §16 记录进度；`themeTokens.test.ts` 的对比度与 ΔL 校验必须仍通过，若某值不达标，按守卫要求微调并把最终值回写本表。状态仍必须配文字或形状，不只靠颜色（§10）。
 - Toast、状态 chip 的本体（底、正文、边框、关闭图标）保持中性，只有状态图标/点着色；错误内联提示例外，使用 `-soft` 底 + `-border` 1px + `-fg` 文字。
 - **D-033 状态色不做层次**：状态色只出现在状态点、chip、图标、进度条、内联错误；不用于标题、行背景（danger 行背景只在确认删除对话框）、按钮（destructive 除外）。
 
@@ -165,7 +165,7 @@ Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`�
 
 ### 3.1 字族（四角色，D-043～D-049）
 
-> 2026-10-05 修订：字体统一与展示字族。完整设计、批复与决定点见 [设计记录](../designs/2026-10-05-字体统一与展示字族.md)；下列条文与其逐条对应，数值与文件清单以 `scripts/fonts/manifest.json` 与 `globals.css` 为准。
+> 2026-10-05 修订：字体统一与展示字族。下列条文与其逐条对应，数值与文件清单以 `scripts/fonts/manifest.json` 与 `globals.css` 为准。
 
 | 角色 | Token | 字族栈 | 用途 |
 | --- | --- | --- | --- |
@@ -181,8 +181,8 @@ Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`�
 - **D-045 一文件一字重**：`@font-face` 一份文件对应一个 `font-weight` 单值，不再用 `300 600` 范围伪加粗。文件：Inter 400 / 500 / 600（另有 400 扩展拉丁补充）、EB Garamond 400 / 500 / 600、Noto Sans SC / JP 400 / 500、思源宋体 400、JetBrains Mono 400；没有真实文件的字重（如 CJK 600）由相邻字重伪加粗，范围声明只允许用于此并必须注释说明。
 - **D-046 字体管线**：`scripts/fonts/manifest.json`（每份输出的来源、授权、`sha256`、子集、`unicodeRange`）+ `scripts/fonts/build-fonts.mjs`（`pnpm fonts:build`）+ 生成的 `apps/web/public/fonts/LICENSES.md`。依赖 Python 3 + `fonttools` + `brotli`（见 `docs/dev-rules/environment-setup.md`）。产物入库，字体构建只在改 manifest 时手动运行，**不进** `pnpm validate`。
 - **D-047 字体守卫**：`typographyStyle.test.ts`（四个 token 存在、栈内每个 `MAL *` 字族有 `@font-face`、`@font-face` 只引 `/fonts/*.woff2` 且带 `font-display: swap`、`font-weight` 单值、`.page-title` / `.empty-state-title` 用 `var(--font-display)`）；`resultVisualSystem.test.ts` 的 `@font-face` 份数由 manifest 驱动；`fontManifest.test.ts`；`designSystemDiscipline.test.ts` 的 `raw-font-family` 规则（基线 0）。见 §13.1。
-- **D-048 控件与残留**：`globals.css` 基线层 `button, input, select, textarea, optgroup { font: inherit; }`，原语类不得写出与 token 不同的字族值；`apps/web/src/lib/client/documentBadge.ts` 的 canvas 文字读取 `--font-ui` 计算值，取不到才回退 `sans-serif`；`apps/web/src/middleware.ts` 试用期结束页的 `system-ui` 登记豁免（§13.3）；Tailwind `font-sans`（映射 `--font-ui`，语义为「等宽块里切回 UI 字族」）保留。
-- **D-049 字体视觉证据**：字体相关改动的验收对登录页、创作首页、项目列表、任一阶段页（PageToolbar 标题 + 空态标题）采集 Dark / Light × en / zh / ja 截图，并在 playwright 里断言 `document.fonts.check` 四项为 true（`500 16px "MAL Inter"`、`400 16px "MAL Noto Sans SC"`、`400 16px "MAL Noto Sans JP"`、`600 20px "MAL EB Garamond"`），记录 `getComputedStyle(h1).fontFamily`。采集方式见设计记录 §7。
+- **D-048 控件与残留**：`globals.css` 基线层 `button, input, select, textarea, optgroup { font: inherit; }`，原语类不得写出与 token 不同的字族值；`apps/web/src/lib/client/documentBadge.ts` 的 canvas 文字读取 `--font-ui` 计算值，取不到才回退 `sans-serif`；Tailwind `font-sans`（映射 `--font-ui`，语义为「等宽块里切回 UI 字族」）保留。
+- **D-049 字体视觉证据**：字体相关改动的验收对登录页、创作首页、项目列表、任一阶段页（PageToolbar 标题 + 空态标题）采集 Dark / Light × en / zh / ja 截图，并在 playwright 里断言 `document.fonts.check` 四项为 true（`500 16px "MAL Inter"`、`400 16px "MAL Noto Sans SC"`、`400 16px "MAL Noto Sans JP"`、`600 20px "MAL EB Garamond"`），记录 `getComputedStyle(h1).fontFamily`。
 
 ### 3.2 字号白名单（D-008）与角色表（D-034）
 
@@ -312,7 +312,7 @@ Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`�
 
 ### 5.1 圆角（D-011）
 
-两步裁决：先查登记形状，再用三档。
+两步判定：先查登记形状，再用三档。
 
 **登记形状（优先）**
 
@@ -647,13 +647,13 @@ toolbar（顶部工具行）
 | — | `adaptive` | 跟随输入 / Match input | 图生视频时由首帧决定 | — | — | — |
 
 - `adaptive` 只在模型能力声明为 adaptive 的模式中出现，且保持现有行为：排在首位（它是图生视频的推荐默认）；其余固定比例按上表排序。
-- 通用分辨率目录排序：`480p` → `720p` → `1080p` → `768P` → `1K` → `1.5K` → `2K` → `4K`。像素表之外的厂商档不推算像素。图片规格面板无投影时用 K 档 `1K/2K/4K`（默认 2K）。视频规格面板与工具条必须遵守下列固定裁决，通用目录排序不授权展示额外视频档位。
+- 通用分辨率目录排序：`480p` → `720p` → `1080p` → `768P` → `1K` → `1.5K` → `2K` → `4K`。像素表之外的厂商档不推算像素。图片规格面板无投影时用 K 档 `1K/2K/4K`（默认 2K）。视频规格面板与工具条必须遵守下列固定规则，通用目录排序不授权展示额外视频档位。
 
-#### VIDEO-RES-001 视频规格三档（用户固定裁决，2026-10-07）
+#### VIDEO-RES-001 视频规格三档（项目已固定的决定，2026-10-07；变更需要维护者批准并同步更新对应测试）
 
-- **[HARD]** 视频生成规格面板只允许依次显示 **480P、720P、1080P** 三个分辨率按钮；工具条使用同一产品档映射。禁止显示或追加 768P、2K、4K、图片 K 档前缀或厂商实现说明。历史异常值不得作为第四个按钮追加；模型不支持的固定档禁用。
+- **固定规则**：视频生成规格面板只允许依次显示 **480P、720P、1080P** 三个分辨率按钮；工具条使用同一产品档映射。禁止显示或追加 768P、2K、4K、图片 K 档前缀或厂商实现说明。历史异常值不得作为第四个按钮追加；模型不支持的固定档禁用。
 - 产品档与原生参数由 `creationComposerModel.ts` 统一映射：480P → 480p；720P → 优先 720p、兼容 768P；1080P → 优先 1080p、兼容 2K。大小写无关，提交保留目录原生值，时长仍按原生值校验。产品档不是对厂商实际像素尺寸的重新标注；不修改能力声明、provider 或历史配方。
-- 门禁调用点：`pnpm validate` → web Vitest → `GenerationComposer.test.tsx` 的 `regression: 视频规格只能显示480P/720P/1080P（2026-10-07）`（en/zh/ja，真实目录、点击、原生提交）与 `regression: 未知视频档不追加且不支持的固定档禁用（2026-10-07）`。不得更新断言以接受未经授权的变更。
+- 门禁调用点：`pnpm validate` → web Vitest → `GenerationComposer.test.tsx` 的 `regression: 视频规格只能显示480P/720P/1080P（2026-10-07）`（en/zh/ja，真实目录、点击、原生提交）与 `regression: 未知视频档不追加且不支持的固定档禁用（2026-10-07）`。未经维护者批准不得更新断言以接受变更。
 - 时长 chip 顺序：`5s` → `10s` → `8s` → `6s` → `4s` → 其他（升序）；实际可选集由模型能力决定。
 - 像素值均为偶数（编码要求）；展示层只读本表，不自行推算生成比例（生成比例 owner 不变：资产用 `assetSheetAspectForType`，视频用项目/轨道比例）。
 
@@ -778,7 +778,7 @@ toolbar（顶部工具行）
 - 输入：字号 16；软键盘弹出时 composer 贴键盘（`visualViewport` 适配），不遮挡发送按钮。
 - 字号：阅读最小 12，控件 14；表格在 mobile 改为卡片列表（每行一卡），不出现横向滚动的宽表（画布与时间线除外，它们在容器内平移）。
 - 手势：抽屉支持左滑关闭；lightbox 支持左右滑切换、下滑关闭；长按等同右键菜单。
-- 原生壳落地时按 [mobile-development.md](../dev-rules/mobile-development.md) §4 另立移动端设计附录，不复制桌面值；本节是 Web mobile 档规则，遵循 D-030（重排而非缩小）。
+- 原生壳落地时另立移动端设计附录，不复制桌面值；本节是 Web mobile 档规则，遵循 D-030（重排而非缩小）。
 
 ## 10. 可访问性
 
@@ -802,7 +802,7 @@ toolbar（顶部工具行）
 
 - 颜色值以空格分隔的 RGB 三元组存储（`20 20 20`），Tailwind 用 `rgb(var(--x) / <alpha-value>)` 消费，保留 `bg-x/20` 透明度修饰能力。
 - Tailwind 语义色名：`surface`、`panel`、`raised`、`hover`、`hover-panel`、`chip`、`line`、`line-strong`、`fg`（primary）、`fg-heading`、`fg-muted`（secondary）、`fg-subtle`（tertiary）、`fg-placeholder`、`fg-disabled`、`cta`、`cta-fg`、`cta-hover`、`accent`、`accent-fg`、`accent-soft`、`status-{running,awaiting,success,warning,danger}`（及 `-fg` / `-soft` / `-border`）、`status-destructive`、`destructive-fg`、`kind-{video,image,audio,text,reference}`、`letterbox`、`media-scrim`（旧名，与 `scrim` 等值，保留）；媒体叠加层语义名（D-007 固定色）：`overlay-fg`、`overlay-muted`、`scrim`、`scrim-strong`、`control-bg`、`control-fg`。
-- **D-039 Tier-2 alias 只读不写**：新代码不得使用 `zinc-*`、`edge`、`white`（媒体叠加层除外）等兼容名，只用上行语义名；存量已在 §16 迁移中退役（守卫规则 `legacy-alias`、`raw-white`，基线为 0）；`tailwind.config.ts` 自 2026-10-05 起不再导出 `zinc-*`、`edge`、`white`，对应 `--color-*` CSS 变量保留在 `globals.css` / `tokens.css` 供存量 CSS 选择器与 `--result-*` 引用，alias 变量本身不删除、不改名（[design-governance.md](design-governance.md) §3）。
+- **D-039 Tier-2 alias 只读不写**：新代码不得使用 `zinc-*`、`edge`、`white`（媒体叠加层除外）等兼容名，只用上行语义名；存量已在 §16 迁移中退役（守卫规则 `legacy-alias`、`raw-white`，基线为 0）；`tailwind.config.ts` 自 2026-10-05 起不再导出 `zinc-*`、`edge`、`white`，对应 `--color-*` CSS 变量保留在 `globals.css` / `tokens.css` 供存量 CSS 选择器与 `--result-*` 引用，alias 变量本身不删除、不改名。
 
 ### 11.2 文件与 owner
 
@@ -820,9 +820,9 @@ toolbar（顶部工具行）
 
 - 主题块写成 `:root, [data-theme="mal-dark"] { … }` 与 `[data-theme="mal-light"] { … }`；保留 `.dark` / `.light` 类作为兼容（Tailwind `darkMode: "class"` 与存量 `.light` 选择器继续生效）。
 - 模式：`system` 跟随 `prefers-color-scheme` 并监听变化；`dark` / `light` 固定。默认仍为 `dark`（D-002），`system` 为新增选项。持久化键 `mal_theme` 取值扩展为 `system | dark | light`，旧值 `dark` / `light` 原样兼容。
-- **[HARD] 偏好入口固定（PREF-001，2026-10-07 产品决策）**：主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）。账户菜单（AccountDock）仅提供用户信息、预览开关、设置和退出，不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单；首页、项目列表、项目工作区和所有角色 / 预览态均适用。
-- 历史设计、旧截图、旧代码以及「恢复功能」「保持既有行为」不得作为恢复快捷入口的依据。只有用户明确要求改变此裁决，才能同步修订本条与对应测试。
-- 验证：`AccountDock.test.tsx` 以 en/zh/ja × 普通用户/管理员/预览态 × Dark/Light 的真实 DOM 断言账户面板没有偏好控件，并验证设置通用仍可操作；`projectHomeSettings.test.ts` 检查本条、AGENTS 入口索引和历史过期声明。两者由 `apps/web/vitest.config.ts` 正式发现，经 `pnpm validate → pnpm test → turbo run test` 执行，失败阻断 `submit-merge`。
+- **偏好入口固定（PREF-001，2026-10-07，项目已固定的决定）**：主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）。账户菜单（AccountDock）仅提供用户信息、预览开关、设置和退出，不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单；首页、项目列表、项目工作区和所有角色 / 预览态均适用。
+- 历史设计、旧截图、旧代码以及「恢复功能」「保持既有行为」不得作为恢复快捷入口的依据。变更本条需要维护者批准，并同步修订本条与对应测试。
+- 验证：`AccountDock.test.tsx` 以 en/zh/ja × 普通用户/管理员/预览态 × Dark/Light 的真实 DOM 断言账户面板没有偏好控件，并验证设置通用仍可操作；`projectHomeSettings.test.ts` 检查本条。两者由 `apps/web/vitest.config.ts` 正式发现，经 `pnpm validate → pnpm test → turbo run test` 执行，失败即阻断合入。
 
 ### 11.4 新增主题流程
 
@@ -839,7 +839,7 @@ toolbar（顶部工具行）
 
 | 品牌面 | 文件 | 允许的例外 | 不允许 |
 | --- | --- | --- | --- |
-| 创作首页（`/` 与 `/p/[id]/create` 共用 shell） | `apps/web/src/components/home/creationHome.css`、`CreationWorkspace.tsx`、`GenerationComposer.tsx` | 品牌三色 `--color-art-primary/secondary/tertiary`（科技蓝炫彩，2026-09-24 用户决策）；Hero 径向渐变背景与网格纹理；创作舞台边缘低透明光层及 transform 缓慢漂移（2026-10-08 用户再次要求光影，Light 白底，reduced-motion 静止）；Hero 标题渐变字与一次性光扫；composer 玻璃卡（backdrop-filter 24px、24px 圆角、panel 0.94 底、1px 中性描边；内顶光 1px panel 80%、接触影 `0 4px 12px` 黑色 4%、环境影 `0 24px 64px` 黑色 8%，见 [2026-10-08 视觉优化](../designs/2026-10-08-主界面视觉优化.md)）；分段控件渐变拇指；提交按钮品牌色 | 在 shell 外使用品牌三色；时间线/候选卡/资产检查器本体内使用渐变；改动时间线媒体画框的 §7 规则 |
+| 创作首页（`/` 与 `/p/[id]/create` 共用 shell） | `apps/web/src/components/home/creationHome.css`、`CreationWorkspace.tsx`、`GenerationComposer.tsx` | 品牌三色 `--color-art-primary/secondary/tertiary`（科技蓝炫彩，2026-09-24 确定）；Hero 径向渐变背景与网格纹理；创作舞台边缘低透明光层及 transform 缓慢漂移（2026-10-08 确定，Light 白底，reduced-motion 静止）；Hero 标题渐变字与一次性光扫；composer 玻璃卡（backdrop-filter 24px、24px 圆角、panel 0.94 底、1px 中性描边；内顶光 1px panel 80%、接触影 `0 4px 12px` 黑色 4%、环境影 `0 24px 64px` 黑色 8%）；分段控件渐变拇指；提交按钮品牌色 | 在 shell 外使用品牌三色；时间线/候选卡/资产检查器本体内使用渐变；改动时间线媒体画框的 §7 规则 |
 | 登录页 | `apps/web/src/app/login/page.tsx` | 品牌 logo、品牌三色点缀 | 渐变背景之外的装饰插画 |
 | 侧栏品牌位 | `AppSidebar.tsx` `.rail-logo-mark` | logo 原色 | 用 logo 色做选中态 |
 | 创作首页会话栏（2026-09-24 视觉定稿） | `apps/web/src/app/globals.css` 的 `.rail-logo-mark`、`.rail-primary`、`.rail-monogram[data-draft]`、`.rail-session[data-active]` | 字母标 135° 品牌渐变底；「新建会话」1px 渐变描边（padding-box/border-box 双层背景）；草稿下划线与选中左侧 2px 指示条用 inset box-shadow 绘制（指示层，不是抬升阴影） | 把这些渐变/内阴影复制到会话栏之外；字重超过 600 |
@@ -848,7 +848,7 @@ toolbar（顶部工具行）
 - **D-038 品牌面不外溢**：品牌三色、渐变、玻璃效果不得出现在创作首页 shell 之外的任何页面；首页内的时间线 / 候选卡 / 资产检查器按工作区规则（中性）。首页的提交按钮算该视图唯一 CTA（D-032）。
 - 其他豁免：Markdown 内容 700；全局滚动条拇指用 `box-shadow: inset 0 0 0 999px` 绘制可缩进的圆角拇指（`globals.css` `*::-webkit-scrollbar-thumb`，技术手段，非抬升阴影）；第三方组件内部样式（如 ReactFlow 默认样式被覆盖前）；浏览器原生控件（`<audio controls>`、`<input type=range>` 未换肤前）。
 
-## 13. 守卫与治理（D-020）
+## 13. 守卫与改值流程（D-020）
 
 ### 13.1 源码守卫 `designSystemDiscipline.test.ts`
 
@@ -866,10 +866,10 @@ toolbar（顶部工具行）
 | `shadow` | `shadow-(sm|md|lg|xl|2xl|inner)\b`、`shadow-\[`；CSS `box-shadow` 非 token 引用 | 登记品牌面 |
 | `motion` | `transition-all`、`duration-\d`、CSS 中字面 `\d+ms` / `cubic-bezier(` 非 token | 登记品牌面 |
 | `gradient` | `bg-gradient`、`linear-gradient(`、`radial-gradient(` | 登记品牌面 |
-| `legacy-text-scale`（2026-10-05 新增） | `\btext-(xs|sm|base|lg)\b` | `.markdown-view` / `.result-content` 内的 Markdown 规则；基线由改造 backlog 归零 |
-| `legacy-alias`（2026-10-05 新增） | `\b(text|bg|border|ring|divide|placeholder|outline)-zinc-\d+\b|\bborder-edge\b` | 无；基线由改造 backlog 归零 |
-| `raw-white`（2026-10-05 新增） | `\btext-white\b`（媒体叠加层改用 `text-overlay-fg`） | destructive 按钮登记例外；基线由改造 backlog 归零 |
-| `raw-font-family`（D-047） | `font-family\s*:` 且值不是 `var(--font-` / `inherit` 开头；基线 0 | `globals.css` 的 `@font-face` 块与 `--font-*:` 定义行；`middleware.ts`（§13.3 登记豁免） |
+| `legacy-text-scale`（2026-10-05 新增） | `\btext-(xs|sm|base|lg)\b` | `.markdown-view` / `.result-content` 内的 Markdown 规则；基线随迁移归零 |
+| `legacy-alias`（2026-10-05 新增） | `\b(text|bg|border|ring|divide|placeholder|outline)-zinc-\d+\b|\bborder-edge\b` | 无；基线随迁移归零 |
+| `raw-white`（2026-10-05 新增） | `\btext-white\b`（媒体叠加层改用 `text-overlay-fg`） | destructive 按钮登记例外；基线随迁移归零 |
+| `raw-font-family`（D-047） | `font-family\s*:` 且值不是 `var(--font-` / `inherit` 开头；基线 0 | `globals.css` 的 `@font-face` 块与 `--font-*:` 定义行 |
 | `fontManifest.test.ts`（D-047，文件级守卫，非逐行规则） | `scripts/fonts/manifest.json` 每条 `output` 在 `apps/web/public/fonts/` 存在、单文件 ≤ 1.2MB、总计 ≤ 5MB、`source.license` 非空、`LICENSES.md` 含该文件名；`public/fonts` 下无 manifest 之外的 `.woff2 / .ttf / .otf` | 无 |
 
 - **棘轮基线**：`apps/web/src/app/designSystemBaseline.json` 记录每个文件每条规则的存量计数；测试要求当前计数 ≤ 基线（新文件基线为 0）；迁移任务完成后同 PR 下调基线。基线只能下调，上调视为违规（需先改本规范登记豁免）。
@@ -879,15 +879,15 @@ toolbar（顶部工具行）
 
 ### 13.2 迁移台账与验收证据
 
-- 台账即 backlog 的 `_index.tsv`：每个 surface 一个任务，状态 PENDING → DONE；`protected` 面（创作首页）在任务「局限」中写明保护内容。v2 的改造台账见 §16。
+- 迁移进度记录在 §16：每个 surface 一行，状态为未开始 / 已完成；`protected` 面（创作首页）在迁移说明中写明保护内容。
 - 每个 UI 迁移任务的完成证据至少包括：守卫测试该文件计数降到 0（或写明剩余登记豁免）、相关组件测试通过、Dark/Light 两模式是否目检（如实）。
-- 本规范改值走「改 `tokens.css` → 同 PR 更新守卫/基线/本文 → 任务记录写明依据」，不为了消红私加豁免。
+- 本规范改值走「改 `tokens.css` → 同 PR 更新守卫/基线/本文 → PR 描述写明依据」，不为了消红私加豁免。
 
-### 13.3 v2 新增规则的裁决方式（D-040）
+### 13.3 v2 新增规则的校验方式（D-040）
 
-- **D-040 新规则必须有守卫或自审清单**：v2 新增的每条规则在迁入时标注裁决方式——HARD（机器守卫，红灯必须走合法改值路径）或 SELF（任务自审清单，T5 收尾核对）；没有裁决方式的规则不进正本。
+- **D-040 新规则必须有守卫或自审清单**：v2 新增的每条规则在迁入时标注校验方式——HARD（机器守卫，红灯必须走合法改值路径）或 SELF（作者自审清单，提交前核对）；没有校验方式的规则不进正本。
 
-| 规则 | 裁决方式 |
+| 规则 | 校验方式 |
 | --- | --- |
 | D-021 层次先于布局 | SELF |
 | D-022 系统而非选择 | HARD（字号 / 字重 / 圆角 / 阴影 / 动效白名单，`designSystemDiscipline.test.ts`）+ SELF（间距、图标尺寸、控件高度） |
@@ -908,7 +908,7 @@ toolbar（顶部工具行）
 | D-037 同一媒体对象全站同一档位 | SELF（+ `MediaPreview` 唯一画框 owner 测试） |
 | D-038 品牌面不外溢 | HARD（`gradient`、`raw-color-literal` 只豁免登记品牌面文件） |
 | D-039 Tier-2 alias 只读不写 | HARD（`legacy-alias`、`raw-white`，基线归零） |
-| D-040 新规则必须有裁决方式 | SELF |
+| D-040 新规则必须有校验方式 | SELF |
 | D-041 状态色降饱和组 | HARD（`themeTokens.test.ts` 对比度 / ΔL；数值真相 `tokens.css`） |
 | D-042 日文无中文残留、术语基线清偿 | HARD（`glossary.test.ts` 术语基线清偿为空）+ SELF（日文字典无中文残留，守卫待设计） |
 | D-043 展示字族封闭清单 | HARD（`raw-font-family`、`typographyStyle.test.ts`）+ SELF（6 个位置之外不用 `--font-display`） |
@@ -917,15 +917,14 @@ toolbar（顶部工具行）
 | D-046 字体管线 | HARD（`fontManifest.test.ts` 产物存在、授权清单） |
 | D-047 字体守卫 | HARD（上列测试本身） |
 | D-048 控件与残留 | HARD（`raw-font-family`、`typographyStyle.test.ts`）+ SELF（`documentBadge` 读 token） |
-| D-049 字体视觉证据 | SELF（任务记录「视觉证据」节，`ui-evidence-check` 核验） |
+| D-049 字体视觉证据 | SELF（PR 描述的视觉证据，`ui-evidence-check` 核验） |
 
-- **豁免登记（D-048）**：`apps/web/src/middleware.ts` 试用期结束页内联 HTML 的 `font-family: system-ui` 豁免 `raw-font-family`——原因：该页无样式表、不加载 token，无法引用 `var(--font-*)`。
 
-改值路径、证据合同、任务风险分类见 [design-governance.md](design-governance.md)。
+改值路径见 §13.2。
 
 ## 14. 文案与语气（v2 新增）
 
-产品语气：**克制、直接、面向创作者**（说「任务」「候选」「生成」，不说「token」「请求」「缓存失效」）。文案走三语字典与术语表（[engineering-conventions.md §5](../dev-rules/engineering-conventions.md)）。
+产品语气：**克制、直接、面向创作者**（说「任务」「候选」「生成」，不说「token」「请求」「缓存失效」）。文案走三语字典与术语表（`apps/web/src/lib/i18n/glossary.json`）。
 
 ### 14.1 与语言无关的原则
 
@@ -947,7 +946,7 @@ toolbar（顶部工具行）
 
 ### 14.3 日文字典与术语基线清偿（D-042）
 
-- **D-042 日文字典无中文残留、术语基线清偿为空**：日文字典（`apps/web/src/lib/i18n/dictionaries.ts` 的 ja 块）不得残留中文值（如 `script: "剧本"`），一律补译为日文；术语表门禁（`glossary.test.ts`）的存量基线必须清偿为空，此后任何新增违规零容忍。裁决方式见 §13.3；ja 值「不得只含汉字无假名」的机器守卫待设计，在此之前靠自审。
+- **D-042 日文字典无中文残留、术语基线清偿为空**：日文字典（`apps/web/src/lib/i18n/dictionaries.ts` 的 ja 块）不得残留中文值（如 `script: "剧本"`），一律补译为日文；术语表门禁（`glossary.test.ts`）的存量基线必须清偿为空，此后任何新增违规零容忍。校验方式见 §13.3；ja 值「不得只含汉字无假名」的机器守卫待设计，在此之前靠自审。
 
 ## 15. 交互约定（v2 新增）
 
@@ -986,23 +985,23 @@ toolbar（顶部工具行）
 
 ## 16. 迁移状态（v2 新增）
 
-盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05 改造前）。改造按 `designSystemDiscipline` 棘轮与 backlog 节点推进，Dark / Light 视觉证据随改造任务一并留存。状态为「未开始」的项不在本轮 backlog 范围内，另立任务处理。
+盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05 改造前）。改造按 `designSystemDiscipline` 棘轮基线逐步推进，Dark / Light 视觉证据随改造 PR 一并提供。状态为「未开始」的项不在本轮改造范围内。
 
 | 项 | 现状（2026-10-05 改造后） | 规则 | 迁移动作 | 状态 |
 | --- | --- | --- | --- | --- |
-| 状态色降饱和 | `tokens.css` 为 §2.4 降饱和值；Light destructive 分主题例外已登记 | D-041、§2.4 | 按 §2.4 新值同步 `tokens.css`，`themeTokens.test.ts` 通过 | 已完成（T-E01-F02-002） |
-| 字号语义档 | `text-xs/sm/base/lg` 全仓 0 处（守卫 `legacy-text-scale` 基线 0） | §3.2 只用 `text-<n>` | 按角色表逐文件替换为 `text-12/13/14/16` | 已完成（E03 / E04 全部节点） |
-| 兼容色名 | `text|bg|border|divide-zinc-*`、`border-edge` 全仓 0 处；`tailwind.config.ts` 已删除 `zinc-*` / `edge` / `white` | D-039 | 替换为 `fg-muted/fg-subtle/chip/line` 等语义名；CSS 变量保留 | 已完成（T-E05-F01-024） |
-| `text-white` | 全仓 0 处（守卫 `raw-white` 基线 0）；`.btn-danger` 改 `text-destructive-fg` | §2.7 | 媒体叠加层改 `text-overlay-fg`；按钮改 `cta-fg`；其余改 `fg-heading` | 已完成（T-E05-F01-024） |
-| `font-semibold` | 26 处 | §3.3 限量 | 逐处核对是否关键数值 / 徽标 / 角标；否则降 500；保留的加注释 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
-| 圆角 | `rounded-lg` 100、`rounded-xl` 78、`rounded-full` 56；`rounded-md` 0 | §5.1 | 复核 `rounded-lg` 是否都是 inner（textarea / 菜单行 / 容器内画框）；控件误用改 pill | 未开始（不在 2026-10-05 改造 backlog 范围内） |
-| 按钮原语 | 页面级按 §6.1 分级；`PageToolbar` 对多 CTA 发出开发期警告 | §5.2 | ghost 过多：工具栏主要动作应为 secondary；逐页核对「一视图一 CTA」 | 已完成（E03 / E04；残留差距见 backlog 第 1 轮演进） |
-| 阴影 | `shadow-menu` 18、`shadow-modal` 8 | §6.1 | 核对只在 popover / dialog / drawer；卡片 hover 不加影 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
-| 页面模板 | `PageToolbar` 原语已落地并接入 novel / script / production / assets / delivery / promo_batch / agent / skills / tasks | §4.5 | 统一 toolbar 48 / `text-20` | 已完成（E03；canvas / branch_map 见 backlog 第 1 轮演进） |
-| 空态 | `EmptyState` 增 `action` 插槽，页面级空态统一走组件 | §5.8 | 统一走组件；文案指向第一个动作 | 已完成（E03 / E04；组件内联空态见 backlog 第 1 轮演进） |
-| 图标按钮 Tip | 多数 `btn-icon` 只有 `aria-label` 无 Tip | §15.4 | 补共享 `Tip`；守卫扫描 `btn-icon` 必须带 `title` 或 `Tip` | 未开始（不在 2026-10-05 改造 backlog 范围内） |
-| 日文字典中文残留 | ja 块补译 363 key，`dictionariesJapanese.test.ts` 守卫；术语基线为 `{}` | §14.3、D-042 | 补译；守卫；术语基线清偿为空 | 已完成（T-E02-F01-006、T-E02-F02-007） |
-| 表格 mobile | 多数表格无卡片化分支 | §5.7 / §9 | 逐表补 mobile 卡片列表 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
+| 状态色降饱和 | `tokens.css` 为 §2.4 降饱和值；Light destructive 分主题例外已登记 | D-041、§2.4 | 按 §2.4 新值同步 `tokens.css`，`themeTokens.test.ts` 通过 | 已完成 |
+| 字号语义档 | `text-xs/sm/base/lg` 全仓 0 处（守卫 `legacy-text-scale` 基线 0） | §3.2 只用 `text-<n>` | 按角色表逐文件替换为 `text-12/13/14/16` | 已完成 |
+| 兼容色名 | `text|bg|border|divide-zinc-*`、`border-edge` 全仓 0 处；`tailwind.config.ts` 已删除 `zinc-*` / `edge` / `white` | D-039 | 替换为 `fg-muted/fg-subtle/chip/line` 等语义名；CSS 变量保留 | 已完成 |
+| `text-white` | 全仓 0 处（守卫 `raw-white` 基线 0）；`.btn-danger` 改 `text-destructive-fg` | §2.7 | 媒体叠加层改 `text-overlay-fg`；按钮改 `cta-fg`；其余改 `fg-heading` | 已完成 |
+| `font-semibold` | 26 处 | §3.3 限量 | 逐处核对是否关键数值 / 徽标 / 角标；否则降 500；保留的加注释 | 未开始（不在 2026-10-05 改造范围内） |
+| 圆角 | `rounded-lg` 100、`rounded-xl` 78、`rounded-full` 56；`rounded-md` 0 | §5.1 | 复核 `rounded-lg` 是否都是 inner（textarea / 菜单行 / 容器内画框）；控件误用改 pill | 未开始（不在 2026-10-05 改造范围内） |
+| 按钮原语 | 页面级按 §6.1 分级；`PageToolbar` 对多 CTA 发出开发期警告 | §5.2 | ghost 过多：工具栏主要动作应为 secondary；逐页核对「一视图一 CTA」 | 已完成 |
+| 阴影 | `shadow-menu` 18、`shadow-modal` 8 | §6.1 | 核对只在 popover / dialog / drawer；卡片 hover 不加影 | 未开始（不在 2026-10-05 改造范围内） |
+| 页面模板 | `PageToolbar` 原语已落地并接入 novel / script / production / assets / delivery / promo_batch / agent / skills / tasks | §4.5 | 统一 toolbar 48 / `text-20` | 已完成（canvas / branch_map 尚有残留差距） |
+| 空态 | `EmptyState` 增 `action` 插槽，页面级空态统一走组件 | §5.8 | 统一走组件；文案指向第一个动作 | 已完成（组件内联空态尚有残留差距） |
+| 图标按钮 Tip | 多数 `btn-icon` 只有 `aria-label` 无 Tip | §15.4 | 补共享 `Tip`；守卫扫描 `btn-icon` 必须带 `title` 或 `Tip` | 未开始（不在 2026-10-05 改造范围内） |
+| 日文字典中文残留 | ja 块补译 363 key，`dictionariesJapanese.test.ts` 守卫；术语基线为 `{}` | §14.3、D-042 | 补译；守卫；术语基线清偿为空 | 已完成 |
+| 表格 mobile | 多数表格无卡片化分支 | §5.7 / §9 | 逐表补 mobile 卡片列表 | 未开始（不在 2026-10-05 改造范围内） |
 
 ## 附录 A：Refactoring UI 原则到本规范的映射
 
@@ -1018,8 +1017,8 @@ toolbar（顶部工具行）
 | Keep your line length in check（45–75 字符） | §3.5 行长 72ch |
 | Use good fonts；avoid too many weights | §3.1、§3.3 |
 | Build a color palette：grays with 8–10 shades、semantic colors with shades | §2.1 八级层面 + §2.2 四级文字；状态色 solid / fg / soft / border 四档 |
-| Use HSL；don't rely on hue alone；saturated grays | 灰阶不带色相（看片台例外，见 D-001 与设计记录决定点 B）；D-025；状态与形状并用（§10 可访问性） |
-| Emulate a light source；shadows for elevation；two shadows | 色阶替代阴影，三档登记阴影（§6.1，设计记录决定点 A） |
+| Use HSL；don't rely on hue alone；saturated grays | 灰阶不带色相（看片台例外，见 D-001）；D-025；状态与形状并用（§10 可访问性） |
+| Emulate a light source；shadows for elevation；two shadows | 色阶替代阴影，三档登记阴影（§6.1） |
 | Don't use borders everywhere | D-027 |
 | Supercharge the defaults：empty states、accent borders、decoration | D-028；会话栏 2px 指示条登记（§12）；禁止装饰（D-003） |
 | Working with images：text on images 用 scrim；icons 不放大 | §2.5 scrim、§8 尺寸阶梯 |

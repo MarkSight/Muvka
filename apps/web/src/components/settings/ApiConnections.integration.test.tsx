@@ -27,7 +27,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * 外加身份隔离（A/B/admin）、旧库升级与删除引用保护。这里不断言「表里有行」：
  * 每一步都断言用户或 worker 能观察到的行为。
  *
- * 设计来源：docs/designs/2026-09-21-api-connections-design.md（文中 D-xxx 均指该文档，
+ * （文中 D-xxx 均指该文档，
  * D-011 定义本套的 fixture 与必经路径）。
  *
  * 证据边界 —— 引用本套之前先读这段：

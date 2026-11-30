@@ -67,7 +67,7 @@ export function buildChapterRewriteInstruction(content: string, targetWords: num
  * 章节正文的单次输出 token 上限。恒为 `undefined`：2026-07-02 起不再给小说长文本任务设局部
  * 上限，由文本生成的整包策略决定；函数保留是为了调用点与回归测试的签名稳定。
  *
- * 参数刻意不用（`void targetWords`）；见 docs/fixlog/20260702-故事圣经生成局部上限与视觉包膨胀.md。
+ * 参数刻意不用（`void targetWords`）。
  */
 export function chapterOutputTokenBudget(targetWords: number): number | undefined {
   void targetWords;
@@ -107,7 +107,7 @@ export function novelLongTextOutputTokenBudget(sizeHint: number): number | undef
  * 叙事类生成任务注入的风格 id：`genre-<题材>`（下划线转连字符）+ 遗留的小说风格 id。
  *
  * 只注入叙事题材包，不注入 `style-*` 视觉风格包——视觉包会把长文本生成推向画面描述。
- * `genre` 为空时只留遗留项。见 docs/fixlog/20260702-故事圣经生成局部上限与视觉包膨胀.md。
+ * `genre` 为空时只留遗留项。
  */
 export function novelNarrativePromptStyleIds(
   genre: string | undefined | null,

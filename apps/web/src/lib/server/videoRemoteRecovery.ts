@@ -23,8 +23,6 @@
  * - 所有终态都不调用结算。
  * 隔离：owner 由 `resolveOwnerIdForProject` 从候选所属项目反查，凭证按 owner 解析；解析不到就失败，
  * 不换别人的端点（D-024）。
- * @see docs/designs/2026-06-22-video-remote-result-recovery-design.md
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";

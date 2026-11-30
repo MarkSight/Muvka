@@ -6,7 +6,7 @@
  * 本地 ComfyUI 还必须先有 workflow 探测，且探测范围与官方基线取交集（探到 1080P 不会让本地
  * H3 多出 1080P）；model id 不得借用别的 service 家族的 profile；同一输入输出字节一致。
  * fixture 的 `checkedAtMs` 是固定时间戳（2025-09-05），只为让指纹可复现，不参与判定。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-020）
+ * （D-018～D-020）
  */
 import { describe, expect, it } from "vitest";
 import { inputContractFromModel } from "../contractFromModel";

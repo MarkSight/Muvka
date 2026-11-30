@@ -9,7 +9,6 @@
  *   2. 容量：可见 5 条、等待 20 条；再溢出就丢弃并累加 `droppedCount`，不抛错、不阻塞调用方。
  *   3. 可见位空出时按 FIFO 从队首提升一条，`dismissAt` 用提升时刻重算，不继承原来的到期时间。
  *   4. `dismiss` 对不存在的 id 是 no-op；`error` 档没有自动消失时间，只能手动关。
- * 设计来源：`docs/designs/2026-08-12-交互反馈与撤销原语.md` D-002/D-003/D-004；
  * 纯逻辑契约测试见 `feedbackPrimitives.test.ts`。
  */
 

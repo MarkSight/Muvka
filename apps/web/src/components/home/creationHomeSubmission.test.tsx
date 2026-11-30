@@ -154,7 +154,7 @@ function assertiveAnnouncement(): string {
   return document.querySelector('[aria-live="assertive"]')?.textContent ?? "";
 }
 
-// 真实Shell/Composer点击链；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
+// 真实Shell/Composer点击链。
 it.each(["field", "availability"] as const)(
   "regression: 图片生成%s拒绝后主界面保持可用且保留草稿（2026-10-06）",
   async (kind) => {
@@ -214,7 +214,7 @@ it.each(["field", "availability"] as const)(
   },
 );
 
-// 复盘：docs/fixlog/2026-10-07-跨模态切模态生成无响应.md。真实用户序列：视频会话草稿钉着视频档 →
+// 真实用户序列：视频会话草稿钉着视频档 →
 // 界面切「图片生成」→ 点生成。切换若不重钉，POST 的图片配方带着视频档 pin，服务端按
 // capability_conflict 拒掉且无文字反馈（会话行已建、生成请求零行）。
 it("regression: 视频钉选草稿切图片后点生成提交的是图片档钉选（2026-10-07）", async () => {

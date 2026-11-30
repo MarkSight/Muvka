@@ -10,10 +10,9 @@
  * 让上层看到失败。旧成功标记先失效，编译缓存由 Next 复用；旧输出由 Next 自带清理处理。
  * 避让：运行实例锁存活时本目录的 `.next` 正被 `next start` 服务，输出改道 `.next-verify`
  * 且不碰 `.next` 内任何文件（含旧标记），判定与提示见 `web-dist-dir.mjs`
- * （docs/designs/2026-10-09-build-avoid-serving-instance.md）。
  * 平台差异：已分别考虑 Windows / macOS，均用当前 Node 直接执行 Next CLI，不经过 shell。
  * 不变量：Git 状态必须在 Next 启动前采集——Windows 上 shell 构建返回后再起 Git 子进程曾不可靠，
- * 结果写成没有 HEAD 的构建元数据（见 docs/fixlog/2026-09-13-后台构建产物陈旧导致provider不可见.md）。
+ * 结果写成没有 HEAD 的构建元数据。
  * 被 `runtime-dependency-policy.test.mjs` 按源码文本扫描，检查 Git 采集早于 Next 子进程。
  */
 import { spawnSync } from "node:child_process";

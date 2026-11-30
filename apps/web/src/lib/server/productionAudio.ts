@@ -16,7 +16,7 @@
  * 遗留：本文件目前只有 `productionAudio.test.ts` 引用，E-06 的 `production_operation` 链路
  * 走 `productionWorkerServices` 的端口，不经过这里。
  *
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md（§节点类型：旧 TTS/绑定节点标记 `legacyOnly`）
+ * （§节点类型：旧 TTS/绑定节点标记 `legacyOnly`）
  */
 
 import { stat } from "node:fs/promises";

@@ -11,7 +11,7 @@
  *   3. 归档到项目只增加可见范围，不搬字节、不改版本行。
  * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
  * 本文件只写 `mediaAssetMemberships`（经 `ensureScopeMembership`），注释里不得出现调用形态的表写入。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-008/D-014/D-023）
+ * （D-008/D-014/D-023）
  */
 import type { MuvkaDb } from "@muvka/db";
 import {

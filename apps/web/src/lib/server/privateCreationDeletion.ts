@@ -9,7 +9,7 @@
  *   2. purge 需要预览时签发的 token，线程里还有活动请求时拒绝。
  *   3. 归属经线程的 scope 判定（`getCreationThreadForUser`），不按输出行直接判。
  * 单位：字节（`exclusiveByteLength`）。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-015 可见生命周期）
+ * （D-015 可见生命周期）
  */
 
 import { createHash } from "node:crypto";

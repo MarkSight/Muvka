@@ -1,8 +1,7 @@
 /**
  * `tasks` / `media_candidates` 上 projectId 兼容投影的一致性审计与显式修复入口。
  *
- * 设计来源：`docs/designs/2026-09-11-首页会话式生成与项目选择.md`（D-022）；
- * backlog 任务 T-E02-F05-009。
+ * （D-022）；
  * 数据通道：`scopeId` 是查询真相，`projectId` 是兼容期投影列；本模块检测投影与
  * `creation_scopes` 之间的缺失、错配与孤儿，并提供修复入口。
  *

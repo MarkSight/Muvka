@@ -86,7 +86,7 @@ describe("统一 LLM 执行契约", () => {
   });
 });
 
-// 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：4xx 是 provider 明确拒绝，
+// 是 provider 明确拒绝，
 // key 失效 / 模型名不存在这类原因重试多少次都不会好；只有瞬时故障值得继续重试。
 describe("provider 拒绝的重试分类", () => {
   const withStatus = (statusCode: number) =>

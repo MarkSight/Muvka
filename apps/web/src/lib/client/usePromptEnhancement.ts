@@ -2,7 +2,7 @@
  * 提示词「增强」的候选闭环：提交一次 `reviewMode` 生成，跟着候选流走，用户接受时才经调用方的
  * 写回钩子落库。
  *
- * 设计来源 `docs/designs/2026-08-12-提示词可控编辑与增强.md`（D-004～D-009、D-014、D-020、D-023）。
+ * （D-004～D-009、D-014、D-020、D-023）。
  * 数据通道：`GenerationBar` 提交 → `POST /api/projects/<projectId>/prompts/generate` 建任务 →
  * worker 把候选推进 `prompt_review:<kind>:<id>` 流 → `useGenerationStream` 订阅 → 本 hook 状态机。
  * 隔离键：`prompt_review:<kind>:<id>`，同一项目下不同目标各订阅各的；候选态不持久化，任务结束或
@@ -10,8 +10,7 @@
  * 清理：流的订阅由 `useGenerationStream` 在卸载时退订，流本身归项目级 `GenerationStreamProvider`；
  * 候选、快照与提交参数是组件内状态，切项目（布局重建）后重置。
  * LLM 侧：本 hook 只建任务，不解析模型、不调 LLM、不持有提示词模板。模型解析在服务端
- * （全局默认绑定 → 首个启用 provider，无项目级层，见
- * `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）；输出上限、超时与 `AbortSignal` 也都在
+ * 输出上限、超时与 `AbortSignal` 也都在
  * 服务端任务里。请求只把生成条选中的模型当 `authoringModel` 传过去，null 表示用服务端解析结果。
  */
 

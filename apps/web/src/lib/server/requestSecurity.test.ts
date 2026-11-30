@@ -22,7 +22,6 @@ function request(headers: Record<string, string> = {}, body = "{}") {
 
 describe("mutation request metadata", () => {
   it("regression: allowlist 不授予兄弟域向目标 Host 写入的权限（2026-09-30-audit-origin）", () => {
-    // docs/fixlog/2026-09-30-audit-request-origin.md
     const previous = process.env.MUVKA_ALLOWED_HOSTS;
     process.env.MUVKA_ALLOWED_HOSTS = "app.audit.test,sibling.audit.test";
     try {
@@ -107,7 +106,6 @@ describe("mutation request metadata", () => {
 
 describe("bounded JSON body", () => {
   it("regression: oversized streams reject before EOF (2026-09-21)", async () => {
-    // docs/fixlog/2026-09-21-eight-fixes.md
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({
       start(value) {

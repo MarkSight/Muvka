@@ -6,7 +6,7 @@
  * 本模块只读，不创建、不修改、不删除锁。
  * 边界：判定失败开放——读不到锁、env 缺失都按「无实例」处理，构建绝不因避让检查而失败。
  * 历史：2026-10-09 validate 在运行实例存活时覆盖 `.next`，浏览器请求旧 hash chunk 得到
- * ChunkLoadError；见 docs/fixlog/2026-10-09-build-overwrites-serving-next.md。
+ * ChunkLoadError。
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

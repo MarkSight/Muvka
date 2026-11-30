@@ -3,7 +3,7 @@
  *
  * 在真实 Chromium 里挂载生产组件，守住操作状态边界：搜索的迟到响应与跨项目响应、IME 组合期间的
  * 按键、确认框的重复请求与卸载取消、pending 遮罩不可关闭、章节提取的确认流程。
- * 复盘与原始失败：docs/fixlog/20260907-ui-operation-review.md（回退修复时 failures=15）。
+ * 复盘与原始失败：（回退修复时 failures=15）。
  *
  * 进程角色：手工运行的回归脚本，不接 CI。`PLAYWRIGHT_MODULE_PATH` 指向已安装的 playwright 包；
  * `CHROME_PATH` 可指定浏览器，缺省用 channel: chrome。退出码：有用例失败为 1，并在 stdout 打印

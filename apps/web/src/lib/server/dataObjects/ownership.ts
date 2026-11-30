@@ -547,7 +547,6 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     /**
      * 用户自有的 provider 声明（不是凭证）；见
-     * docs/designs/2026-09-21-api-connections-design.md D-005/D-006。
      * 可见声明集合的读取统一走 `providerDefinitions.ts`，写入归 `systemConfigCommands.ts`。
      */
     aggregate: "personal_provider_definitions",

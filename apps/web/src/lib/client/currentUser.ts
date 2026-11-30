@@ -6,7 +6,7 @@
  * 不变量：
  *   1. 401（匿名或会话过期）解析成 `{ user: null }` 而不是抛错，界面按未登录渲染；
  *   2. 其他非 2xx 抛 `me_failed_<status>`，交给 react-query 的 error 态。
- * @see docs/designs/2026-09-13-首页规范与owner回归.md（D-005 当前用户单一 owner、D-006 账户区行为）
+ * （D-005 当前用户单一 owner、D-006 账户区行为）
  */
 
 import { type QueryClient, useQuery } from "@tanstack/react-query";

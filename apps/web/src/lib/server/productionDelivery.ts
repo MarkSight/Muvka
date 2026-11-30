@@ -7,14 +7,13 @@
  *   1. 交付身份是**持久化字节**的 sha256，不是路径或 mtime；母版与预览共用同一份文件，
  *      因此内容 hash 必须一致。
  *   2. 变体编码先写临时文件、成功后再 `rename` 发布；失败残片不得被下一次重试当成成品复用
- *      （见 docs/fixlog/20260907-backlog-audit.md）。
  * 存储：交付目录是进程 cwd 下的 `temp/deliveries`，不是 Data Root；测试用 mock `process.cwd()`
  * 把它指到临时目录。
  * 遗留：`remote_url` 交付未实现，遇到就走 `reference_unavailable`；本文件目前只有
  * `productionDelivery.test.ts` 引用，E-06 链路的渲染交付走 `productionRender.renderDelivery`。
  *
  * History: 2026-09-07 变体缓存命中返回规格 hash、失败残片被重试复用、大写格式生成错误容器、
- * 语言转换被静默忽略 → 统一修正；见 docs/fixlog/20260907-backlog-audit.md。
+ * 语言转换被静默忽略 → 统一修正。
  */
 
 import { createHash } from "node:crypto";

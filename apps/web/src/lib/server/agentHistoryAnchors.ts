@@ -4,7 +4,6 @@
  * 边界：纯函数，不碰数据库。两个域的对应关系靠轮次 id——provider 用户消息带 `turnId`，
  * transcript 消息 id 能反解出轮次（`transcriptMessageTurnId`）。找不到对应关系就是「无锚点」：
  * 被压缩掉的消息与本功能上线前没有 `turnId` 的旧历史走同一条规则，不做回填
- * （docs/designs/2026-11-05-Agent排队分支与通知.md D-1007）。
  */
 
 import type { AgentMessage } from "@muvka/agent";

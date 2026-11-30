@@ -2,7 +2,7 @@
  * 定义生成素材、模型能力、冻结请求和结果的共享契约。
  *
  * MP — F（准备素材）、B（编译与运输）与 E（冻结、执行、回收）共享的素材和模型边界；
- * 见 `docs/backlogs/2026-09-06-unified-creation/contracts.md` §MP。
+ * §MP。
  * 素材只记录内部语义角色，映射到供应商请求角色由 B 在编译边界完成；UI 与 skill 不得自造 provider role。
  * 主体与素材是多对多关系：一个主体可出现在多份素材中，一份素材也可包含多个主体。
  */
@@ -576,7 +576,7 @@ const GenerationSnapshotObjectSchema = z
     /** 按实际发送顺序排列的素材身份；不保存 URL。 */
     references: z.array(SnapshotReferenceSchema).max(200),
     /**
-     * 载体规划证明；规则见 `docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md` D-009。
+     * 载体规划证明；规则。
      * 只有早于该规则的旧快照可以省略。
      */
     continuity: SnapshotContinuitySchema.optional(),

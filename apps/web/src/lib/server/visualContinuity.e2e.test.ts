@@ -39,7 +39,7 @@ import {
  *
  * provider 只在三处是假的：厂商传输、出站 HTTP 策略与远端素材存储被 mock，因此进程不开 socket、不对真实
  * 账号计费。这里断言的请求体都是生产映射器为这个假传输构造的。
- * 来源：docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-014～D-018）。
+ * （D-014～D-018）。
  */
 
 const state = vi.hoisted(() => ({
@@ -428,7 +428,6 @@ function trackMaterials(db: MuvkaDb, trackId: string) {
  *
  * worker 只把 `CompiledContinuity` 留在内存里——冻结快照存的是素材身份，不是逐主体覆盖——所以下面的帧载体
  * 记账在这里重新推导，并与捕获到的 body 交叉核对。旧快照缺 coverage 元数据时按不可验证处理，口径见
- * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md。
  */
 function qualifiedKeyframe(
   db: MuvkaDb,

@@ -326,7 +326,6 @@ export async function findReusableRuntime(
 
 /**
  * 只读的「有实例正在服务吗」判定，给构建路径做避让用；见
- * docs/designs/2026-10-09-build-avoid-serving-instance.md。
  *
  * 比 {@link findReusableRuntime} 宽松：不探健康接口、不校验 token、死锁不清理、身份不明不抛错。
  * 构建避让宁可错判（多写一个隔离目录，无副作用）不可漏判（覆盖服务中的 `.next`）。

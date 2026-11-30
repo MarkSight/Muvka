@@ -9,7 +9,7 @@
  * 归一化 submitted/processing/succeeded/failed，产物取 outputs[] 里 type=video 的 url，
  * HTTP 200 但业务 code 非 0 视为失败。
  * fixture 的 URL 与 prompt 都是固定字面量，全程不触网。
- * @see docs/fixlog/2026-10-03-generation-kling-video.md（20261003 视频接入可灵）
+ * （20261003 视频接入可灵）
  */
 import type { ProviderConfig } from "@muvka/shared";
 import { describe, expect, it } from "vitest";

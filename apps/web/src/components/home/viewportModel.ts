@@ -9,7 +9,7 @@
  * 历史：2026-09-12 修正——左栏在各非手机档都保留完整会话列表（desktop 248px，laptop/tablet 232px，
  * <768 变抽屉），不存在 72px 图标栏；资产检查器改为各档都是覆盖式滑出（默认折叠），
  * `resolveInspectorMode` 不再返回 `persistent`。
- * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-011 精确页面编排）
+ * （D-011 精确页面编排）
  */
 
 import { useEffect, useState } from "react";

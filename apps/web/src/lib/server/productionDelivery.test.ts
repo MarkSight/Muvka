@@ -7,7 +7,7 @@
  * 再比对 SHA-256 才能暴露这些问题，替掉整个交付流程的返回值做不到。
  * 守护的契约：首次编码交出目标文件字节的 SHA-256；缓存命中按实际文件重算哈希；格式名统一按小写
  * 选容器；未实现的语言转换必须失败而不是返回成功；编码失败的残片不得进入缓存。
- * 来源：`docs/fixlog/20260907-backlog-audit.md`（修复前这 4 个用例在旧实现上失败，修复后通过）。
+ * （修复前这 4 个用例在旧实现上失败，修复后通过）。
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -198,7 +198,6 @@ describe("deriveVariant", () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.location.value.endsWith(".webm")).toBe(true);
   });
-  // 回归来源：`docs/fixlog/20260907-backlog-audit.md`
   it("regression: 变体缓存命中保持字节哈希（2026-09-07）", async () => {
     const artifact = makeArtifact();
     writeSourceFile("source_video.mp4");

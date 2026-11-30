@@ -69,7 +69,7 @@ export const CREATION_NEW_TASK_PROFILE_REGISTRY: readonly GenerationCapabilityPr
 ];
 
 /*
- * 20261007 已连接自定义模型进入创作目录（docs/designs/2026-10-07-已连接自定义模型进入创作目录.md）：
+ * 20261007 已连接自定义模型进入创作目录：
  * 用户自建的 `openai_image` 连接（如「火山agent」）在设置里已启用并测试通过，但静态注册表
  * 没有它们的 profile——目录看不见、提交也被拒。派发链路本身是通的
  * （`resolveJobProviderForOwner` 按可见定义解析 + `runOpenAiImageJob` 按模型声明发请求），
@@ -211,8 +211,7 @@ export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapability
 ];
 
 /**
- * 真实可用性，按登录用户自己的连接层级解析（个人连接 → 系统兜底，与所有任务派发同一优先级，
- * 见 `docs/designs/2026-08-20-用户绑定LLM连接隔离.md`）。
+ * 真实可用性，按登录用户自己的连接层级解析
  *
  * 注册表里的 provider 只有在本人确实有启用的 `provider_configs` 行时才算 connected，其余是
  * unavailable；不探测远端、不猜。20261007 起候选集合并入派生 profile 的 provider——派生条件

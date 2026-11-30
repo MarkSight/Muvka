@@ -7,8 +7,7 @@
  * H3 没有负面提示词概念；空 desc 字段不得凭空补内容；重构前五个方言的输出逐字节冻结在
  * `baseline` 那条测试里。`matchVoice` 不得绑定性别不符的声音。
  * fixture 的 desc、assetNames 与 `/img/*.png` 都是固定字面量，无网络与时钟依赖。
- * @see docs/designs/2026-09-03-minimax-h3提示词适配.md
- * @see docs/designs/2026-08-06-游戏宣发视频制作流程设计.md（LTX 提示词预算）
+ * （LTX 提示词预算）
  */
 import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@muvka/shared";
 import { describe, expect, it } from "vitest";

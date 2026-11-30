@@ -12,7 +12,6 @@ import { runOpenAiImage } from "../openaiImage.js";
 import { checkConnection, probeProviderModel } from "../status.js";
 import { createTtsTransport } from "../tts.js";
 
-// 回归来源：docs/fixlog/2026-10-01-media-connections.md。
 // 使用真实本地 HTTP，覆盖表单同形 definition → adapter → 路径/鉴权/媒体响应。
 describe("regression: 文字以外的自定义模型接入失败（2026-10-01）", () => {
   it("旧语音路径含v1时不重复拼接，fixed官方主机不被旧配置覆盖", async () => {

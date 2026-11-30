@@ -10,7 +10,7 @@
  * 渲染状态：idle（只有生成条）、generating（diff 显示实时预览）、ready（逐段勾选）、error（错误行）。
  * 副作用：接受候选时经 `enhance.accept` 写回并触发调用方给的失效键；记忆与历史的写入在 hook 内完成。
  * 响应式：纵向堆叠，无断点分支；无自有动画（转圈在 `PromptDiffReview` 里）。
- * 行为契约见 `docs/designs/2026-08-12-提示词可控编辑与增强.md`（D-002 默认值、D-005 `reviewMode`、D-014 历史）。
+ * 行为（D-002 默认值、D-005 `reviewMode`、D-014 历史）。
  */
 
 import { usePromptEnhancement } from "@/lib/client/usePromptEnhancement";

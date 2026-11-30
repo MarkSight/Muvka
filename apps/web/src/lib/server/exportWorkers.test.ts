@@ -474,7 +474,6 @@ describe("export worker（装配产物）", () => {
     expect(second).toEqual(first);
   });
 
-  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
   it("regression: 导出取消传递信号并清理本次未交付文件（2026-10-16）", async () => {
     const { db } = seed();
     const task = createExportTask(db, basePayload);

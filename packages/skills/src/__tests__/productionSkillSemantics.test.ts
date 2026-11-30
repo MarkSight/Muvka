@@ -6,7 +6,7 @@
  * 先构建再跑，否则读到的是上一次构建的旧文本；构建与本测试并发时会读到被删中的目录（ENOENT）。
  * 这个先后顺序由 turbo.json 的 `@muvka/skills#test` dependsOn `build` 保证，
  * 守护测试在 scripts/turbo-task-graph.test.mjs。
- * 来源：C-03（docs/backlogs/2026-09-06-unified-creation/integration-state.md）。
+ * 来源：C-03。
  */
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";

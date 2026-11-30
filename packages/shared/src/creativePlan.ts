@@ -4,7 +4,7 @@ import { z } from "zod";
 /**
  * 三种生产场景共用版本化创作方案：`comic_drama`、`game_promo`、`ad_series`。
  * 一份方案是一次生产委托的语义事实来源；分镜和轨道是它的可执行投影。
- * 见 docs/designs/2026-09-06-统一创作生产系统设计.md 第 11 节。
+ * 第 11 节。
  *
  * 各场景共用以下约束：
  * - `format`、`schemaVersion`、`revision` 必填；缺少明确版本就拒绝，不猜测。

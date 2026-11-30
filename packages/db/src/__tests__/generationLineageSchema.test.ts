@@ -5,7 +5,6 @@
  * 现有读写也不报错，只在并发或脏数据下出事；行为约束挡的是「约束还在但已不生效」，
  * 两者互补。结构部分用 `getTableConfig` 读 drizzle 定义，不连库；行为部分建内存库跑真实迁移后
  * 靠插入/更新触发约束。
- * 守护的契约（设计 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-022/D-024）：
  *   1. `generation_requests` 冻结 recipe / recipe_hash / capability_snapshot / resolver_trace，
  *      幂等键是 `(thread_id, client_request_id)`；三张表的 CHECK 与唯一索引不得减少。
  *   2. `generation_request_inputs` 的槽位唯一：同 request 内 ordinal 不得重复，

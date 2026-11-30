@@ -24,9 +24,8 @@
  *   `target.kind` 的四类目标分支字符串存在，后者要求本文件保持 `createOrReuseActive` 与
  *   `assertTaskEntrypoint` 的写法；改注释时不要动这些语句的形态。
  * 历史：2026-06-22 四个单对象入口各自拼模板并直接写库，同一对象从不同入口生成结果不一致 →
- *   收敛为唯一 owner，见 docs/fixlog/20260622-单对象提示词入口与依赖闭包统一.md；
+ * 收敛为唯一 owner；
  *   2026-07-02 视频提示词缺入队预检，批量入队 18 个注定失败的任务 → 增加首尾帧闭包检查，
- *   见 docs/fixlog/20260702-视频轨道提示词入队预检缺失.md。
  */
 import { createHash } from "node:crypto";
 import {
@@ -838,8 +837,7 @@ export async function runObjectPromptGeneration(
  *   - 模型与凭证：模型引用由调用方传入（任务上的 `model` 或入参 `authoringModel`），为空时按
  *     `defaultModelRefForKind` 解析成项目默认文本模型后再调模型——不能把空 ref 直接交给
  *     `llm.call`，它对空 ref 的回落是「第一个已启用 provider 的首个文本模型」，与
- *     `resolveObjectPrompt` 的项目默认口径不同（2026-10-09 修复，见
- *     docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md）；
+ *     `resolveObjectPrompt` 的项目默认口径不同
  *   - response schema：无工具、无结构化 schema，只要一段正文；结构契约由
  *     `compilePromptOutput`（编译）与 `validatePromptOutput`（校验）强制；
  *   - 单次输出上限：不显式传 `maxOutputTokens`，取策略 `asset_prompt` 的天花板
@@ -924,7 +922,6 @@ async function authorPromptOutput(
  * 撰写、校验并提交一份新的提示词，供「重新生成提示词 → 紧接着派发媒体」的合并流程使用
  * （`runImageGeneration` 的 `promptMode: "regenerate"`），不再单独建 `prompt_generation` 任务。
  * 以前两者是两个独立且没有顺序保证的任务，互相抢写就是这个流程要修掉的根因，见
- * docs/designs/2026-09-05-提示词生成与媒体生成原子化.md。
  *
  * 成功时写 `promptStatus: "authored"`；失败时由调用方负责把 `promptStatus` 置为 `failed` 并把错误
  * 显示出来（复用图片/视频派发失败已有的生成状态机），同时**不得**继续派发媒体。
@@ -1888,7 +1885,7 @@ export function resolveObjectPrompt(
     // 关键帧闭包预检。`packages/providers/src/videoPrompt.ts` 的格式契约在构建期就要求关键帧图片；
     // 少了这道检查，分镜图还没生成的轨道会入队一个注定失败的任务，只在 worker 里报
     // 「first_frame format requires a first frame image」——审计里一次出现 18 个批量失败，
-    // 见 fixlog 20260702-视频轨道提示词入队预检缺失.md。`resolveObjectPrompt` 在入队与 worker 启动时
+    // `resolveObjectPrompt` 在入队与 worker 启动时
     // 都会跑，所以这里既守入队也守运行期（两次之间图片可能被删）。
     // firstFrame/lastFrame 的取值与 worker（`buildTrackVideoPrompt`）保持同一口径。
     const firstFramePath = memberRows[0]?.imagePath ?? row.storyboardImagePath;

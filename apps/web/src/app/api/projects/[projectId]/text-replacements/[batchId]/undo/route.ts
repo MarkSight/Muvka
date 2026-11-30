@@ -7,7 +7,6 @@
  * 错误：404 `not_found`；409 `replace_already_undone` / `replace_undo_conflict` / `replace_targets_busy`；
  * 422 `replace_target_rejected`。
  * 副作用：写回字段并追加撤销记录；成功后推送各命令上报的项目变更。
- * @see docs/designs/2026-11-05-书稿导入与术语替换.md D-615 / D-617
  */
 import { serverContext } from "@/lib/server/context";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";

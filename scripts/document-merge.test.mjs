@@ -6,7 +6,6 @@
  * 驱动仍被绑定在托管路径上——绑定断了合并根本不会被触发，源码断言看不出来。
  * 守护的契约：只接管 `CHANGELOG.md` 与 `docs` 下的 markdown（嵌套目录也算）；合并结果稳定、
  * 幂等、无冲突标记；driver 按 git 的 `%A` 语义就地覆写当前侧。
- * 来源：docs/designs/2026-06-18-deterministic-document-merge.md。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

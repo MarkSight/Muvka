@@ -6,7 +6,7 @@
  * 被扫描文件：`src/app/api/projects/[projectId]/assets/route.ts`、
  * `src/app/api/projects/[projectId]/storyboards/route.ts` 的源码里不得出现 `scheduleMaintenance`、
  * `ensureStoryboardRowsRepaired`、`ensureMediaCandidatesBackfilled`。
- * 来源：docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md（维护例外只允许登记表与命名维护命令）。
+ * （维护例外只允许登记表与命名维护命令）。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
