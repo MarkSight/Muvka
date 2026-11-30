@@ -2,7 +2,7 @@
 
 Thank you for contributing to Muvka. Muvka is offered under the [Muvka Source-Available License](LICENSE)
 and, to organizations that need it, under separate commercial licenses. To keep both possible, the
-project owner ("**Licensor**", currently MarkSight) needs the right to relicense contributions. This
+project owner ("**Licensor**", currently AI-PROMAX Studio) needs the right to relicense contributions. This
 agreement gives it that right and nothing more: **you keep the copyright in your contribution.**
 
 This is a plain-language agreement and is not legal advice.
@@ -48,4 +48,4 @@ Please keep a `Signed-off-by:` line on your commits if you can (`git commit -s`)
 
 ## 6. Questions
 
-Open a discussion or an issue in the repository if anything here is unclear before you contribute.
+Open an issue in the repository if anything here is unclear before you contribute.

@@ -1,6 +1,6 @@
 # Trademarks
 
-"Muvka", "幕咔" and the Muvka logo are marks of the project owner (MarkSight). The
+"Muvka", "幕咔" and the Muvka logo are marks of AI-PROMAX Studio. The
 [license](LICENSE) covers the software's source code; it does **not** grant any right to use these
 names or logos.
 

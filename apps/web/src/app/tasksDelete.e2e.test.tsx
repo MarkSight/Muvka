@@ -29,7 +29,7 @@ for (const [surface, interrupt] of [
       localStorage.setItem("mal_locale", "zh");
       return (await post("/api/projects", { name })).project;
     }, surface);
-    const db = new Database(join(root, "muvka.sqlite"), { fileMustExist: true });
+    const db = new Database(join(root, "muvka.sqlite"));
     try {
       const insert = db.prepare(
         "INSERT INTO tasks (id, project_id, type, state, description, created_at) VALUES (?, ?, 'export', ?, ?, ?)",
@@ -43,10 +43,11 @@ for (const [surface, interrupt] of [
       })();
       const taskPath = `/api/projects/${project.id}/tasks`;
       const remaining = () =>
-        db
-          .prepare("SELECT description FROM tasks WHERE project_id = ? ORDER BY created_at")
-          .pluck()
-          .all(project.id);
+        (
+          db
+            .prepare("SELECT description FROM tasks WHERE project_id = ? ORDER BY created_at")
+            .all(project.id) as { description: string }[]
+        ).map((row) => row.description);
       const requests: number[] = [];
       page.on("request", (req) => {
         if (

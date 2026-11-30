@@ -50,9 +50,10 @@ version so it is not confused with the original (see [TRADEMARKS.md](TRADEMARKS.
 
 ## How do I get a commercial license?
 
-Open a GitHub issue titled **"Commercial license"** in the repository (do not include confidential
-details) or use the contact method on the maintainer's GitHub profile. We will reply with the next step.
-Commercial licenses are granted only by written agreement.
+Write to **xieyikui699@gmail.com** (Asher, lead maintainer) with the subject "Muvka commercial license", telling us your
+organization and how you plan to use Muvka. You can also open a GitHub issue from the **"Commercial license"**
+form, but issues are public: do not include confidential details. We will reply with the next step.
+Commercial licenses are granted only by written agreement, and the licensor is AI-PROMAX Studio.
 
 ## Why not a standard open-source license?
 
@@ -91,7 +92,7 @@ Muvka 是**源码公开**软件：可以阅读、构建、运行和修改源码�
 **未经商业授权不允许**：把 Muvka（或其主要功能）作为托管、订阅、白标或 API 服务提供给他人；出售、出租 Muvka 或其修改版，或为分发收费。
 在你自己的服务器上供公司内部使用、免费原样或修改后再分发（保留许可证与声明）均不受限制。
 
-**商业授权**：在仓库中提交标题为 **"Commercial license"** 的 GitHub issue（请勿写入保密信息），或通过维护者 GitHub 主页上的联系方式沟通。
+**商业授权**：请发邮件到 **xieyikui699@gmail.com**（Asher，首席维护者），主题写“Muvka commercial license”，说明贵组织与使用方式；也可以用 **"Commercial license"** 表单提交 GitHub issue，但 issue 是公开的，请勿写入保密信息。许可方为 AI-PROMAX Studio。
 商业授权仅通过书面协议授予。
 
 **贡献者**：为保留商业授权的可能，贡献者需同意 [贡献者许可协议](CLA.md)；你保留所贡献内容的版权。

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Muvka — local, cache-first AI comic-drama creation agent workspace",
   "license": "SEE LICENSE IN LICENSE",
-  "author": "MarkSight",
+  "author": "AI-PROMAX Studio",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MarkSight/Muvka.git"

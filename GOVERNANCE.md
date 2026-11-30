@@ -42,7 +42,7 @@ A pull request can be merged only when **all** of these hold:
    a translation fix, a small bug fix or a dependency-free documentation change.
 2. **Title.** `type: summary` in the imperative mood, where `type` is one of `feat`, `fix`, `docs`, `i18n`,
    `refactor`, `test`, `perf`, `build`, `chore`. The title becomes the squash-merge commit message.
-3. **Checks run and reported.** There is no hosted CI. The author runs the checks locally and pastes the
+3. **Checks run and reported.** The project does not use CI services, by policy. The author runs the checks locally and pastes the
    result in the pull request: the tests of the packages touched, `pnpm lint`, and `pnpm typecheck`.
    Behavior changes also report `TURBO_FORCE=true pnpm validate`. A maintainer re-runs the relevant checks
    before merging.

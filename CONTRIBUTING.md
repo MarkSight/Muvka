@@ -113,7 +113,7 @@ The full rules, including who approves what, are in [GOVERNANCE.md](GOVERNANCE.m
 - **One logical change per pull request**, with a title of the form `type: summary` (`feat`, `fix`, `docs`,
   `i18n`, `refactor`, `test`, `perf`, `build`, `chore`). Use a branch name such as `fix/short-description`.
   Open a draft pull request if it is not ready for review.
-- **There is no hosted CI.** Run the checks above locally and paste the results in the pull request;
+- **This project does not use CI** (by policy). Run the checks above locally and paste the results in the pull request;
   maintainers re-run them before merging.
 - **Disclose AI assistance** and state the source and license of anything you did not write yourself.
   Prompts and skill files must be written for Muvka, not copied from other projects.
