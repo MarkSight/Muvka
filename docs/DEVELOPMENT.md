@@ -33,6 +33,10 @@ node scripts/muvka.mjs start-desktop   # open the pinned Electron window
 pnpm package:portable                  # Windows x64 self-contained folder
 ```
 
+`submit-merge` and `release <tag>` (menu items 5 and 6) push, open and merge pull requests and push tags, so they are
+maintainers only: they refuse to run unless `gh` reports write access on a non-fork origin. Contributors use a fork and a
+pull request instead; see `CONTRIBUTING.md`.
+
 ## Manual setup
 
 ```bash

@@ -3,3 +3,6 @@ contact_links:
   - name: Licensing and commercial use
     url: https://github.com/MarkSight/Muvka/blob/main/LICENSING.md
     about: Read the licensing FAQ before opening an issue about license terms.
+  - name: Questions and support
+    url: https://github.com/MarkSight/Muvka/blob/main/SUPPORT.md
+    about: Where to ask how to use Muvka. Please do not use the issue tracker for general questions.

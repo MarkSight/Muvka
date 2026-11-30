@@ -90,7 +90,7 @@ A pull request can be merged only when **all** of these hold:
 - Only maintainers merge. The merge method is **squash merge**; the pull request title is the commit message
   and carries no tool attribution lines.
 - Merge only after the requirements in section 3 and the approvals in section 4 are met.
-- Never push directly to `main`, never force-push `main`, and never rewrite published history.
+- Never push directly to `main`, never force-push `main`, and never rewrite published history (see section 8).
 - Merged branches are deleted. Reverts are ordinary pull requests with a link to the problem they fix.
 
 Recommended repository settings for `main`: require a pull request, require one approving review and review
@@ -103,7 +103,33 @@ history, and block force pushes and deletion.
   privately and merged before disclosure.
 - All participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## 7. Changing these rules
+## 7. Issues, triage and releases
+
+- **Triage.** A maintainer looks at new issues within 7 days and applies a type (`bug`, `enhancement`,
+  `documentation`, `i18n`, `licensing`, `question`) and, when relevant, `good first issue`, `help wanted`,
+  `accepted`, `needs-info`, `duplicate` or `wontfix`. Issues waiting for the reporter (`needs-info`) are closed
+  after 30 days of silence.
+- **Versions.** Only maintainers change `package.json` versions, and always for all workspace packages at once
+  (`node scripts/version.mjs patch|minor`). Contributors never include version bumps in pull requests.
+- **Changelog.** Pull requests that change user-visible behavior add one line to `CHANGELOG.md`; maintainers
+  edit it for consistency before merging.
+- **Releases.** A maintainer prepares a release from an up-to-date `main`: versions and changelog agree, the
+  validation in [docs/MAINTAINING.md](docs/MAINTAINING.md) is green, and the tag is annotated
+  (`vMAJOR.MINOR.PATCH`). Releases are announced in the repository's Releases page.
+
+## 8. Authorship and history
+
+- **Authorship belongs to the author.** Maintainers never alter the author or committer name or email of
+  anyone's commits, and never rewrite published history to change attribution. Each contributor chooses which
+  identity (including a personal or a noreply email) appears on their commits; the contribution guide only
+  recommends the noreply form.
+- **Co-authors.** When a pull request is squash-merged, the GitHub squash keeps the contributor as the commit
+  author. Maintainers add `Co-authored-by:` trailers for substantial additional authors, never for tools.
+- **Corrections.** If a commit was authored under a wrong identity by mistake, the author may ask a maintainer
+  in an issue; any change is recorded in the issue and requires the lead maintainer's approval, because it
+  rewrites history that others may have cloned.
+
+## 9. Changing these rules
 
 Changes to this document go through the same pull request process and need the lead maintainer's approval.
 
@@ -171,6 +197,19 @@ Changes to this document go through the same pull request process and need the l
 
 漏洞按 [SECURITY.md](SECURITY.md) 私下报告，修复可在披露前私下开发并合并；所有参与者遵守 [行为准则](CODE_OF_CONDUCT.md)。
 
-## 七、修改本规则
+## 七、议题分流与发版
+
+- **分流**：维护者在 7 天内处理新 issue，打上类型标签（`bug`、`enhancement`、`documentation`、`i18n`、`licensing`、`question`），必要时加 `good first issue`、`help wanted`、`accepted`、`needs-info`、`duplicate`、`wontfix`。标 `needs-info` 的 issue 在报告者沉默 30 天后关闭。
+- **版本号**：只有维护者修改 `package.json` 版本，且一次性同步所有工作区包（`node scripts/version.mjs patch|minor`）；贡献者的 PR 不带版本号改动。
+- **更新日志**：改变用户可见行为的 PR 在 `CHANGELOG.md` 加一行，维护者合并前统一措辞。
+- **发版**：维护者在最新 `main` 上准备发布：版本与更新日志一致，[docs/MAINTAINING.md](docs/MAINTAINING.md) 里的校验通过，打附注标签（`vMAJOR.MINOR.PATCH`），在仓库 Releases 页发布说明。
+
+## 八、署名与历史
+
+- **署名属于作者**：维护者不会修改任何人提交的作者或提交者姓名与邮箱，也不会为了改署名而改写已发布的历史。每位贡献者自行选择提交里出现的身份（包括个人邮箱或 noreply 邮箱），贡献指南只推荐 noreply 形式。
+- **共同作者**：PR 以 squash 方式合并时，GitHub 保留贡献者为提交作者；维护者可为实质性的其他作者添加 `Co-authored-by:` 行，不为工具添加。
+- **更正**：若提交误用了身份，作者可在 issue 中向维护者提出；任何更改都需记录在该 issue 并经首席维护者批准，因为这会改写他人可能已克隆的历史。
+
+## 九、修改本规则
 
 本文件的修改同样走 PR 流程，并需要首席维护者批准。

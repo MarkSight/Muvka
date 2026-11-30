@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import {
   commitPatchVersionBump,
   dropOwnVersionBumpCommit,
+  ensureMaintainerAccess,
   ensureRuntimeWebBuild,
   hasCurrentRuntimeWebBuild,
   hasRuntimeWebBuild,
@@ -37,6 +38,7 @@ import {
   isRegistryNetworkFailure,
   launchRuntime,
   launcherPrTitle,
+  maintainerAccessProblem,
   pnpmArgsWithInstallDefaults,
   pnpmSpawnOptions,
   pnpmWithRegistryFallback,
@@ -92,6 +94,7 @@ function releaseFixture(t) {
   const options = {
     rootDir,
     ensureTools: () => calls.push("tools"),
+    ensureAccess: () => calls.push("access"),
     hasChanges: () => false,
     gitCommand: (args) => calls.push(args),
     captureCommand: () => "release-sha",
@@ -216,6 +219,62 @@ test("发布保留脏工作区、main不一致和validation失败的阻断", asy
       !value.calls.some((call) => Array.isArray(call) && ["tag", "push"].includes(call[0])),
     );
   }
+});
+
+test("maintainerAccessProblem: fork、只读权限与读不到权限一律拒绝，写权限放行", () => {
+  assert.match(maintainerAccessProblem({ viewerPermission: "ADMIN", isFork: true }), /fork/i);
+  for (const viewerPermission of ["READ", "TRIAGE", "", undefined, "NONE"]) {
+    assert.equal(typeof maintainerAccessProblem({ viewerPermission, isFork: false }), "string");
+  }
+  for (const viewerPermission of ["WRITE", "MAINTAIN", "ADMIN"]) {
+    assert.equal(maintainerAccessProblem({ viewerPermission, isFork: false }), null);
+  }
+  assert.equal(typeof maintainerAccessProblem(null), "string");
+  assert.equal(typeof maintainerAccessProblem(undefined), "string");
+});
+
+test("ensureMaintainerAccess: gh 失败、非法 JSON、fork 都抛错并给出贡献者指引；有权限不抛", () => {
+  const hint =
+    /This command is for maintainers\. Contributors: push a branch to your fork and open a pull request — see CONTRIBUTING\.md\./;
+  const calls = [];
+  const fake = (result) => (args, options) => {
+    calls.push({ args, options });
+    return result;
+  };
+  assert.throws(() => ensureMaintainerAccess(fake({ status: 1, stdout: "" })), hint);
+  assert.throws(() => ensureMaintainerAccess(fake({ status: 0, stdout: "not json" })), hint);
+  assert.throws(
+    () =>
+      ensureMaintainerAccess(
+        fake({ status: 0, stdout: JSON.stringify({ viewerPermission: "WRITE", isFork: true }) }),
+      ),
+    hint,
+  );
+  assert.throws(
+    () =>
+      ensureMaintainerAccess(
+        fake({ status: 0, stdout: JSON.stringify({ viewerPermission: "READ", isFork: false }) }),
+      ),
+    hint,
+  );
+  assert.doesNotThrow(() =>
+    ensureMaintainerAccess(
+      fake({ status: 0, stdout: JSON.stringify({ viewerPermission: "MAINTAIN", isFork: false }) }),
+    ),
+  );
+  assert.deepEqual(calls[0].args, ["repo", "view", "--json", "viewerPermission,isFork"]);
+  assert.deepEqual(calls[0].options, { capture: true, allowFailure: true });
+});
+
+test("regression: 非维护者运行 release 在任何 git 副作用之前被拒绝", async (t) => {
+  const value = releaseFixture(t);
+  value.options.ensureAccess = () => {
+    throw new Error("maintainers only");
+  };
+  await assert.rejects(() => releaseVersion("v0.2.74", value.options), /maintainers only/);
+  assert.ok(!value.calls.some(Array.isArray));
+  assert.ok(!value.calls.includes("align"));
+  assert.ok(!value.calls.includes("validate"));
 });
 
 test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {

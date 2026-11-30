@@ -84,8 +84,8 @@ const MENU = [
   ["2", "启动 Web 应用", startWeb],
   ["3", "启动桌面应用（固定 Electron）", startDesktop],
   ["4", "拉取最新 main", pullLatestMain],
-  ["5", "提交当前工作到 main", submitAndMergePr],
-  ["6", "执行集成/发布", releaseVersion],
+  ["5", "提交当前工作到 main（仅维护者）", submitAndMergePr],
+  ["6", "执行集成/发布（仅维护者）", releaseVersion],
   ["7", "退出", null],
 ];
 
@@ -112,9 +112,9 @@ Commands:
   desktop:prepare      Install the pinned Electron runtime (first installation only)
   pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
-  submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
+  submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge (maintainers only)
                        If a rebase was just resolved, the same command resumes
-  release <tag>        Validate latest main and push a version tag
+  release <tag>        Validate latest main and push a version tag (maintainers only)
 
 Options:
   --menu-text          Print menu labels for launcher contract tests
@@ -805,6 +805,46 @@ function ensureGitAndGh() {
   requireCommand("git", "Install Git.");
   resolveGhCommand(["auth", "status"]);
   gh(["auth", "status"], { capture: true });
+}
+
+/**
+ * 维护者闸门的纯判定：入参是 `gh repo view --json viewerPermission,isFork` 的解析结果或 null。
+ * 返回 null 表示放行，否则返回一句英文原因。读不到权限（info 为空）按「失败即拒绝」处理。
+ */
+export function maintainerAccessProblem(info) {
+  if (!info || typeof info !== "object") {
+    return "Could not determine your permission on this repository.";
+  }
+  if (info.isFork === true) return "This checkout's origin is a fork.";
+  if (!["WRITE", "MAINTAIN", "ADMIN"].includes(info.viewerPermission)) {
+    return `Your permission on this repository is ${info.viewerPermission || "unknown"}; write access is required.`;
+  }
+  return null;
+}
+
+/**
+ * submit-merge 与 release 会 push、开 PR、合并、推标签，只属于维护者；
+ * 贡献者的 origin 是自己的 fork，必须在任何副作用之前得到清晰提示。
+ */
+export function ensureMaintainerAccess(ghCommand = gh) {
+  const result = ghCommand(["repo", "view", "--json", "viewerPermission,isFork"], {
+    capture: true,
+    allowFailure: true,
+  });
+  let info = null;
+  if (result?.status === 0) {
+    try {
+      info = JSON.parse(result.stdout);
+    } catch {
+      info = null;
+    }
+  }
+  const problem = maintainerAccessProblem(info);
+  if (problem) {
+    throw new Error(
+      `${problem} This command is for maintainers. Contributors: push a branch to your fork and open a pull request — see CONTRIBUTING.md.`,
+    );
+  }
 }
 
 /** 只检查依赖是否齐（node_modules 与 Web 运行时的 next），不安装、不修复。 */
@@ -1645,6 +1685,7 @@ function rebaseInProgress() {
  */
 async function submitAndMergePr(messageArg) {
   ensureGitAndGh();
+  ensureMaintainerAccess();
 
   let branch = currentBranch();
   let divergentMainBase = null;
@@ -1756,6 +1797,7 @@ export async function releaseVersion(
   {
     rootDir = ROOT_DIR,
     ensureTools = ensureGitAndGh,
+    ensureAccess = ensureMaintainerAccess,
     requestTag = askReleaseTag,
     hasChanges = hasWorkingTreeChanges,
     gitCommand = git,
@@ -1769,6 +1811,7 @@ export async function releaseVersion(
   const tag = tagArg ?? (await requestTag());
   releaseTagVersion(tag);
   ensureTools();
+  ensureAccess();
   if (hasChanges()) {
     throw new Error("Release requires a clean working tree.");
   }

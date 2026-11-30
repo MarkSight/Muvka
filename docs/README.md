@@ -5,6 +5,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System architecture: the agent runtime, skills, workflow state, providers and the task center |
 | [PROJECT_SYSTEM.md](PROJECT_SYSTEM.md) | How a project is modeled: stages, objects and the data each stage leaves behind |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Setup, launcher commands, validation and packaging |
+| [MAINTAINING.md](MAINTAINING.md) | Maintainer routine: triage, reviewing outside pull requests, merging, releasing |
 | [dev-rules/environment-setup.md](dev-rules/environment-setup.md) | Installing dependencies, pinned runtimes and offline setup |
 | [dev-rules/repo-map.md](dev-rules/repo-map.md) | A guided map of the code: where each kind of change belongs |
 | [product-rules/](product-rules/README.md) | Product principles and generation behavior |

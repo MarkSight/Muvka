@@ -39,6 +39,53 @@ More detail (offline installs, the pinned Electron desktop shell, the Windows po
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/dev-rules/environment-setup.md](docs/dev-rules/environment-setup.md).
 A map of the code is in [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md).
 
+The launcher's `submit-merge` and `release` commands are for maintainers only; as a contributor, push a branch to your fork and open a pull request.
+
+## Your first pull request (fork workflow)
+
+External contributors do not push to this repository; you work in your own fork.
+
+```bash
+# 1. Fork on GitHub, then clone your fork
+git clone https://github.com/<you>/Muvka.git
+cd Muvka
+git remote add upstream https://github.com/MarkSight/Muvka.git
+
+# 2. Branch from the latest upstream main
+git fetch upstream
+git switch -c fix/short-description upstream/main
+
+# 3. Work, test, commit (see below), then push to your fork
+git push -u origin fix/short-description
+
+# 4. Open a pull request from your fork's branch to MarkSight/Muvka:main
+```
+
+Keep your branch current with `git fetch upstream && git rebase upstream/main` and push with
+`git push --force-with-lease` (only to your own branch). Maintainers can push fixes to your branch if you leave
+"Allow edits from maintainers" ticked.
+
+**The launcher's "submit" and "release" commands are for maintainers.** `node scripts/muvka.mjs submit-merge`
+and `release` push, open and merge pull requests and push tags in the repository you are logged in to; they
+refuse to run for forks and for accounts without write access. Use plain `git` and the GitHub web UI.
+
+### Issues, labels and getting assigned
+
+- Search existing issues first. Use the bug-report and feature-request templates.
+- Issues labelled **`good first issue`** are small and well scoped; **`help wanted`** means we would welcome a
+  pull request; **`accepted`** means a maintainer agreed with the approach. Comment on the issue before you
+  start so two people do not do the same work. There is no assignment bureaucracy: the first clear plan wins,
+  and an issue with no activity for 14 days is open again.
+- Questions that are not bugs belong in [SUPPORT.md](SUPPORT.md)'s channels, not in the issue tracker.
+
+### Versions and the changelog
+
+- **Do not change version numbers** (`package.json` versions are bumped by maintainers when merging or
+  releasing).
+- For a user-visible change, add one short line under today's date in [CHANGELOG.md](CHANGELOG.md), in the
+  `New`, `Improved` or `Fixed` group; write it for users, not for developers (no file paths or task codes).
+  Maintainers will tidy the wording while merging. Pure refactors, tests and docs do not need an entry.
+
 ## Making a change
 
 1. Fork the repository and create a branch from `main`.
@@ -84,9 +131,11 @@ The full rules, including who approves what, are in [GOVERNANCE.md](GOVERNANCE.m
 
 ## Commit identity
 
-Commits are public and permanent. Use your GitHub **noreply** address as the commit email, not a personal
-one: `git config user.email "<id>+<login>@users.noreply.github.com"` (find it under GitHub → Settings →
-Emails), and turn on **Block command line pushes that expose my email** in the same settings page.
+Commits carry the author name and email you configure, and they are public. **The choice is yours**: use your
+GitHub noreply address (`git config user.email "<id>+<login>@users.noreply.github.com"`, found under GitHub →
+Settings → Emails, plus **Block command line pushes that expose my email**) if you prefer privacy, or your own
+address if you want it credited to you. Maintainers never rewrite anyone's author or committer records; see
+[GOVERNANCE.md](GOVERNANCE.md#8-authorship-and-history).
 
 ## Ground rules
 
