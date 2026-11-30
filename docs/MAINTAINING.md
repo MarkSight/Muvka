@@ -20,6 +20,8 @@ done
 
 ## Reviewing an external pull request
 
+External pull requests (from forks or non-collaborators) are reviewed by **Asher** (@xieyikui699-ai) and
+merge only after his approval; other maintainers do not merge them without it (GOVERNANCE section 4).
 Contributor code is untrusted until reviewed.
 
 1. Read the diff **before** running anything. Pay special attention to `package.json` scripts and lifecycle
@@ -34,7 +36,7 @@ Contributor code is untrusted until reviewed.
 
 ## Merging
 
-- Use **Squash and merge** only. The title must read `type: summary`; do not add tool attribution lines.
+- An external pull request is merged only after Asher has approved it. Use **Squash and merge** only. The title must read `type: summary`; do not add tool attribution lines.
   Keep the contributor as the commit author (the default). Add `Co-authored-by:` only for human co-authors.
 - Edit `CHANGELOG.md` wording if the contributor added a line; add one yourself for user-visible changes.
 - Never push directly to `main` or force-push it. Delete the merged branch.

@@ -20,6 +20,8 @@
 
 ## Checklist
 
+<!-- Pull requests from forks are reviewed by Asher (@xieyikui699-ai) and merged only after his approval. -->
+
 - [ ] One logical change; the title follows `type: summary`
 - [ ] Tests added or updated (a bug fix has a test that fails without the fix); no existing test was weakened
 - [ ] `pnpm --filter <package> test`, `pnpm lint` and `pnpm typecheck` pass locally

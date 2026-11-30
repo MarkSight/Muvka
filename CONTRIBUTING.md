@@ -122,8 +122,10 @@ The full rules, including who approves what, are in [GOVERNANCE.md](GOVERNANCE.m
 
 ## Review and approval
 
-- A maintainer reviews your pull request, usually within 7 days. Ordinary changes need **one maintainer
-  approval**. Changes to protected areas (license and legal files, security-sensitive code, database schema,
+- **Pull requests from forks are reviewed by Asher** (@xieyikui699-ai), usually within 7 days, and are merged
+  **only after he has reviewed and approved them**. Other maintainers may comment, but nobody merges your pull
+  request without his approval.
+- Pull requests from collaborators with write access need **one maintainer approval**. Changes to protected areas (license and legal files, security-sensitive code, database schema,
   the credit ledger, provider capability claims, governance files) need the lead maintainer's approval.
 - Nobody approves their own pull request. Maintainers merge with **squash merge**; nobody pushes to `main`.
 - A pull request with no activity from the author for 30 days after review comments is closed and can be

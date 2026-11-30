@@ -65,8 +65,15 @@ A pull request can be merged only when **all** of these hold:
 
 - **Who reviews.** Maintainers review pull requests; the area owners in
   [`.github/CODEOWNERS`](.github/CODEOWNERS) are requested automatically. Anyone may leave comments.
+- **External pull requests are reviewed by Asher.** A pull request from a fork, or from anyone who is not a
+  collaborator with write access, is reviewed by the lead maintainer, Asher
+  ([@xieyikui699-ai](https://github.com/xieyikui699-ai)), and **may be merged only after he has reviewed it and
+  approved it**. Nobody else, including the repository owner and other maintainers, merges an external pull
+  request without that approval; other maintainers may comment and recommend but their approval does not
+  replace his. If Asher cannot review for more than 14 days, the repository owner may name a temporary
+  reviewer in a comment on the pull request, and that comment is recorded as the approval's authority.
 - **Approvals needed.**
-  - Ordinary changes: **1 maintainer approval**.
+  - Ordinary changes by collaborators: **1 maintainer approval** (external pull requests: Asher's, as above).
   - **Protected areas** need approval from the lead maintainer, and a second approval when another
     maintainer exists: license and legal files (`LICENSE`, `NOTICE`, `CLA.md`, `TRADEMARKS.md`,
     `LICENSING.md`), security-sensitive code (authentication, request security, outbound network policy,
@@ -87,14 +94,15 @@ A pull request can be merged only when **all** of these hold:
 
 ## 5. Merging
 
-- Only maintainers merge. The merge method is **squash merge**; the pull request title is the commit message
-  and carries no tool attribution lines.
+- Only maintainers merge, and an external pull request is merged only after Asher's approval (section 4). The
+  merge method is **squash merge**; the pull request title is the commit message and carries no tool
+  attribution lines.
 - Merge only after the requirements in section 3 and the approvals in section 4 are met.
 - Never push directly to `main`, never force-push `main`, and never rewrite published history (see section 8).
 - Merged branches are deleted. Reverts are ordinary pull requests with a link to the problem they fix.
 
 Recommended repository settings for `main`: require a pull request, require one approving review and review
-from code owners, dismiss stale approvals on new commits, require resolved conversations, require linear
+from code owners (the default owner of every path is Asher, which enforces his approval), dismiss stale approvals on new commits, require resolved conversations, require linear
 history, and block force pushes and deletion.
 
 ## 6. Security and conduct
@@ -174,8 +182,9 @@ Changes to this document go through the same pull request process and need the l
 ## 四、评审与审批
 
 - **谁评审**：维护者评审；[`CODEOWNERS`](.github/CODEOWNERS) 中的领域负责人会被自动请求评审；任何人都可评论。
+- **外部 PR 由 Asher 审核**：来自 fork、或来自没有写权限的非协作者的 PR，由首席维护者 Asher（[@xieyikui699-ai](https://github.com/xieyikui699-ai)）审核，**只有他审核并批准之后才能合并**。任何其他人（包括仓库所有者和其他维护者）都不得在没有他批准的情况下合并外部 PR；其他维护者可以评论和建议，但其批准不能替代他的批准。若 Asher 连续超过 14 天无法审核，仓库所有者可在该 PR 的评论里指定临时审核人，该评论即为批准依据。
 - **所需批准**：
-  - 普通改动：**1 位维护者批准**。
+  - 协作者的普通改动：**1 位维护者批准**（外部 PR 按上一条由 Asher 批准）。
   - **受保护区域**需要首席维护者批准，存在其他维护者时再加 1 位批准：许可证与法务文件（`LICENSE`、`NOTICE`、`CLA.md`、`TRADEMARKS.md`、`LICENSING.md`）、
     安全相关代码（认证、请求安全、出站网络策略、密钥处理、运行时宿主）、数据库 schema 与迁移（`packages/db`，入库即冻结）、积分账本及一切会产生费用的路径、
     provider 能力声明、本文件与 `CONTRIBUTING.md`。
@@ -187,11 +196,11 @@ Changes to this document go through the same pull request process and need the l
 
 ## 五、合并
 
-- 只有维护者合并，方式为 **squash merge**；PR 标题即提交信息，不带任何工具署名行。
+- 只有维护者合并，外部 PR 须在 Asher 批准之后才能合并（见第四节）；方式为 **squash merge**，PR 标题即提交信息，不带任何工具署名行。
 - 满足第三节与第四节后才可合并。
 - 不得直推 `main`、不得 force-push `main`、不得改写已发布历史；已合并分支删除；回滚也走普通 PR 并关联问题。
 
-`main` 的推荐仓库设置：必须经 PR、至少 1 个批准且需代码所有者评审、新提交使旧批准失效、必须解决所有对话、要求线性历史、禁止 force-push 与删除。
+`main` 的推荐仓库设置：必须经 PR、至少 1 个批准且需代码所有者评审（每个路径的默认所有者是 Asher，由此强制他的批准）、新提交使旧批准失效、必须解决所有对话、要求线性历史、禁止 force-push 与删除。
 
 ## 六、安全与行为准则
 

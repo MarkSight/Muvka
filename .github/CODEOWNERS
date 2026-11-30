@@ -1,9 +1,11 @@
 # Code owners are requested automatically for review. See GOVERNANCE.md for the approval rules.
+# External pull requests are reviewed by Asher (@xieyikui699-ai) and merge only after his approval.
 # Maintainers are, by default, the lead maintainer's (Asher's) collaborators with write access; add them (or a
 # GitHub team) to the patterns below as the group grows.
 # Later patterns take precedence over earlier ones.
 
-*                                  @MarkSight @xieyikui699-ai
+# Every path is owned by Asher: with "require review from code owners" enabled, nothing merges without his approval.
+*                                  @xieyikui699-ai
 
 # Legal and licensing (lead maintainer only)
 /LICENSE                           @MarkSight @xieyikui699-ai
