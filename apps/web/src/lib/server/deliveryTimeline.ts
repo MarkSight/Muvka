@@ -42,6 +42,7 @@ import {
 import { planDeliveryAudio } from "./deliveryAudioPlan";
 import type { StemItem } from "./ffmpeg";
 import { loadShotDialogueLines } from "./shotDialogueTimeline";
+import { dialogueSourceHash, staleDialogueAudioIds } from "./storyboardDialogueAudio";
 
 /** 时间线状态取值；`stale` 既会由 `markStale` 落库，也会在读快照时按指纹比对算出来。 */
 export const DELIVERY_TIMELINE_STATUSES = [
@@ -118,7 +119,7 @@ export interface TimelineShotFact {
   id: string;
   order: number;
   relationOrder: number;
-  dialogue: { audioPath: string | null; ttsTaskId: string | null };
+  dialogue: { audioPath: string | null; ttsTaskId: string | null; staleSourceHash?: string };
 }
 
 /** 解析后的条目：保留原始输入，外加排序键与参与指纹的源快照。 */
@@ -296,6 +297,7 @@ export function resolveShotFacts(
       episodeId: storyboards.scriptEpisodeId,
       order: storyboards.order,
       audioPath: storyboards.audioPath,
+      videoDesc: storyboards.videoDesc,
     })
     .from(storyboards)
     .where(inArray(storyboards.id, ids))
@@ -310,6 +312,7 @@ export function resolveShotFacts(
     );
   }
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const staleAudio = staleDialogueAudioIds(db, projectId, rows);
   const relationOrder = new Map(relations.map((row) => [row.storyboardId, row.relationOrder]));
   return domainSuccess(
     ids
@@ -321,6 +324,9 @@ export function resolveShotFacts(
         dialogue: {
           audioPath: byId.get(id)?.audioPath ?? null,
           ttsTaskId: loadShotDialogueLines(db, projectId, id)[0]?.taskId ?? null,
+          ...(staleAudio.has(id)
+            ? { staleSourceHash: dialogueSourceHash(byId.get(id)?.videoDesc) }
+            : {}),
         },
       }))
       .sort(

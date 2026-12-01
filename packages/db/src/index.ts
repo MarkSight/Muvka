@@ -13,4 +13,4 @@ export * from "./migrations.js";
 export * from "./legacy.js";
 export * from "./legacySchema.js";
 export * from "./slice.js";
-export { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
+export { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";

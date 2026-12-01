@@ -8,7 +8,7 @@
  * 边界：只读库，不写任何行；对白怎么合成见 `workers.ts:runTtsGeneration`。
  */
 import { type MuvkaDb, assets, storyboards, videoTrackStoryboards, videoTracks } from "@muvka/db";
-import { VideoDescSchema, readAssetVisualSpec } from "@muvka/shared";
+import { VideoDescSchema, readAssetVisualSpec, storyboardDialogueLines } from "@muvka/shared";
 import { and, asc, eq } from "drizzle-orm";
 import {
   type ShotAudioMode,
@@ -16,6 +16,7 @@ import {
   type ShotAudioRosterEntry,
   planShotAudio,
 } from "./shotAudioPlan";
+import { dialogueSourceHash } from "./storyboardDialogueAudio";
 import type { ShouldStripAudio } from "./videoRemoteRecovery";
 
 /**
@@ -55,7 +56,7 @@ export function loadStoryboardAudioPlan(
   projectId: string,
   storyboardId: string,
   roster: readonly ShotAudioRosterEntry[] = loadAudioRoster(db, projectId),
-): ShotAudioPlan {
+): ShotAudioPlan & { dialogueSourceHash: string } {
   const row = db
     .select({ videoDesc: storyboards.videoDesc })
     .from(storyboards)
@@ -63,11 +64,12 @@ export function loadStoryboardAudioPlan(
     .get();
   if (!row) throw new Error(`Storyboard not found: ${storyboardId}`);
   const desc = VideoDescSchema.parse(row.videoDesc);
-  return planShotAudio({
-    dialogue: desc.dialogue,
+  const plan = planShotAudio({
+    dialogue: storyboardDialogueLines(desc),
     soundEffects: desc.soundEffects,
     roster,
   });
+  return { ...plan, dialogueSourceHash: dialogueSourceHash(desc) };
 }
 
 /** 轨的成员分镜 id（按轨内顺序）；join 表出现之前建的轨回落到旧的 1:1 关联。 */

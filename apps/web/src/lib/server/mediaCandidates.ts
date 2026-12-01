@@ -100,6 +100,7 @@ interface RecordMediaCandidateInput {
   generationSnapshotRef?: string | null;
   /** prompt/模型/参考内容的稳定指纹，用于判断结果是否过期。 */
   inputFingerprint?: string | null;
+  dialogueSourceHash?: string | null;
   /** 只是「请求选中」：连续性管理的候选仍要先过门，门不过是存下来但不选中。 */
   select?: boolean;
   /** 创建时刻，epoch ms；缺省取当前时间。 */
@@ -948,6 +949,7 @@ export function recordMediaCandidate(db: MuvkaDb, input: RecordMediaCandidateInp
     model: input.model ?? null,
     generationSnapshotRef: input.generationSnapshotRef ?? null,
     inputFingerprint: input.inputFingerprint ?? null,
+    dialogueSourceHash: input.dialogueSourceHash ?? null,
     selected: requested && !managed,
     createdAt: timestamp,
     selectedAt: requested && !managed ? timestamp : null,
@@ -1102,6 +1104,12 @@ export function recordDerivedMediaCandidate(
       model: input.model ?? null,
       generationSnapshotRef,
       inputFingerprint,
+      dialogueSourceHash:
+        input.mediaKind === "audio"
+          ? (found.get(
+              input.sources.find((source) => source.role === "base")?.sourceCandidateId ?? "",
+            )?.dialogueSourceHash ?? null)
+          : null,
       // 衍生字节由本地加工产出，没有供应商原生音轨
       hasNativeAudio: false,
       selected: false,
@@ -1283,7 +1291,7 @@ export function ensureMediaCandidatesBackfilled(db: MuvkaDb): void {
  * 单条回填：已有选中候选就返回；已有同路径行且是旧行（无连续性证据）就提升为选中；
  * 都没有才登记一条新候选。`createdAt` 取业务行的更新时间，缺省用当前时间。
  */
-function backfillSelectedCandidate(
+export function backfillSelectedCandidate(
   db: MuvkaDb,
   input: {
     projectId: string;

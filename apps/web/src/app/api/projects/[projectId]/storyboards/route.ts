@@ -17,6 +17,7 @@ import {
   withMediaCandidateGateStatus,
 } from "@/lib/server/mediaCandidates";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
+import { staleDialogueAudioIds } from "@/lib/server/storyboardDialogueAudio";
 import { collectStoryboardPlanFindings } from "@/lib/server/storyboardPlanFindings";
 import { buildEpisodeTracks } from "@/lib/server/trackBuild";
 import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@muvka/db";
@@ -105,8 +106,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     return derivation ? { ...row, derivation } : row;
   });
 
+  const staleAudio = staleDialogueAudioIds(db, projectId, rows);
   return NextResponse.json({
-    storyboards: rows,
+    storyboards: rows.map((row) => ({ ...row, dialogueAudioStale: staleAudio.has(row.id) })),
     storyboardAssets: assetLinks,
     mediaCandidates: candidates,
     ...(scriptEpisodeId && !summary

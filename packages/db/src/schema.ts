@@ -1599,6 +1599,8 @@ export const mediaCandidates = sqliteTable(
     generationSnapshotRef: text("generation_snapshot_ref"),
     /** prompt/model/参考内容的稳定指纹，用于判断结果是否过期。 */
     inputFingerprint: text("input_fingerprint"),
+    /** 整镜录音所用的有效对白，与逐句检查点及视觉门指纹独立。 */
+    dialogueSourceHash: text("dialogue_source_hash"),
     /** 该视频候选的流里是否自带音轨。原生音画来自音视频合一模型
      * （H3 FL2VA/Ref2VA、Seedance 2.5），不需要单独的 TTS/音频生成；
      * 需要独立音轨的老候选为 false 或 NULL。 */

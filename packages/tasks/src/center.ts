@@ -29,7 +29,17 @@
  * worker 显式标注。`retryCount` 计的是本行的重试次数，业务侧的「重试 = 新 attempt 新任务」不走这里。
  */
 
-import { type MuvkaDb, and, eq, inArray, isNull, tasks } from "@muvka/db";
+import {
+  type DbTransaction,
+  type MuvkaDb,
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql,
+  tasks,
+} from "@muvka/db";
 import {
   HOST_RECOVERY_MAX_ATTEMPTS,
   HOST_RECOVERY_PAYLOAD_KEY,
@@ -72,6 +82,7 @@ export interface CreateTaskInput {
 export interface CreateTaskResult {
   task: TaskRow;
   reused: boolean;
+  resumed?: boolean;
 }
 
 /** 生产过程操作的任务输入：操作身份进 payload，用于跨终态的幂等去重。 */
@@ -239,30 +250,54 @@ export class TaskCenter {
    * 建任务，除非同一件事已经有 pending/running 的行。所有界面入口共用的重复提交闸门。
    *
    * 「同一件事」= type、model、关联对象、业务 payload 排序 JSON 全等（见 {@link equivalentTask}）。
-   * 已终止的任务不算，会新建一行；命中时原样返回既有行，`reused` 为 true。
+   * 默认只复用活动行。显式恢复时，仅重新排队此对象最近一次匹配的失败任务。
    */
-  createOrReuseActive(input: CreateTaskInput): CreateTaskResult {
+  createOrReuseActive(input: CreateTaskInput, resumeLatestFailed = false): CreateTaskResult {
     // 读和写必须落在同一个 SQLite 写事务里：先 SELECT 再 INSERT 会让两个并发请求
     // 都读到「没有活动任务」，从而对同一个 provider 操作重复下单。
-    const result = this.db.transaction((tx) => {
-      const existing = tx
-        .select()
-        .from(tasks)
-        .where(
-          and(eq(tasks.projectId, input.projectId), inArray(tasks.state, ["pending", "running"])),
-        )
-        .all()
-        .find((task) => equivalentTask(task, input));
-      if (existing) return { task: existing, reused: true } satisfies CreateTaskResult;
+    const result = this.db.transaction(
+      (tx) => {
+        const existing = tx
+          .select()
+          .from(tasks)
+          .where(
+            and(eq(tasks.projectId, input.projectId), inArray(tasks.state, ["pending", "running"])),
+          )
+          .all()
+          .find((task) => equivalentTask(task, input));
+        if (existing) return { task: existing, reused: true } satisfies CreateTaskResult;
 
-      const row = this.newTaskRow(input);
-      tx.insert(tasks).values(row).run();
-      const task = tx.select().from(tasks).where(eq(tasks.id, row.id)).get();
-      if (!task) throw new Error(`Task insert did not persist: ${row.id}`);
-      return { task, reused: false } satisfies CreateTaskResult;
-    });
-    if (!result.reused) {
-      this.notifyTaskChange("created", result.task);
+        if (resumeLatestFailed && input.relatedObject) {
+          const latest = tx
+            .select()
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.projectId, input.projectId),
+                eq(tasks.type, input.type),
+                sql`json_extract(${tasks.relatedObject}, '$.kind') = ${input.relatedObject.kind}`,
+                sql`json_extract(${tasks.relatedObject}, '$.id') = ${input.relatedObject.id}`,
+              ),
+            )
+            .orderBy(desc(tasks.createdAt), sql`rowid DESC`)
+            .limit(1)
+            .get();
+          if (latest?.state === "failed" && equivalentTask(latest, input)) {
+            const task = resetFailedTask(tx, latest.id);
+            if (task) return { task, reused: true, resumed: true };
+          }
+        }
+
+        const row = this.newTaskRow(input);
+        tx.insert(tasks).values(row).run();
+        const task = tx.select().from(tasks).where(eq(tasks.id, row.id)).get();
+        if (!task) throw new Error(`Task insert did not persist: ${row.id}`);
+        return { task, reused: false } satisfies CreateTaskResult;
+      },
+      { behavior: "immediate" },
+    );
+    if (!result.reused || result.resumed) {
+      this.notifyTaskChange(result.resumed ? "updated" : "created", result.task);
       this.requestTick();
     }
     return result;
@@ -360,25 +395,9 @@ export class TaskCenter {
    * 只按 id 操作，项目归属由调用方校验（route 层先查 `task.projectId`）。
    */
   retry(id: string): TaskRow | undefined {
-    const task = this.get(id);
-    if (!task || task.state !== "failed") return task;
-    this.db
-      .update(tasks)
-      // startTime/endTime 描述的是「这一次尝试」而不是整行：留着上次失败的 endTime，
-      // 会让重新排队的任务出现 endTime 早于 run() 即将写入的 startTime。
-      .set({
-        state: "pending",
-        failureReason: null,
-        retryCount: task.retryCount + 1,
-        startTime: null,
-        endTime: null,
-        workerOwner: null,
-        workerHeartbeatAt: null,
-      })
-      .where(eq(tasks.id, id))
-      .run();
-    const updated = this.get(id);
-    if (updated) this.notifyTaskChange("updated", updated);
+    const updated = resetFailedTask(this.db, id);
+    if (!updated) return this.get(id);
+    this.notifyTaskChange("updated", updated);
     this.requestTick();
     return updated;
   }
@@ -1076,6 +1095,23 @@ function withoutRuntimeMarkers(payload: Record<string, unknown> | null): Record<
 /** 关联对象规范化成 `kind:id`；null 与 undefined 都归一成空串。 */
 function relatedObjectKey(value: { kind: string; id: string } | null | undefined): string {
   return value ? `${value.kind}:${value.id}` : "";
+}
+
+function resetFailedTask(db: MuvkaDb | DbTransaction, id: string) {
+  return db
+    .update(tasks)
+    .set({
+      state: "pending",
+      failureReason: null,
+      retryCount: sql`${tasks.retryCount} + 1`,
+      startTime: null,
+      endTime: null,
+      workerOwner: null,
+      workerHeartbeatAt: null,
+    })
+    .where(and(eq(tasks.id, id), eq(tasks.state, "failed")))
+    .returning()
+    .get();
 }
 
 /** 键序无关的 JSON 序列化，供 payload 比较使用。 */

@@ -1,0 +1,1 @@
+ALTER TABLE `media_candidates` ADD `dialogue_source_hash` text;

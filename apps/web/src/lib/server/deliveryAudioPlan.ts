@@ -25,6 +25,7 @@ import {
 } from "./soundLibrary/ambientPlan";
 import { type MusicPlanShot, planMusic } from "./soundLibrary/musicPlan";
 import { resolveSoundCues } from "./soundLibrary/soundCueResolver";
+import { staleDialogueAudioIds } from "./storyboardDialogueAudio";
 import { loadAudioRoster, trackStoryboardIds } from "./trackAudioPlan";
 
 const ROOM_TONE = "amb.room_tone";
@@ -195,10 +196,12 @@ export function planDeliveryAudio(
           durationMs: layout.durationMs,
           mode: audio.mode,
           cues: resolved.cues,
-          dialogueWindows: loadShotDialogueLines(db, projectId, row.id).map((line) => ({
-            startMs: line.startMs,
-            endMs: line.endMs,
-          })),
+          dialogueWindows: staleDialogueAudioIds(db, projectId, [row]).has(row.id)
+            ? []
+            : loadShotDialogueLines(db, projectId, row.id).map((line) => ({
+                startMs: line.startMs,
+                endMs: line.endMs,
+              })),
         },
         music: {
           shotId: row.id,

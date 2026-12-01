@@ -79,6 +79,7 @@ import {
   splitMissingKeyframeFailures,
 } from "@/components/mediaCandidateStripModel";
 import { AudioStagePanel } from "@/components/production/AudioStagePanel";
+import { EpisodeDialogueDubbing } from "@/components/production/EpisodeDialogueDubbing";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { PlanFindingsList } from "@/components/production/PlanFindingsList";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
@@ -92,6 +93,7 @@ import {
 import { ProductionVideoModelControl } from "@/components/production/ProductionVideoModelControl";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
+import { useStoryboardBatch } from "@/components/production/useStoryboardBatch";
 import { ModelPicker } from "@/components/settings/ModelPicker";
 import {
   pickerValueToStoredTextModel,
@@ -162,7 +164,11 @@ import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import type { StoryboardPlanFinding } from "@/lib/server/storyboardPlanValidator";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
-import type { ModelParameterValues, PromptDependencyManifest } from "@muvka/shared";
+import {
+  type ModelParameterValues,
+  type PromptDependencyManifest,
+  storyboardDialogueLines,
+} from "@muvka/shared";
 import { type AssetMentionCatalogItem, renderAssetMentionParts } from "@muvka/shared/assetMentions";
 import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -706,6 +712,7 @@ function ProductionPageBody() {
               episodeId={episodeId}
               videoModel={manualVideoModel ? videoModel : null}
               videoModelParameters={manualVideoModel ? videoModelParameters : undefined}
+              onGoToAudio={() => goToStep("audio")}
               onGoToStoryboardTable={(id) =>
                 goToStep("storyboard_table", episodeId, id && `storyboard:${id}`)
               }
@@ -1596,8 +1603,7 @@ interface StoryboardRow {
   imagePath: string | null;
   /** 分镜图的生成状态，取值见 `GenerationState`。 */
   generationState: string;
-  /** 台词；为空时禁用配音生成（没有可读的文本）。 */
-  subtitle: string;
+  dialogueAudioStale?: boolean;
   audioPath: string | null;
   /** 配音（TTS）状态，与 `generationState` 分开维护。 */
   audioState: string;
@@ -1927,6 +1933,7 @@ function EpisodeStoryboardTable({
   ) : null;
 
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const confirmBatch = useStoryboardBatch(projectId, confirm);
   // 图片和配音是两个独立任务，各自维护「未生成」集合：图片看有没有画面，
   // 配音则要求有台词且还没有音频文件。在跑的行排除掉，快捷键不会重复排队。
   // 活动任务按类型一次性预索引；任务查询持续轮询且行数可达数百，
@@ -1948,7 +1955,12 @@ function EpisodeStoryboardTable({
   const audioUngenerated = useMemo(
     () =>
       rows
-        .filter((r) => r.subtitle?.trim() && !r.audioPath && !activeTtsTaskIds.has(r.id))
+        .filter(
+          (r) =>
+            storyboardDialogueLines(r.videoDesc).length &&
+            (!r.audioPath || r.dialogueAudioStale) &&
+            !activeTtsTaskIds.has(r.id),
+        )
         .map((r) => r.id),
     [rows, activeTtsTaskIds],
   );
@@ -1960,27 +1972,28 @@ function EpisodeStoryboardTable({
   const selectedAudioIds = useMemo(
     () =>
       selectedRows
-        .filter((r) => r.subtitle?.trim() && !activeTtsTaskIds.has(r.id))
+        .filter((r) => storyboardDialogueLines(r.videoDesc).length && !activeTtsTaskIds.has(r.id))
         .map((r) => r.id),
     [selectedRows, activeTtsTaskIds],
   );
   const allSelected = rows.length > 0 && selected.size === rows.length;
 
-  // 首次生成直接过；选中的行里只要有一行已有对应媒体（覆盖）就先弹确认。
+  // 批量动作报价后确认，单镜重新生成沿用覆盖确认。
   // 返回 false 表示用户取消，批量展开逻辑据此不推进进度。
-  const runImages = async (ids: string[]) => {
-    if (ids.length === 0) return false;
+  const runImages = async (ids: string[], batch = true) => {
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
-    await submitImages(ids);
-    return true;
+    return confirmBatch("image", ids, imageModel, overwrites, () => submitImages(ids), batch);
   };
-  const runAudio = async (ids: string[]) => {
-    if (ids.length === 0) return false;
+  const runAudio = async (ids: string[], batch = true) => {
     const overwrites = ids.some((id) => byId.get(id)?.audioPath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
-    generateAudio.mutate(ids);
-    return true;
+    return confirmBatch(
+      "tts",
+      ids,
+      null,
+      overwrites,
+      () => generateAudio.mutateAsync(ids),
+      batch,
+    ).catch(() => false);
   };
 
   // 11 列：勾选、分镜图、场-镜、时长、景别、运镜、提示词、台词、资产、状态、操作。
@@ -2238,7 +2251,7 @@ function EpisodeStoryboardTable({
                   label: t.generateAudio,
                   activeLabel: t.generating,
                   submittingLabel: t.generating,
-                  disabled: !row.subtitle?.trim(),
+                  disabled: !storyboardDialogueLines(row.videoDesc).length,
                   active: audioActive,
                   submitting: generateAudio.isPending,
                 });
@@ -2365,7 +2378,9 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2 leading-5 text-fg-muted">
-                        {row.subtitle || t.empty}
+                        {storyboardDialogueLines(row.videoDesc)
+                          .map(({ line }) => line)
+                          .join("\n") || t.empty}
                       </td>
                       <td className="px-2 py-2">
                         <AssetRefChips
@@ -2384,6 +2399,12 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2">
                         <StateChip state={row.generationState} />
+                        {row.dialogueAudioStale &&
+                          storyboardDialogueLines(row.videoDesc).length > 0 && (
+                            <p className="mt-1 text-11 text-status-danger-fg">
+                              {t.diagnosticCode_dialogue_audio_stale}
+                            </p>
+                          )}
                         {promptFailure && (
                           <div className="mt-1 space-y-1">
                             <p className="text-11 text-status-danger-fg">
@@ -2427,7 +2448,7 @@ function EpisodeStoryboardTable({
                               type="button"
                               className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={imageState.disabled}
-                              onClick={() => runImages([row.id])}
+                              onClick={() => runImages([row.id], false)}
                             >
                               {imageState.busy && <Loader2 size={12} className="animate-spin" />}
                               {imageState.label}
@@ -2438,12 +2459,12 @@ function EpisodeStoryboardTable({
                               disabled={audioState.disabled}
                               title={
                                 audioState.disabled
-                                  ? row.subtitle?.trim()
+                                  ? storyboardDialogueLines(row.videoDesc).length
                                     ? t.generateAudioDisabledBusy
                                     : t.generateAudioDisabledNoDialogue
                                   : undefined
                               }
-                              onClick={() => runAudio([row.id])}
+                              onClick={() => runAudio([row.id], false)}
                             >
                               {audioState.busy && <Loader2 size={12} className="animate-spin" />}
                               {audioState.label}
@@ -2649,6 +2670,7 @@ function EpisodeTracksPanel({
   videoModel,
   videoModelParameters,
   onGoToStoryboardTable,
+  onGoToAudio,
 }: {
   projectId: string;
   episodeId: string;
@@ -2658,6 +2680,7 @@ function EpisodeTracksPanel({
   videoModelParameters?: Record<string, unknown>;
   /** 缺已批准关键帧提示上的跳转：切到分镜表页签（采用 / 批准分镜图的地方）。 */
   onGoToStoryboardTable?: (storyboardId?: string) => void;
+  onGoToAudio: () => void;
 }) {
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
@@ -3113,6 +3136,13 @@ function EpisodeTracksPanel({
       >
         {videoStepAction()}
       </ProductionStep>
+      {tracks.length > 0 && (
+        <EpisodeDialogueDubbing
+          projectId={projectId}
+          episodeId={episodeId}
+          onGoToAudio={onGoToAudio}
+        />
+      )}
       <div className="flex items-center gap-2">
         <h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>
       </div>
