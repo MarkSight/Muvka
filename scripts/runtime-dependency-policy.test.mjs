@@ -16,7 +16,7 @@ import { pnpmArgsWithInstallDefaults } from "./muvka.mjs";
 const read = (path) => readFileSync(path, "utf8");
 
 test("Electron has one immutable exact pin and no updater/rebuild dependencies", () => {
-  assert.equal(ELECTRON_VERSION, "44.4.3");
+  assert.equal(ELECTRON_VERSION, "44.9.1");
   assert.equal(ELECTRON_UPDATES_ALLOWED, false);
   const manifest = JSON.parse(read("package.json"));
   assert.equal(manifest.devDependencies.electron, ELECTRON_VERSION);

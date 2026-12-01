@@ -52,6 +52,6 @@ pnpm fonts:build                          # 按 scripts/fonts/manifest.json 重�
 
 ## 不变量
 
-- 固定版 Electron 44.4.3 只允许首次准备，禁止升级、重装与自动下载；版本唯一来源是 `scripts/electron-runtime.mjs` 的 `ELECTRON_VERSION`，`runtime-dependency-policy.test.mjs` 锁定 `package.json` / `pnpm-lock.yaml` 同版本。
+- 固定版 Electron 44.9.1 只允许首次准备，禁止升级、重装与自动下载；版本唯一来源是 `scripts/electron-runtime.mjs` 的 `ELECTRON_VERSION`，`runtime-dependency-policy.test.mjs` 锁定 `package.json` / `pnpm-lock.yaml` 同版本。
 - 凭证不入仓：provider 密钥、会话密钥、审批签名密钥都只在 Data Root 下（`secrets.ts`、`approvalHost.ts`），测试只用明显无效的假值。
 - 不新增全局安装步骤：所有工具通过 `pnpm` 与仓库脚本提供，不要求贡献者改系统 PATH（ffmpeg 除外，已在上文声明）。

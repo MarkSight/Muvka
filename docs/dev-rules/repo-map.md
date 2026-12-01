@@ -48,7 +48,7 @@
 | --- | --- |
 | `muvka.mjs` | 一键启动器：`install` `start-web` `start-desktop` `pull-main` `submit-merge` `release`；跨机同步与合并语义见 [DEVELOPMENT.md](../DEVELOPMENT.md) |
 | `runtime-host.mjs` / `desktop-runtime.mjs` / `desktop-main.mjs` | 本地运行时宿主（`next start` 子进程、Data Root 锁）、桌面壳后端、Electron main |
-| `electron-runtime.mjs` | 固定版 Electron 44.4.3 的路径解析与首次准备 |
+| `electron-runtime.mjs` | 固定版 Electron 44.9.1 的路径解析与首次准备 |
 | `package-portable.mjs` / `portable-launcher.mjs` | Windows x64 绿色包 |
 | `repository-policy.mjs` / `security-headers.mjs` / `version.mjs` | 行尾与品牌政策、安全头、版本自动化（各有同名 `.test.mjs`） |
 | `document-merge*.mjs` | `CHANGELOG.md` 与 `docs/**/*.md` 的确定性三方合并驱动 |
