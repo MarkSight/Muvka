@@ -7,7 +7,7 @@ Setup, launcher commands, validation and packaging. For contribution rules see
 
 - Node.js ≥ 22.12 and pnpm 10.34.5 (see `engines` and `packageManager` in the root `package.json`).
 - Windows is the primary development platform; macOS is supported through `muvka.command`.
-- The desktop window uses a pinned Electron version (44.4.3). It is prepared once by the install step and is
+- The desktop window uses a pinned Electron version (44.9.1). It is prepared once by the install step and is
   never upgraded or reinstalled automatically.
 
 ## Launcher

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { runInstallProcess } from "./install-process.mjs";
 
 // 用户决定 2026-09-20：版本不可变，不提供升级/重装命令，也不做版本查询。
-export const ELECTRON_VERSION = "44.4.3";
+export const ELECTRON_VERSION = "44.9.1";
 export const ELECTRON_UPDATES_ALLOWED = false;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,7 +45,7 @@ function productStateRoot(stateRoot) {
  *
  * 状态目录按平台取：Windows 用 `LOCALAPPDATA`（回退 `~/AppData/Local`），macOS 用
  * `~/Library/Application Support`，Linux 用 `XDG_DATA_HOME`（回退 `~/.local/share`）；
- * 目录名带版本、平台与架构，不同组合互不覆盖。
+ * 目录名与收据文件名都带版本、平台与架构，不同组合互不覆盖，已准备好的旧版本目录不会被改动。
  * 可执行文件相对路径同样分平台：Windows 是 `electron.exe`，macOS 是
  * `Electron.app/Contents/MacOS/Electron`，Linux 是 `electron`。
  * 平台或架构不在支持列表时抛错；返回的字段都是宿主文件系统路径。
@@ -79,7 +79,7 @@ export function electronLayout({
     platform,
     arch,
     executable: join(dist, relativeExecutable),
-    receipt: join(root, "electron-install.json"),
+    receipt: join(root, `electron-install-${ELECTRON_VERSION}-${platform}-${arch}.json`),
   };
 }
 

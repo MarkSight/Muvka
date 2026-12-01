@@ -4,6 +4,10 @@ This file records user-visible changes, merged by day. Early entries are in Chin
 
 ## 2026-12-01
 
+### Improved
+
+- 桌面窗口运行时升级到 Electron 44.9.1，包含上游针对被攻破中间证书的安全缓解。已安装的旧版本目录保持不动，新版本首次使用时执行一次桌面运行时准备。
+
 ### Fixed
 
 - 制作页按分镜实际台词配音。改词后正式交付会提示补配音；失败重试会复用已完成且输入相同的句子。
