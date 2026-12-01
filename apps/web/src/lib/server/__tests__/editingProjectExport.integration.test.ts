@@ -235,11 +235,11 @@ describe("editing project export integration (E03-F01-002, no mocked boundary be
 
     const result = buildEditingProject(snapshot.value, createLocalMediaResolver(db));
     expect(result.missing).toHaveLength(0);
-    expect(result.xml).toContain('duration="5000/1000s"');
+    expect(result.xml).toContain('duration="120/24s"');
     // 两个片段顺序拼接，第二个片段的起点是第一个的 outMs，即 5000ms；时间值按 FCPXML 的分数秒写
     expect(result.xml.indexOf("clip-0")).toBeLessThan(result.xml.indexOf("clip-1"));
-    expect(result.xml).toContain('offset="0/1000s"');
-    expect(result.xml).toContain('offset="5000/1000s"');
+    expect(result.xml).toContain('offset="0/24s"');
+    expect(result.xml).toContain('offset="120/24s"');
   });
 
   it("(2) C-D2 媒体缺失: 拒绝且零文件产出（目标目录无新增文件）", () => {
@@ -302,7 +302,7 @@ describe("editing project export integration (E03-F01-002, no mocked boundary be
     // 片段 a 转场为空，不生成 <transition>，即硬切；片段 b 有转场，应当生成一个 <transition>
     expect(result.xml).toContain("<transition");
     // 片段 b 的字幕映射到 <caption>
-    expect(result.xml).toContain("<caption>字幕文本</caption>");
+    expect(result.xml).toContain("<text-style>字幕文本</text-style>");
     // 片段 b 的 overlay 刻意不映射，只在 unmapped 里报出来
     expect(result.xml).not.toContain("GAME LOGO");
     expect(result.unmapped).toEqual([{ itemId: expect.any(String), field: "overlay" }]);

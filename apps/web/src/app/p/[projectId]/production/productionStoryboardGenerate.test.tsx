@@ -202,6 +202,15 @@ describe("storyboard table image generation", () => {
     fireEvent.click(screen.getByRole("button", { name: /Select ungenerated images/ }));
     const submit = await screen.findByRole("button", { name: "Generate selected images (9)" });
     fireEvent.click(submit);
+    const dialog = await screen.findByRole("dialog");
+    expect(generatePosts()).toHaveLength(0);
+    fireEvent.click(within(dialog).getByText("Cancel", { selector: "button" }));
+    expect(generatePosts()).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(submit);
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
+    );
     await waitFor(() => expect(generatePosts()).toHaveLength(1));
     expect((generatePosts()[0]?.json.storyboardIds as string[]).length).toBe(9);
   });
@@ -211,6 +220,18 @@ describe("storyboard table image generation", () => {
     const audio = await screen.findAllByRole("button", { name: "Generate audio" });
     expect(audio[0]).toBeDisabled();
     expect(audio[0]).toHaveAttribute("title", expect.stringMatching(/dialogue/i));
+  });
+
+  it("shows and enables only the dialogue actually sent to synthesis", async () => {
+    harness.storyboards = [
+      row(0, { subtitle: "", videoDesc: { dialogue: [{ line: "Tomorrow" }] } }),
+      row(1, { subtitle: "On-screen title", videoDesc: { dialogue: [] } }),
+    ];
+    renderPage();
+    expect(await screen.findByText("Tomorrow")).toBeVisible();
+    const buttons = screen.getAllByRole("button", { name: "Generate audio" });
+    expect(buttons[0]).toBeEnabled();
+    expect(buttons[1]).toBeDisabled();
   });
 
   it("highlights a failed storyboard prompt and offers a per-shot retry", async () => {

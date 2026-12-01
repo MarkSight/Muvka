@@ -601,6 +601,31 @@ describe("runTtsGeneration（按句克隆合成）", () => {
     expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toHaveLength(2);
   });
 
+  it("discards a mix if the dialogue changes during rendering and resumes only the remaining lines", async () => {
+    const db = makeDb();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    const first = line("ast_lin", "林晚", "第一句");
+    seedShot(db, [first, line("ast_lin", "林晚", "第二句")]);
+    const deps = fakeDeps();
+    const render = deps.runFfmpeg;
+    deps.runFfmpeg = async (args) => {
+      await render(args);
+      db.update(storyboards)
+        .set({ videoDesc: { dialogue: [first] } })
+        .where(eq(storyboards.id, "sb_1"))
+        .run();
+    };
+    await expect(runTtsGeneration(db, ttsTask(), undefined, deps)).rejects.toThrow(
+      "dialogue_audio_stale",
+    );
+    expect(db.select().from(storyboards).get()?.audioPath).toBeNull();
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+    expect(fakeProvider.speech).toHaveLength(2);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1").map((entry) => entry.text)).toEqual([
+      "第一句",
+    ]);
+  });
+
   it.each(["台词", "锚点转写", "连接"] as const)(
     "regression: %s变化后同任务不误用旧句（2026-10-16）",
     async (changed) => {

@@ -401,6 +401,7 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   aspect_not_deliverable: { key: "diagnosticCode_aspect_not_deliverable" },
   aspect_mismatch: { key: "diagnosticCode_aspect_mismatch" },
   dialogue_audio_missing: { key: "diagnosticCode_dialogue_audio_missing" },
+  dialogue_audio_stale: { key: "diagnosticCode_dialogue_audio_stale" },
   dialogue_exceeds_clip: { key: "diagnosticCode_dialogue_exceeds_clip" },
   source_below_720p: { key: "diagnosticCode_source_below_720p" },
   // 首帧版式 / 复制存疑（D-314）：服务端写 `keyframe_confirmation_required: 存疑项 {证据 JSON}`，

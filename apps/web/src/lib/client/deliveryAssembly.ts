@@ -25,6 +25,7 @@ export const ASSEMBLY_BLOCKERS = [
   "aspect_not_deliverable",
   "aspect_mismatch",
   "dialogue_audio_missing",
+  "dialogue_audio_stale",
   "dialogue_exceeds_clip",
   "source_below_720p",
 ] as const;

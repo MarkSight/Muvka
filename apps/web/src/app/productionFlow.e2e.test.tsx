@@ -140,6 +140,10 @@ test("a creator can finish one episode using only Next and its candidate picker"
     await next("分镜表");
     await next("生成分镜表");
     await next("补齐分镜图（1 镜）");
+    const quote = page.getByRole("dialog", { name: "确认批量生成" });
+    await expect(quote).toContainText("1 张分镜图");
+    expect(submitted).not.toContain("frame");
+    await quote.getByRole("button", { name: "确认", exact: true }).click();
     await next("视频轨道");
     await next("生成缺少的视频提示词（1 条）");
     await next("生成缺少的视频（1 条）");

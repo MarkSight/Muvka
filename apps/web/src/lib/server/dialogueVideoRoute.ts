@@ -17,6 +17,7 @@ import { and, eq } from "drizzle-orm";
 import { encodeModelRef } from "./llm";
 import { planShotTiming } from "./shotAudioPlan";
 import { loadShotDialogueLines } from "./shotDialogueTimeline";
+import { staleDialogueAudioIds } from "./storyboardDialogueAudio";
 import { loadStoryboardAudioPlan, trackStoryboardIds } from "./trackAudioPlan";
 
 /** 只有这个模型的对白镜头会切到口型图；首尾帧等其他 H3 档位口型图接不了尾帧，保持原路线。 */
@@ -53,11 +54,17 @@ export function planDialogueVideoRoute(
   if (storyboardIds.length !== 1 || !storyboardId) return null;
   const plan = loadStoryboardAudioPlan(db, input.projectId, storyboardId);
   if (plan.mode !== "tts_driven" || !plan.hasInFrameSpeaker) return null;
-  const audioPath = db
-    .select({ audioPath: storyboards.audioPath })
+  const row = db
+    .select({
+      id: storyboards.id,
+      audioPath: storyboards.audioPath,
+      videoDesc: storyboards.videoDesc,
+    })
     .from(storyboards)
     .where(and(eq(storyboards.projectId, input.projectId), eq(storyboards.id, storyboardId)))
-    .get()?.audioPath;
+    .get();
+  if (!row || staleDialogueAudioIds(db, input.projectId, [row]).has(row.id)) return null;
+  const audioPath = row.audioPath;
   const lines = loadShotDialogueLines(db, input.projectId, storyboardId);
   if (!audioPath || lines.length === 0) return null;
 

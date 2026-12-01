@@ -11,6 +11,7 @@ import {
 } from "./__fixtures__/deliveryAssemblyKit";
 import { setProjectSoundChoice } from "./dataObjects/projectSoundChoiceCommands";
 import { type AssemblyReadinessDeps, deliveryAssemblyReadiness } from "./deliveryAssemblyReadiness";
+import { applyStoryboardEdit } from "./storyboardWrite";
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   projectId: KIT_PROJECT_ID,
@@ -50,6 +51,27 @@ function deps(override: DepsOverride = {}): AssemblyReadinessDeps {
 }
 
 describe("deliveryAssemblyReadiness（D-506、D-504）", () => {
+  it("blocks an old recording after editing dialogue and accepts it again after undo", async () => {
+    const db = makeAssemblyDb();
+    const { storyboardId } = addTrack(db, 1, { dialogueLines: 1, audioPath: "original.wav" });
+    addTtsLines(db, storyboardId, "original", [900]);
+    selectTtsPremix(db, storyboardId, "original", "original.wav");
+    const edit = (line: string) =>
+      applyStoryboardEdit(db, KIT_PROJECT_ID, storyboardId, {
+        dialogue: [{ characterAssetId: "ast", speaker: "", line, kind: "dialogue" }],
+      });
+    try {
+      expect((await deliveryAssemblyReadiness(db, input(), deps())).ready).toBe(true);
+      expect(edit("明天见")).toMatchObject({ ok: true, storyboard: { audioPath: "original.wav" } });
+      const changed = await deliveryAssemblyReadiness(db, input(), deps());
+      expect(changed.ready).toBe(false);
+      expect(changed.tracks[0]?.draftOnly).toContain("dialogue_audio_stale");
+      expect(edit("台词")).toMatchObject({ ok: true });
+      expect((await deliveryAssemblyReadiness(db, input(), deps())).ready).toBe(true);
+    } finally {
+      db.$client.close();
+    }
+  });
   it("全部满足：可正式装配，给出基础事实", async () => {
     const db = makeAssemblyDb();
     addTrack(db, 1);

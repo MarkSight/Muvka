@@ -114,7 +114,7 @@ describe("buildEditingProject (C-1)", () => {
   it("C-D5: non-empty subtitle maps to a caption entry", () => {
     const snapshot = makeSnapshot([makeItem({ subtitle: { text: "你好" } })]);
     const result = buildEditingProject(snapshot, alwaysOk);
-    expect(result.xml).toContain("<caption>你好</caption>");
+    expect(result.xml).toContain("<text-style>你好</text-style>");
     assertWellFormedXml(result.xml);
   });
 
@@ -124,6 +124,20 @@ describe("buildEditingProject (C-1)", () => {
     expect(result.xml).not.toContain("GAME NAME");
     expect(result.unmapped).toEqual([{ itemId: "item-1", field: "overlay" }]);
     assertWellFormedXml(result.xml);
+  });
+
+  it("preserves portrait framing, a nonzero source trim and an escaped media URL", () => {
+    const snapshot = makeSnapshot([makeItem({ inMs: 1500, outMs: 3500 })]);
+    snapshot.timeline.aspectRatio = "9:16";
+    const result = buildEditingProject(snapshot, () => ({
+      ok: true,
+      filePath: "/media/My shot#1.mp4",
+    }));
+    expect(result.xml).toContain('width="1080" height="1920" frameDuration="1/24s"');
+    expect(result.xml).toContain('offset="0/24s" start="36/24s" duration="48/24s"');
+    expect(result.xml).toMatch(
+      /<media-rep kind="original-media" src="file:\/\/\/[^"]*My%20shot%231\.mp4"/,
+    );
   });
 
   it("produces XML the well-formedness check can parse without error", () => {

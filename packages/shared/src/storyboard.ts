@@ -190,7 +190,7 @@ export const VideoDescSchema = z.object({
       z.object({
         /** 说话角色资产 ID；null 表示旁白或无主台词。 */
         characterAssetId: z.string().nullable().default(null),
-        speaker: z.string(),
+        speaker: z.string().default(""),
         line: z.string(),
         /** 对白、旁白或内心独白的类型标记。 */
         kind: z.string().default("dialogue"),
@@ -202,6 +202,18 @@ export const VideoDescSchema = z.object({
   /** 与具体 provider 无关、可持久保存的镜头连续性事实。 */
   continuityState: ShotContinuityStateSchema.optional(),
 });
+
+/** 有效对白是配音入口、合成与交付共同使用的镜头文本。兼容早期没有说话人名字的行。 */
+export function storyboardDialogueLines(videoDesc: unknown) {
+  const parsed = VideoDescSchema.shape.dialogue.safeParse(
+    (videoDesc as { dialogue?: unknown } | null)?.dialogue,
+  );
+  return parsed.success
+    ? parsed.data
+        .filter(({ line }) => line.trim())
+        .map((entry) => ({ ...entry, line: entry.line.trim() }))
+    : [];
+}
 /** 视频描述的应用类型；调用方可暂不提供镜头强度、运动区域、机位与轴线说明（解析时由 schema 补默认值）。 */
 export type VideoDesc = Omit<
   z.infer<typeof VideoDescSchema>,
