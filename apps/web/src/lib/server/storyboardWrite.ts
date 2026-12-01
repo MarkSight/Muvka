@@ -49,6 +49,7 @@ import {
   snapshotEpisodeBeforeMutation,
 } from "./episodeRevisionSnapshot";
 import { deleteStoryboardRows } from "./mediaMutations";
+import { rememberLegacyDialogueSource } from "./storyboardDialogueAudio";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 import { buildEpisodeTracks } from "./trackBuild";
 
@@ -630,6 +631,8 @@ export function applyStoryboardEdit(
   // 中途崩溃不能留下 join 行与 relatedAssetIds/videoDesc 各说各话的半态。
   db.transaction((tx) => {
     if (replacementRefs) replaceStoryboardAssets(tx, projectId, storyboardId, replacementRefs);
+    if (patch.dialogue !== undefined)
+      rememberLegacyDialogueSource(tx, projectId, current, videoDesc);
     tx.update(storyboards)
       .set({
         // 这是手动/agent 编辑路径，不是标准创作服务（后者经 promptGeneration 的写提示词入口），

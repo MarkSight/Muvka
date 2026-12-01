@@ -6,6 +6,7 @@ declare module "better-sqlite3" {
     }
 
     interface Statement {
+      pluck(toggle?: boolean): this;
       run(...params: unknown[]): RunResult;
       get(...params: unknown[]): unknown;
       all(...params: unknown[]): unknown[];
@@ -23,7 +24,7 @@ declare module "better-sqlite3" {
   }
 
   class Database implements Database.Database {
-    constructor(filename: string);
+    constructor(filename: string, options?: { fileMustExist?: boolean });
     prepare(source: string): Database.Statement;
     transaction<T extends (...args: never[]) => unknown>(
       fn: T,

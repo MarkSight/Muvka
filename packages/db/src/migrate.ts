@@ -1212,6 +1212,14 @@ function reconcileLegacyMigrations(db: MuvkaDb, folder: string) {
         .replace(/^CREATE (UNIQUE )?INDEX /i, "CREATE $1INDEX IF NOT EXISTS ");
     },
   );
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    20,
+    () => columnExists(db, "media_candidates", "dialogue_source_hash"),
+    () => null,
+  );
 }
 
 /**

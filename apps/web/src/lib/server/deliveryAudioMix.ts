@@ -34,6 +34,7 @@ import {
   withSceneCrossfade,
 } from "./ffmpeg";
 import { loadShotDialogueLines } from "./shotDialogueTimeline";
+import { staleDialogueAudioIds } from "./storyboardDialogueAudio";
 
 /** 场景切换处床的交叉淡化时长，ms（与 `ambientPlan` 的 `sceneFadeMs` 同值）。 */
 const SCENE_CROSSFADE_MS = 300;
@@ -102,11 +103,17 @@ export async function buildDeliveryMix(
   for (const item of items) {
     for (const layout of layoutItemShots(db, projectId, item)) {
       const shotStart = item.startMs + layout.offsetMs;
-      const audioPath = db
-        .select({ audioPath: storyboards.audioPath })
+      const row = db
+        .select({
+          id: storyboards.id,
+          audioPath: storyboards.audioPath,
+          videoDesc: storyboards.videoDesc,
+        })
         .from(storyboards)
         .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, layout.storyboardId)))
-        .get()?.audioPath;
+        .get();
+      if (!row || staleDialogueAudioIds(db, projectId, [row]).has(row.id)) continue;
+      const audioPath = row.audioPath;
       if (audioPath) {
         const path = materializeForProvider(audioPath);
         const fileDurationMs = await probeDurationMs(path);

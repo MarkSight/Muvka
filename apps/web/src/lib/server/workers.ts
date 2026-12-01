@@ -389,7 +389,11 @@ import { hydrateProviderConfig } from "./secrets";
 import type { ShotAudioLine } from "./shotAudioPlan";
 import { withContinuityOutfits } from "./shotCastContinuity";
 import { buildDialoguePremixFfmpegArgs, layoutDialogueLines } from "./shotDialoguePremix";
-import { encodeTtsLineFingerprint, loadShotDialogueLines } from "./shotDialogueTimeline";
+import {
+  encodeTtsLineFingerprint,
+  encodeTtsPremix,
+  loadShotDialogueLines,
+} from "./shotDialogueTimeline";
 import { buildShotCast } from "./shotRoster";
 import { resolveRosterGender } from "./shotRoster";
 import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
@@ -401,6 +405,7 @@ import {
   runSpeechTranscription,
 } from "./speechTranscriptionWorker";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
+import { dialogueSourceHash } from "./storyboardDialogueAudio";
 import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
@@ -8322,6 +8327,7 @@ export async function runTtsGeneration(
     const transport = voiceTransport(resolved);
     const probeDurationMs = deps.probeDurationMs ?? probeAudioDurationMs;
     const previousLines = loadShotDialogueLines(db, task.projectId, storyboardId, task.id);
+    const premixLineIds: string[] = [];
     const synthesized: {
       line: ShotAudioLine;
       anchor: LineAnchor;
@@ -8413,7 +8419,7 @@ export async function runTtsGeneration(
         previousCandidate?.inputFingerprint !== inputFingerprint ||
         previousCandidate.filePath !== filePath
       ) {
-        recordMediaCandidate(db, {
+        const saved = recordMediaCandidate(db, {
           projectId: task.projectId,
           targetKind: "storyboard",
           targetId: storyboardId,
@@ -8424,7 +8430,8 @@ export async function runTtsGeneration(
           model: resolved.modelName,
           inputFingerprint,
         });
-      }
+        premixLineIds.push(saved.id);
+      } else premixLineIds.push(previousCandidate.id);
     }
 
     const placed = layoutDialogueLines(
@@ -8447,6 +8454,14 @@ export async function runTtsGeneration(
     const premixRef = toDataRef(premixPath);
 
     db.transaction(() => {
+      const current = db
+        .select({ videoDesc: storyboards.videoDesc })
+        .from(storyboards)
+        .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, storyboardId)))
+        .get();
+      if (!current || dialogueSourceHash(current.videoDesc) !== plan.dialogueSourceHash) {
+        throw Object.assign(new Error("dialogue_audio_stale"), { retry: { retry: false } });
+      }
       transitionStoryboardAudio(db, voiceContext(task), storyboardId, "succeed", {
         audioPath: premixRef,
       });
@@ -8459,7 +8474,8 @@ export async function runTtsGeneration(
         state: "succeeded",
         prompt: promptText,
         model: resolved.modelName,
-        inputFingerprint: `tts-premix:${task.id}`,
+        inputFingerprint: encodeTtsPremix(task.id, premixLineIds),
+        dialogueSourceHash: plan.dialogueSourceHash,
         select: true,
       });
     });

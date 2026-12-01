@@ -163,7 +163,7 @@ export async function resolveAudioEditSource(
   const taskId = dialogueTaskIdOfMix(row);
   const axis =
     role.audioEditMode === "lines" && taskId
-      ? loadShotDialogueLineCandidates(db, projectId, storyboardId, taskId)
+      ? loadShotDialogueLineCandidates(db, projectId, storyboardId, taskId, row.inputFingerprint)
       : [];
   const sourceDurationMs = await (deps.probeDurationMs ?? probeAudioFileMs)(
     materializeForProvider(row.filePath),

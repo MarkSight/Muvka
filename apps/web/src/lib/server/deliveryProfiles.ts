@@ -89,7 +89,7 @@ const REQUIRED_AUDIO = {
   truePeak: { max: -1 },
 } as const;
 /** 交付帧率：24 fps（H3 原生帧率，轨成片统一重采样到它）。 */
-const DELIVERY_FPS = { value: 24, tolerance: 0.01 } as const;
+export const DELIVERY_FPS = { value: 24, tolerance: 0.01 } as const;
 /** 字幕必填，并要求校验 cue 时序（非重叠、不超出时长）。 */
 const REQUIRED_SUBTITLES = { required: true, validateCues: true } as const;
 

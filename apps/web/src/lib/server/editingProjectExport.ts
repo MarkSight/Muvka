@@ -9,8 +9,11 @@
  * 单位：时间入口是 ms（`inMs`/`outMs`/`durationMs`），XML 里一律换成有理数秒。
  */
 
+import { pathToFileURL } from "node:url";
 import { type MuvkaDb, materializeForProvider, mediaCandidates } from "@muvka/db";
+import { aspectPixels } from "@muvka/shared";
 import { eq } from "drizzle-orm";
+import { DELIVERY_FPS, deliveryProfileForAspect } from "./deliveryProfiles";
 import type { DeliveryTimelineItem, DeliveryTimelineSnapshot } from "./deliveryTimeline";
 import { isMissingLocalFile } from "./storage";
 
@@ -20,8 +23,6 @@ import { isMissingLocalFile } from "./storage";
  */
 export const EDITING_PROJECT_FORMAT_VERSION = "fcpxml-1.9" as const;
 
-/** 序列帧率固定 29.97 非整数帧率，写成 FCPXML 的有理数形式。 */
-const EDITING_PROJECT_FRAME_RATE = "30000/1001s";
 /** 转场时长缺省值，单位 ms；条目没写 `durationMs` 或值不合法时用它。 */
 const EDITING_PROJECT_TRANSITION_DEFAULT_DURATION_MS = 1000;
 
@@ -64,8 +65,8 @@ function escapeXmlText(value: string): string {
 }
 
 /** 毫秒转 FCPXML 的有理数秒，负数钳到 0，小数四舍五入。 */
-function msToRationalSeconds(ms: number): string {
-  return `${Math.max(0, Math.round(ms))}/1000s`;
+function toFrame(ms: number, fps: number): number {
+  return Math.max(0, Math.round((ms * fps) / 1000));
 }
 
 /**
@@ -96,17 +97,22 @@ function transitionDurationMs(transition: Record<string, unknown>): number {
 interface ResolvedClip {
   item: DeliveryTimelineItem;
   filePath: string;
-  /** 该片段在序列里的起点，单位 ms，从 0 累加得到。 */
-  offsetMs: number;
-  /** 片段时长，单位 ms，等于 `outMs - inMs`。 */
-  durationMs: number;
+  resourceId: string;
+  offset: number;
+  start: number;
+  frames: number;
 }
 
 /**
  * 生成 spine 片段：`transition` 非空才写转场节点，空对象即硬切（C-D4）；
  * 字幕非空时挂 caption（C-D5）；overlay 非空只记进 `unmapped`，刻意不映射（C-D6）。
  */
-function buildSpineXml(clips: ResolvedClip[], unmapped: EditingProjectUnmappedEntry[]): string {
+function buildSpineXml(
+  clips: ResolvedClip[],
+  fps: number,
+  locale: string,
+  unmapped: EditingProjectUnmappedEntry[],
+): string {
   const parts: string[] = [];
   for (const clip of clips) {
     const { item } = clip;
@@ -116,17 +122,17 @@ function buildSpineXml(clips: ResolvedClip[], unmapped: EditingProjectUnmappedEn
 
     if (Object.keys(transition).length > 0) {
       parts.push(
-        `      <transition name="${escapeXmlText(transitionName(transition))}" offset="${msToRationalSeconds(clip.offsetMs)}" duration="${msToRationalSeconds(transitionDurationMs(transition))}"/>`,
+        `      <transition name="${escapeXmlText(transitionName(transition))}" offset="${clip.offset}/${fps}s" duration="${Math.min(clip.frames, Math.max(1, toFrame(transitionDurationMs(transition), fps)))}/${fps}s"/>`,
       );
     }
 
     const captionXml =
       Object.keys(subtitle).length > 0
-        ? `\n        <caption>${escapeXmlText(subtitleCaptionText(subtitle))}</caption>`
+        ? `\n        <caption lane="1" offset="${clip.start}/${fps}s" duration="${clip.frames}/${fps}s" role="Subtitles?captionFormat=ITT.${escapeXmlText(locale || "en")}"><text><text-style>${escapeXmlText(subtitleCaptionText(subtitle))}</text-style></text></caption>`
         : "";
 
     parts.push(
-      `      <asset-clip ref="asset-${item.id}" offset="${msToRationalSeconds(clip.offsetMs)}" duration="${msToRationalSeconds(clip.durationMs)}" name="clip-${item.clipOrder}">${captionXml}\n      </asset-clip>`,
+      `      <asset-clip ref="${clip.resourceId}" offset="${clip.offset}/${fps}s" start="${clip.start}/${fps}s" duration="${clip.frames}/${fps}s" name="clip-${item.clipOrder}">${captionXml}\n      </asset-clip>`,
     );
 
     if (Object.keys(overlay).length > 0) {
@@ -137,17 +143,20 @@ function buildSpineXml(clips: ResolvedClip[], unmapped: EditingProjectUnmappedEn
 }
 
 /**
- * 生成 resources 段：一个固定 1080p 的 format 节点，加每个片段一条 asset。
- * `src` 写的是宿主文件系统路径，导入端按它找素材，因此这里不做 URL 编码，只做 XML 转义。
+ * 素材 URL 放在 FCPXML 1.9 的原始媒体子节点内，由导入端读取完整源文件时长。
  */
-function buildResourcesXml(clips: ResolvedClip[]): string {
+function buildResourcesXml(
+  clips: ResolvedClip[],
+  fps: number,
+  size: { width: number; height: number },
+): string {
   const assets = clips
     .map(
       (clip) =>
-        `    <asset id="asset-${clip.item.id}" name="clip-${clip.item.clipOrder}" src="${escapeXmlText(clip.filePath)}" hasVideo="1" duration="${msToRationalSeconds(clip.durationMs)}"/>`,
+        `    <asset id="${clip.resourceId}" name="clip-${clip.item.clipOrder}" start="0s" hasVideo="1" format="r1"><media-rep kind="original-media" src="${escapeXmlText(pathToFileURL(clip.filePath).href)}"/></asset>`,
     )
     .join("\n");
-  return `    <format id="r1" name="FFVideoFormat1080p" width="1920" height="1080" frameDuration="${EDITING_PROJECT_FRAME_RATE}"/>\n${assets}`;
+  return `    <format id="r1" width="${size.width}" height="${size.height}" frameDuration="1/${fps}s"/>\n${assets}`;
 }
 
 /**
@@ -189,17 +198,28 @@ export function buildEditingProject(
   }
 
   // 片段在序列里首尾相接：每个片段的起点等于前面所有片段时长之和。
-  let cursorMs = 0;
-  const clips: ResolvedClip[] = resolved.map(({ item, filePath }) => {
-    const durationMs = Math.max(0, item.outMs - item.inMs);
-    const clip: ResolvedClip = { item, filePath, offsetMs: cursorMs, durationMs };
-    cursorMs += durationMs;
+  const profile = deliveryProfileForAspect(timelineSnapshot.timeline.aspectRatio);
+  const size = profile?.resolution ?? aspectPixels(timelineSnapshot.timeline.aspectRatio, "1080p");
+  if (!size) {
+    return {
+      xml: "",
+      missing: [{ itemId: "*", reason: "delivery_profile_unknown" }],
+      unmapped: [],
+    };
+  }
+  const fps = DELIVERY_FPS.value;
+  let cursor = 0;
+  const clips: ResolvedClip[] = resolved.map(({ item, filePath }, index) => {
+    const start = toFrame(item.inMs, fps);
+    const frames = Math.max(1, toFrame(item.outMs, fps) - start);
+    const clip = { item, filePath, resourceId: `r${index + 2}`, offset: cursor, start, frames };
+    cursor += frames;
     return clip;
   });
 
   const unmapped: EditingProjectUnmappedEntry[] = [];
-  const resourcesXml = buildResourcesXml(clips);
-  const spineXml = buildSpineXml(clips, unmapped);
+  const resourcesXml = buildResourcesXml(clips, fps, size);
+  const spineXml = buildSpineXml(clips, fps, timelineSnapshot.timeline.locale, unmapped);
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
@@ -210,7 +230,7 @@ ${resourcesXml}
   <library>
     <event name="Muvka Export">
       <project name="${escapeXmlText(timelineSnapshot.timeline.timelineKey)}">
-        <sequence format="r1" duration="${msToRationalSeconds(cursorMs)}">
+        <sequence format="r1" duration="${cursor}/${fps}s" tcStart="0s" tcFormat="NDF">
           <spine>
 ${spineXml}
           </spine>

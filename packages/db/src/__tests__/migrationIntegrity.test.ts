@@ -167,10 +167,10 @@ describe("migration integrity", () => {
     // 20261012: idx 18 新建 delivery_compilations / delivery_compilation_members（全片合集）。
     // 20261105: idx 19 能力升级三期单条迁移（候选血缘 / 拉片 / Agent 排队 / 试生成等新表新列，
     // 末尾追加视频候选失败终态 recovered -> ignored 的数据迁移）。
-    expect(sqlFiles).toHaveLength(20);
-    expect(journal.entries).toHaveLength(20);
+    expect(sqlFiles).toHaveLength(21);
+    expect(journal.entries).toHaveLength(21);
     expect(journal.entries.map((entry) => entry.idx)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
@@ -193,6 +193,7 @@ describe("migration integrity", () => {
       journal.entries[17]!.tag,
       journal.entries[18]!.tag,
       "0019_capability_upgrade_wave",
+      "0020_dialogue_audio_source",
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);

@@ -7,7 +7,7 @@
  */
 import { type MuvkaDb, mediaCandidates } from "@muvka/db";
 import type { AudioDerivationKind } from "@muvka/shared";
-import { and, desc, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 
 /** 指纹前缀；同一分镜的整镜预混候选没有这个前缀，靠它与逐句候选区分。 */
 export const TTS_LINE_FINGERPRINT_PREFIX = "tts-line:";
@@ -85,6 +85,27 @@ const AUDIO_EDIT_DERIVATION_KINDS: ReadonlySet<string> = new Set<AudioDerivation
   "audio_speed",
 ]);
 const TTS_PREMIX_FINGERPRINT_PREFIX = "tts-premix:";
+const FROZEN_PREMIX_PREFIX = "tts-premix-v2:";
+
+export function encodeTtsPremix(taskId: string, candidateIds: string[]) {
+  return FROZEN_PREMIX_PREFIX + JSON.stringify({ taskId, candidateIds });
+}
+
+function frozenPremix(fingerprint: string | null) {
+  if (!fingerprint?.startsWith(FROZEN_PREMIX_PREFIX)) return null;
+  try {
+    const data = JSON.parse(fingerprint.slice(FROZEN_PREMIX_PREFIX.length));
+    if (
+      typeof data.taskId !== "string" ||
+      !Array.isArray(data.candidateIds) ||
+      !data.candidateIds.every((id: unknown) => typeof id === "string")
+    )
+      return null;
+    return { taskId: data.taskId as string, candidateIds: data.candidateIds as string[] };
+  } catch {
+    return null;
+  }
+}
 const AUDIO_EDIT_MIX_KEY = /^audio-edit:(.+):mix$/;
 
 /**
@@ -100,6 +121,8 @@ export function dialogueTaskIdOfMix(row: {
   derivationKind: string | null;
   derivationKey: string | null;
 }): string | null {
+  const mix = frozenPremix(row.inputFingerprint);
+  if (mix) return mix.taskId;
   if (row.inputFingerprint?.startsWith(TTS_PREMIX_FINGERPRINT_PREFIX)) {
     return row.inputFingerprint.slice(TTS_PREMIX_FINGERPRINT_PREFIX.length) || null;
   }
@@ -126,8 +149,10 @@ export function loadShotDialogueLineCandidates(
   projectId: string,
   storyboardId: string,
   taskId?: string,
+  mixFingerprint?: string | null,
 ): ShotDialogueLineCandidate[] {
   let selectedTaskId = taskId;
+  let selectedFingerprint = mixFingerprint;
   if (!selectedTaskId) {
     const selected = db
       .select({
@@ -148,8 +173,10 @@ export function loadShotDialogueLineCandidates(
       )
       .get();
     selectedTaskId = (selected && dialogueTaskIdOfMix(selected)) || undefined;
+    selectedFingerprint = selected?.inputFingerprint;
     if (!selectedTaskId) return [];
   }
+  const frozen = frozenPremix(selectedFingerprint ?? null);
   const rows = db
     .select({
       candidateId: mediaCandidates.id,
@@ -165,6 +192,7 @@ export function loadShotDialogueLineCandidates(
         eq(mediaCandidates.mediaKind, "audio"),
         eq(mediaCandidates.state, "succeeded"),
         like(mediaCandidates.inputFingerprint, `${TTS_LINE_FINGERPRINT_PREFIX}%`),
+        frozen ? inArray(mediaCandidates.id, frozen.candidateIds) : undefined,
       ),
     )
     .orderBy(desc(mediaCandidates.createdAt), desc(sql`rowid`))

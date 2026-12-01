@@ -30,6 +30,7 @@ import type { StoryboardBlocking, VideoDesc } from "@muvka/shared";
 import { canonicalizeStoryboardReferences, newId } from "@muvka/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { selectMediaCandidate } from "./mediaCandidates";
+import { rememberLegacyDialogueSource } from "./storyboardDialogueAudio";
 
 /**
  * 整行只由「交付标签组」构成的行（如 `@图1 为背包版角色 @图2 为夜景版场景,`，或自损形态
@@ -122,6 +123,7 @@ export function upsertStoryboardRowBySlot(
   };
 
   if (existing) {
+    rememberLegacyDialogueSource(db, input.projectId, existing, input.videoDesc);
     db.update(storyboards)
       .set(values)
       .where(and(eq(storyboards.projectId, input.projectId), eq(storyboards.id, id)))

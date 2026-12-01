@@ -19,6 +19,7 @@ import {
   videoCandidates,
   videoTracks,
 } from "@muvka/db";
+import { storyboardDialogueLines } from "@muvka/shared";
 import { canonicalJsonStringify } from "@muvka/shared/canonicalJson";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { resolveContinuityStaleness } from "./continuityStaleness";
@@ -55,6 +56,7 @@ export type AssemblyBlocker =
   | "aspect_not_deliverable"
   | "aspect_mismatch"
   | "dialogue_audio_missing"
+  | "dialogue_audio_stale"
   | "dialogue_exceeds_clip"
   | "source_below_720p";
 
@@ -148,12 +150,6 @@ export function assemblySourceHash(facts: AssemblySourceFacts): string {
   return createHash("sha256")
     .update(canonicalJsonStringify({ recipeVersion: ASSEMBLY_RECIPE_VERSION, ...facts }))
     .digest("hex");
-}
-
-function dialogueLineCount(videoDesc: unknown): number {
-  const dialogue = (videoDesc as { dialogue?: unknown } | null)?.dialogue;
-  if (!Array.isArray(dialogue)) return 0;
-  return dialogue.filter((entry) => typeof (entry as { line?: unknown })?.line === "string").length;
 }
 
 function push(list: AssemblyBlocker[], blocker: AssemblyBlocker) {
@@ -278,13 +274,17 @@ export async function deliveryAssemblyReadiness(
           ),
         )
         .all();
-      const spoken = shotRows.filter((row) => dialogueLineCount(row.videoDesc) > 0);
+      const spoken = shotRows.filter((row) => storyboardDialogueLines(row.videoDesc).length > 0);
       if (spoken.length > 0) {
-        const audioById = new Map(shotFacts.map((shot) => [shot.id, shot.dialogue.audioPath]));
-        const missing = spoken.some((row) => !audioById.get(row.id));
-        dialogue = missing ? "missing" : "present";
+        const audioById = new Map(shotFacts.map((shot) => [shot.id, shot.dialogue]));
+        const missing = spoken.some((row) => !audioById.get(row.id)?.audioPath);
+        const stale = spoken.some((row) => audioById.get(row.id)?.staleSourceHash);
+        dialogue = missing || stale ? "missing" : "present";
         if (missing) push(draftOnly, "dialogue_audio_missing");
-        else if (
+        if (stale) push(draftOnly, "dialogue_audio_stale");
+        if (
+          !missing &&
+          !stale &&
           spoken.some((row) => {
             const end = Math.max(
               0,
