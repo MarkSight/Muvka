@@ -477,8 +477,8 @@ describe("add drawer draft (D-003 / D-009)", () => {
   it("only offers capabilities the chosen protocol can serve", () => {
     expect(selectableCapabilities("openai_compatible")).toEqual(["text"]);
     expect(selectableCapabilities("generic_tts")).toEqual(["tts"]);
-    // ComfyUI 一条连接同时提供 image 和 video。
-    expect(selectableCapabilities("comfyui")).toEqual(["image", "video"]);
+    // ComfyUI 一条连接同时提供图片、视频和语音。
+    expect(selectableCapabilities("comfyui")).toEqual(["image", "video", "tts"]);
     expect(selectableCapabilities("not_a_transport")).toEqual([]);
   });
 
