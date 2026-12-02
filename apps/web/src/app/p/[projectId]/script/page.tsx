@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * 剧本工作区的页面壳：把项目级规划文档与多集剧本放进同一组同级标签，按项目场景增减标签。
+ * 剧本工作区的页面壳：正文独立呈现，项目级规划按场景归入次级标签。
  *
  * 数据通道：只读 `["project", projectId]`（项目布局已经写入这份缓存，这里是缓存命中而不是第二次请求）
  * 拿到 `projectType` 决定标签集合；标签内的数据由 `WorkspaceTabs` 和各面板自己取。
  * 状态集合：本页没有 loading / empty / error 分支——`projectType` 未就绪时按默认场景取标签并照常渲染。
  * 边界：文档读写与生成入口都在各面板（`EpisodeScriptsPanel`、`PromoPlanningFlow` 等），本页只负责组装。
- * 响应式：本页不设断点，标签条与面板的宽度行为归 `WorkspaceTabs` 和面板自己。
+ * 布局：路由局部样式把文档切换、分集索引、正文和生成工具分层；不接管共享面板的交互或数据。
  * 不变量：
  *   1. 广告三件套标签只在 `ad_series` 出现，其他场景拿到的是同一批基础标签；
  *   2. 游戏买量（`game_promo`）走独立分支，整页换成 `PromoPlanningFlow`，不进标签体系；
@@ -31,16 +31,21 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDocumentLabel } from "@/lib/scenarios/documentLabels";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { useState } from "react";
+import "./scriptWorkbench.css";
 
 /**
  * 剧本工作区页面：按 `projectType` 组装标签集合，买量场景走 `PromoPlanningFlow` 分支。
  *
- * 标签集合与场景的对应关系见文件头「不变量」；`setAnchor` 只在剧集剧本标签里用来回写工作流锚点。
+ * 标签集合与场景的对应关系见文件头「不变量」；`setAnchor` 由选集控件回写工作流锚点。
  */
 export default function ScriptPage() {
   const { t } = useI18n();
+  const [planningVisited, setPlanningVisited] = useState(false);
   const { projectId } = useParams<{ projectId: string }>();
+  const searchParams = useSearchParams();
+  const episodeId = searchParams.get("objectKind") === "script_episode" ? searchParams.get("objectId") : null;
   const { setAnchor } = useWorkflowAnchor(projectId);
   // 与项目布局同一个 query key，实际是读缓存，不会再发一次请求。
   const project = useQuery({
@@ -56,8 +61,8 @@ export default function ScriptPage() {
   // 买量场景没有文档标签体系，整页直接换成片段计划流程，提前返回。
   if (isGamePromo) {
     return (
-      <div className="space-y-6">
-        <PageToolbar title={t.script} className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6" />
+      <div className="script-workbench">
+        <PageToolbar title={t.script} bleed />
         <PromoPlanningFlow projectId={projectId} />
       </div>
     );
@@ -76,18 +81,6 @@ export default function ScriptPage() {
         ]
       : []),
     { kind: "strategy", label: scenarioDocumentLabel(t, scenarioId, "strategy") },
-    {
-      kind: "episode-scripts",
-      label: scenarioDocumentLabel(t, scenarioId, "episodeScripts"),
-      children: (
-        <EpisodeScriptsPanel
-          projectId={projectId}
-          onFocusEpisode={(episodeId) =>
-            setAnchor({ stageId: "script", objectKind: "script_episode", objectId: episodeId })
-          }
-        />
-      ),
-    },
   ];
 
   const adTabs = isAdSeries
@@ -111,10 +104,10 @@ export default function ScriptPage() {
     : [];
 
   return (
-    <div className="space-y-6">
+    <div className="script-workbench">
       <PageToolbar
         title={t.script}
-        className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
+        bleed
         actions={
           <button
             type="button"
@@ -125,7 +118,25 @@ export default function ScriptPage() {
           </button>
         }
       />
-      <WorkspaceTabs projectId={projectId} tabs={[...baseTabs, ...adTabs]} />
+      <section className="script-episode-desk" aria-label={t.episodeScripts}>
+        <EpisodeScriptsPanel
+          key={projectId}
+          projectId={projectId}
+          requestedEpisodeId={episodeId}
+          onFocusEpisode={(episodeId) =>
+            setAnchor({ stageId: "script", objectKind: "script_episode", objectId: episodeId })
+          }
+        />
+      </section>
+      <details
+        className="panel script-documents"
+        onToggle={(event) => {
+          if (event.currentTarget.open) setPlanningVisited(true);
+        }}
+      >
+        <summary>{baseTabs.map(({ label }) => label).join(" · ")}</summary>
+        {planningVisited && <WorkspaceTabs projectId={projectId} tabs={[...baseTabs, ...adTabs]} />}
+      </details>
     </div>
   );
 }

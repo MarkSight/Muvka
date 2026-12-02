@@ -29,7 +29,7 @@ import { projectEntryHref } from "@/lib/client/projects";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { CreationScopeSelection } from "@muvka/shared";
-import { ArrowRight, Lock } from "lucide-react";
+import { ArrowRight, FolderOpen, Lock } from "lucide-react";
 import Link from "next/link";
 import {
   type ScopeShelfProject,
@@ -76,7 +76,10 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
 
   return (
     <section className="creation-scope-shelf" aria-label={t.creationScopeShelfHeading}>
-      <p className="creation-scope-field-label">{t.creationScopeShelfHeading}</p>
+      <h2 className="studio-shelf-title">
+        <FolderOpen size={16} aria-hidden="true" />
+        {t.creationScopeShelfHeading}
+      </h2>
       <div className="creation-scope-cards">
         {cards.map((project) => {
           const selected =

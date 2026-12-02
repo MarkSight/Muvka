@@ -47,7 +47,7 @@ export function isPersonalProviderId(providerId: string): boolean {
 /**
  * 各连接类别允许声明的协议，必须与 `@muvka/providers` 中实际存在的 adapter 对齐。
  *
- * `comfyui` 同时列在 image 和 video 下，使同一连接共享凭证提供两类能力（D-002）。
+ * `comfyui` 可以在同一连接提供图片、视频和已声明的语音模型。
  */
 export const CONNECTION_TRANSPORTS_BY_KIND: Record<ConnectionKind, readonly TransportKind[]> = {
   text: ["openai_compatible", "anthropic", "minimax"],
@@ -60,7 +60,7 @@ export const CONNECTION_TRANSPORTS_BY_KIND: Record<ConnectionKind, readonly Tran
     "vidu_video",
     "dashscope_video",
   ],
-  tts: ["generic_tts"],
+  tts: ["generic_tts", "comfyui"],
   transcription: ["generic_transcription"],
 };
 

@@ -82,9 +82,9 @@ describe("skill row labels", () => {
 });
 
 describe("skills page detail pane", () => {
-  it("uses the EmptyState primitive when no skill is selected", () => {
+  it("opens the document from the package directory and offers a return path", () => {
     const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
-    expect(source).toContain("skillsSelectToViewDetail");
-    expect(source).toMatch(/<EmptyState/);
+    expect(source).toContain("data-reading={!!(selectedSkill || selectedFilePath)}");
+    expect(source).toContain("skill-back");
   });
 });

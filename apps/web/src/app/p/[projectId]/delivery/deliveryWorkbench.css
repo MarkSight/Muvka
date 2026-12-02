@@ -1,0 +1,291 @@
+.delivery-workbench {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  container: delivery-workbench / inline-size;
+}
+
+.delivery-empty-guide {
+  display: grid;
+  gap: 0.875rem;
+  justify-items: start;
+  min-inline-size: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  border-inline-start: 3px solid var(--desk-signal);
+}
+
+.delivery-empty-guide p {
+  max-inline-size: 66ch;
+}
+
+.delivery-jump-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.375rem;
+  padding-block-end: 0.75rem;
+  border-block-end: 1px solid var(--desk-hairline);
+}
+
+.delivery-jump-list a {
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 2.75rem;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.delivery-selection,
+.delivery-episode-picker {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.5rem;
+}
+
+.delivery-selection {
+  margin-block-end: 0.875rem;
+}
+
+.delivery-episode-picker select {
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+}
+
+.delivery-disclosure > summary {
+  min-block-size: 2.75rem;
+  padding: 0.75rem;
+  cursor: pointer;
+}
+
+.delivery-disclosure > section {
+  margin-block-end: 0.5rem;
+}
+
+.delivery-disclosure.panel > section {
+  margin-inline: 0.5rem;
+}
+
+.delivery-empty-layout,
+.delivery-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.delivery-empty-layout > *,
+.delivery-review-layout > * {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-film-desk,
+.delivery-compilation-desk {
+  container: delivery-films / inline-size;
+}
+
+.delivery-aspect-grid,
+.delivery-filter-grid,
+.delivery-profile-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.delivery-aspect-grid > *,
+.delivery-filter-grid > *,
+.delivery-profile-grid > * {
+  min-inline-size: 0;
+}
+
+.delivery-table-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.delivery-workbench [hidden] {
+  display: none;
+}
+
+.delivery-workbench :is(.input, .btn, .btn-ghost) {
+  min-block-size: 2.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.delivery-workbench :is(a, input, select, button, summary, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--desk-signal);
+  outline-offset: 2px;
+}
+
+.delivery-workbench section[tabindex="-1"] {
+  scroll-margin-block-start: 1rem;
+}
+
+@container delivery-films (min-width: 29rem) {
+  .delivery-aspect-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container delivery-workbench (min-width: 34rem) {
+  .delivery-jump-list {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .delivery-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container delivery-workbench (min-width: 58rem) {
+  .delivery-review-layout {
+    grid-template-columns: minmax(0, 8fr) minmax(0, 5fr);
+  }
+
+  .delivery-filter-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .delivery-empty-layout[data-has-profiles="true"] {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  }
+
+  .delivery-empty-layout .delivery-profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Review instruments: a recessed film chassis and a finer evidence rail. */
+.delivery-workbench :is(.delivery-control-card, .delivery-assembly-controls > .panel, .delivery-compilation-desk) {
+  position: relative;
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-panel);
+}
+
+.delivery-workbench :is(.delivery-selection, .delivery-assembly-controls > .panel, .delivery-export-desk)::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-block-start: -1px;
+  inset-inline-start: 1rem;
+  inline-size: 2rem;
+  block-size: 3px;
+  background: var(--desk-signal);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+
+.delivery-workbench :is(.delivery-assembly-card, .delivery-evidence-card),
+.delivery-compilation-desk .delivery-aspect-grid > div {
+  min-inline-size: 0;
+  border: 1px solid var(--desk-line);
+  border-inline-start: 3px solid var(--delivery-edge, var(--desk-line));
+  border-radius: 4px 8px 4px 4px;
+  background: var(--desk-inset);
+}
+
+.delivery-assembly-heading {
+  padding-block-end: 0.5rem;
+  border-block-end: 1px solid var(--desk-hairline);
+}
+
+.delivery-assembly-card[data-assembly-phase="succeeded"] {
+  --delivery-edge: var(--mal-status-success-border);
+}
+
+.delivery-assembly-card[data-assembly-phase="processing"] {
+  --delivery-edge: var(--mal-status-running-border);
+}
+
+.delivery-assembly-card[data-assembly-phase="stale"],
+.delivery-evidence-card:is([data-timeline-status="stale"], [data-gate-status="stale"]) {
+  --delivery-edge: var(--mal-status-warning-border);
+}
+
+.delivery-assembly-card:is([data-assembly-phase="failed"], [data-assembly-phase="blocked"]),
+.delivery-evidence-card:is([data-timeline-status="failed"], [data-gate-status="fail"]) {
+  --delivery-edge: var(--mal-status-danger-border);
+}
+
+.delivery-evidence-empty {
+  border: 1px dashed var(--desk-hairline);
+  border-radius: 4px;
+  color: var(--desk-muted);
+}
+
+/* The marks sit in the bezel gutter, never on a video or its controls. */
+.delivery-media-frame {
+  position: relative;
+  padding: 5px;
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+
+.delivery-media-frame::before,
+.delivery-media-frame::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.delivery-media-frame::before {
+  inset-block-start: -1px;
+  inset-inline-start: -1px;
+  border-block-start: 2px solid var(--desk-signal);
+  border-inline-start: 2px solid var(--desk-signal);
+}
+
+.delivery-media-frame::after {
+  inset-block-end: -1px;
+  inset-inline-end: -1px;
+  border-block-end: 2px solid var(--desk-signal);
+  border-inline-end: 2px solid var(--desk-signal);
+}
+
+.delivery-workbench .btn-ghost {
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+
+.delivery-workbench .delivery-jump-key {
+  border-block-end-width: 3px;
+  border-block-end-color: var(--desk-hairline);
+}
+
+.delivery-workbench .btn-ghost:not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--desk-selected);
+}
+
+.delivery-workbench .delivery-jump-key[aria-current="location"] {
+  border-color: var(--desk-line);
+  border-block-end-color: var(--desk-signal);
+  background: var(--desk-selected);
+  color: var(--desk-text);
+  font-weight: 500;
+}
+
+.delivery-workbench .delivery-execute > svg {
+  flex: none;
+}
+
+.delivery-assembly-controls label:has(input[type="checkbox"]) {
+  min-block-size: 2.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delivery-workbench :is(.animate-spin, .animate-pulse) {
+    animation: none;
+  }
+
+  .delivery-workbench :is(.btn, .btn-ghost, .input),
+  .delivery-workbench .btn::before {
+    transition: none;
+  }
+}

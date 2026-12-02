@@ -9,16 +9,30 @@
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ locale: "en" as "en" | "zh" | "ja" }));
+const state = vi.hoisted(() => ({
+  locale: "en" as "en" | "zh" | "ja",
+  projectType: "comic_drama",
+  planId: null as string | null,
+}));
 
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQuery: ({ queryKey }: { queryKey: string[] }) => ({
+    isPending: false,
+    data:
+      queryKey[0] === "project"
+        ? { project: { name: "Studio", projectType: state.projectType } }
+        : state.planId
+          ? { planId: state.planId }
+          : null,
+  }),
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "prj_1" }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn() }),
 }));
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({ t: DICTIONARIES[state.locale] }),
@@ -30,6 +44,33 @@ import CreatePage from "./page";
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
 
 describe("CreatePage i18n", () => {
+  beforeEach(() => {
+    state.locale = "en";
+    state.projectType = "comic_drama";
+    state.planId = null;
+  });
+
+  it("uses the existing project's scenario and offers the brief form", () => {
+    const html = renderToStaticMarkup(<CreatePage />);
+    expect(html).toContain(DICTIONARIES.en.scenario_comic_drama);
+    expect(html).not.toContain('type="radio"');
+    expect(html).toContain('id="create-brief"');
+  });
+
+  it("opens the current plan when the project already has one", () => {
+    state.planId = "plan_1";
+    const html = renderToStaticMarkup(<CreatePage />);
+    expect(html).toContain("/p/prj_1/production?planId=plan_1");
+    expect(html).not.toContain('id="create-brief"');
+  });
+
+  it("opens the regular production workspace for a legacy scenario", () => {
+    state.projectType = "game_video";
+    const html = renderToStaticMarkup(<CreatePage />);
+    expect(html).toContain('href="/p/prj_1/production"');
+    expect(html).not.toContain('id="create-brief"');
+  });
+
   it("renders no CJK text when the interface language is en", () => {
     state.locale = "en";
     const html = renderToStaticMarkup(<CreatePage />);

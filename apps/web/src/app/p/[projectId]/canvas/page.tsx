@@ -3,7 +3,7 @@
 /**
  * 画布页的 owner：一个剧集（promo 模式下是一个片段）一张无限画布。
  *
- * 两种形态由项目类型分叉：`game_promo` 走 `PromoCanvasPage`（左侧片段选择栏 + 画布），其它项目
+ * 两种形态由项目类型分叉：`game_promo` 走 `PromoCanvasPage`（上方片段选择条 + 画布），其它项目
  * 走 `LegacyCanvasPage`（剧集下拉 + 画布）。项目类型查询未返回时按非 game_promo 处理，先渲染
  * legacy 形态，类型到了再切换。
  * 数据通道：项目查询决定走哪条分支，剧集查询供两边的选择器；promo 模式再按片段各开一个
@@ -178,7 +178,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
   }, [rows, episodeId]);
 
   return (
-    <div className="flex h-[calc(100vh-3rem)] flex-col gap-3">
+    <div className="stage-canvas-screen">
       <PageToolbar title={t.canvas} bleed className="shrink-0">
         {rows.length > 0 && (
           <EpisodeSelect
@@ -203,7 +203,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
         />
       ) : !episodeId ? null : (
         // key 用剧集 id：换剧集时整块重建画布，不残留上一集的选中与视口
-        <div className="min-h-0 flex-1">
+        <div className="stage-canvas-viewport">
           <InfiniteCanvas
             key={episodeId}
             projectId={projectId}
@@ -217,7 +217,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
 }
 
 /**
- * 宣发项目的画布形态：左侧片段选择栏（缩略图 + 完成度徽标）+ 右侧画布。
+ * 宣发项目的画布形态：顶部片段选择栏（缩略图 + 完成度徽标）+ 画布。
  *
  * 每个片段一个 summary 查询（storyboards 与 tracks 各一次请求，并发），`useQueries` 的结果数组与
  * `rows` 按下标一一对应；缩略图取该片段第一条有图的 storyboard。两类查询都在活动生成时轮询，
@@ -263,7 +263,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
 
   const text = t as unknown as Record<string, string>;
   return (
-    <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-3">
+    <div className="stage-canvas-screen stage-promo-canvas">
       <PageToolbar title={t.canvas} bleed className="shrink-0" />
       {episodes.isLoading ? (
         <CanvasLoadingPanel onRetry={retryEpisodes} />
@@ -277,17 +277,14 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
           }}
         />
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3">
-          {/* 选择栏固定 16rem，画布吃剩余宽度并允许横向收缩（min-w-0） */}
+        <div className="promo-canvas-layout">
+          {/* 画布上方的片段条支持触摸横向翻阅。 */}
           <aside
             data-testid="promo-clip-selector"
-            className="panel w-64 shrink-0 overflow-y-auto p-2"
-            aria-label={t.canvas}
+            className="promo-clip-shelf"
+            aria-label={t.selectEpisode}
           >
-            <div className="mb-2 px-2 text-12 font-medium uppercase tracking-wide text-fg-subtle">
-              {t.canvas}
-            </div>
-            <div className="space-y-1">
+            <div className="promo-clip-list">
               {rows.map((clip, index) => {
                 const summary = summaries[index]?.data;
                 const state = clipCompletionState(clip, summary);
@@ -348,7 +345,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
             </div>
           </aside>
           {episodeId && (
-            <div className="min-h-0 min-w-0 flex-1">
+            <div className="stage-canvas-viewport">
               {/* `promoMode` 让画布按片段语义渲染（轨道卡片走宣发布局），key 同 legacy：换片段即重建 */}
               <InfiniteCanvas
                 key={episodeId}

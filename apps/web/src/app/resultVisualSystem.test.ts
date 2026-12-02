@@ -121,8 +121,10 @@ describe("canonical generated prose consumers", () => {
 describe("Novel generated results", () => {
   it("marks bible, chapter, memory, and event results by semantic role", () => {
     expect(novelPage).toContain("panel result-surface grid grid-cols-1");
-    expect(novelPage).toContain("result-surface mt-2 space-y-2 rounded-xl p-3");
-    expect(novelPage).toContain("result-content text-12");
+    expect(novelPage).toMatch(
+      /<article\s+className="[^"]*\bresult-surface\b[^"]*"[^>]*aria-labelledby="novel-reader-title"/,
+    );
+    expect(novelPage).toMatch(/<p className="[^"]*\bresult-content\b[^"]*">\{c\.outline\}<\/p>/);
     expect(novelPage).toContain("result-content whitespace-pre-wrap text-15");
     expect(novelPage).toContain("panel result-surface result-content space-y-3");
     expect(novelPage).toContain("panel result-surface result-structured overflow-x-auto");
@@ -151,9 +153,13 @@ describe("script and production generated results", () => {
       /className="panel result-surface result-structured flex [^"]*items-stretch[^"]*"/,
     );
     expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-12/);
-    // 分镜镜头现在渲染成结构化表格，而不再是 result-surface 面板；轨道卡片和
-    // lightbox 仍保留角色标记。
-    expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
+    // 结果角色跟随实际填入的媒体，编辑和操作仍属于普通控件。
+    expect(productionPage).toContain(
+      'production-card-media${row.imagePath ? " result-surface result-structured" : ""}',
+    );
+    expect(productionPage).toContain(
+      'production-card-media${previewMedia.src ? " result-surface result-structured" : ""}',
+    );
     expect(productionPage).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("panel result-surface result-structured");
   });
@@ -167,9 +173,8 @@ describe("script and production generated results", () => {
 
 describe("asset and canvas generated results", () => {
   it("marks asset cards and enlarged previews by semantic role", () => {
-    // 语义角色类必须紧挨在 panel 后；卡片布局（flex-col）随 T-E06-F01-032 的横幅画框结构更新
     expect(assetsPage).toContain(
-      "panel result-surface result-structured flex min-w-0 flex-col items-stretch",
+      'asset-library-preview${media.src ? " result-surface result-structured" : ""}',
     );
     expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-12/);
     expect(assetsPage).toContain("<SharedMediaLightbox");

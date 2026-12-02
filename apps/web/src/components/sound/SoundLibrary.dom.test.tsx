@@ -3,7 +3,7 @@
  *
  * 守护的契约：
  *   1. 素材库列表：内置条目标题走字典、上传条目显示自己的标题；来源 / 授权 / 听审 / 校验状态各有 chip，
- *      CC BY 条目显示署名；内置配方只显示安装状态（渲染入库的入口由后端另行提供，这里不做按钮）；
+ *      CC BY 条目显示署名；内置配方显示安装状态，支持批量安装；
  *   2. 上传：授权类型只有四种（没有 NC / ND）、必须勾选声明、CC BY 必须署名、类别随层变化；
  *      入库校验失败（422 `sound_qa_failed`）把全部原因逐条翻成白话；
  *   3. 素材选择：场景床可换、可回自动但不可关闭；配乐可换、可关闭、可回自动。
@@ -95,23 +95,161 @@ describe("SoundLibraryPanel", () => {
     expect(await screen.findByText(dict["soundRecipe.room_tone_basement"] as string)).toBeTruthy();
     expect(screen.getByText("My door slam")).toBeTruthy();
     expect(screen.getByText(dict["soundCategory_sfx.door"] as string)).toBeTruthy();
+    expect(screen.queryByText(t.soundSourceProcedural)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: dict["soundRecipe.room_tone_basement"] }));
     expect(screen.getByText(t.soundSourceProcedural)).toBeTruthy();
+    expect(screen.getByText(t.soundReviewPending)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "My door slam" }));
+    expect(screen.queryByText(t.soundSourceProcedural)).toBeNull();
     expect(screen.getByText(t.soundSourceLicensed)).toBeTruthy();
     expect(screen.getByText(t.soundLicenseCcBy)).toBeTruthy();
     expect(screen.getByText(t.soundAttributionLine.replace("{name}", "Alice"))).toBeTruthy();
-    expect(screen.getByText(t.soundReviewPending)).toBeTruthy();
     expect(screen.getByText(t.soundReviewApproved)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hiss" }));
     expect(screen.getByText(t.soundReviewRejected)).toBeTruthy();
     expect(screen.getByText(t.soundQaFailedChip)).toBeTruthy();
   });
 
-  it("试听走受控媒体路径", async () => {
-    stubFetch([libraryRoute({ entries: [soundEntry()] })]);
+  it("按分类切换列表和试听条目，并能清除筛选", async () => {
+    const { calls } = stubFetch([
+      libraryRoute({
+        entries: [
+          soundEntry({ title: "Room", titleKey: null }),
+          soundEntry({
+            id: "se_2",
+            layer: "sfx",
+            category: "sfx.door",
+            title: "Door",
+            titleKey: null,
+          }),
+        ],
+      }),
+    ]);
     const { container } = renderWithClient(<SoundLibraryPanel projectId="prj_1" />);
-    await screen.findByText(dict["soundRecipe.room_tone_basement"] as string);
-    expect(container.querySelector("audio")?.getAttribute("src")).toContain(
-      encodeURIComponent("storage/library/s1.wav"),
-    );
+    await screen.findByRole("heading", { name: "Room" });
+    expect(container.querySelectorAll("audio")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Room" }));
+    expect(container.querySelectorAll("audio")).toHaveLength(1);
+    const fx = screen.getByRole("button", { name: t.soundLayerSfx, pressed: false });
+    fireEvent.click(fx);
+    expect(fx.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("heading", { name: "Room" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Door" })).toBeTruthy();
+    expect(container.querySelectorAll("audio")).toHaveLength(0);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ROOM" } });
+    expect(screen.getByRole("status").textContent).toBe(t.workflowSearchEmpty);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: " door " } });
+    expect(screen.getByRole("heading", { name: "Door" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: t.soundLayerMusic }));
+    expect(screen.getByRole("status").textContent).toBe(t.soundChoiceNoEntries);
+    fireEvent.click(screen.getByRole("button", { name: t.clearFilter }));
+    expect(screen.getByRole("heading", { name: "Room" })).toBeTruthy();
+    expect(calls.filter(({ url }) => /\/sound-library(?:\?|$)/.test(url))).toHaveLength(1);
+  });
+
+  it("读取失败有提示，重试成功后恢复列表", async () => {
+    let fail = true;
+    const route = libraryRoute({ entries: [soundEntry({ title: "Recovered", titleKey: null })] });
+    stubFetch([{ ...route, respond: () => (fail ? { status: 500, json: {} } : route.respond()) }]);
+    renderWithClient(<SoundLibraryPanel projectId="prj_1" />);
+    expect(
+      await screen.findByText(t.creationSpaceLoadFailed, { selector: "[role='alert']" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(t.soundEmpty)).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: t.retry }));
+    expect(await screen.findByRole("heading", { name: "Recovered" })).toBeTruthy();
+    expect(screen.queryByText(t.creationSpaceLoadFailed)).toBeNull();
+  });
+
+  it("直接试听、暂停、切换并收起条目：同一时间只有一个受控播放器", async () => {
+    let active: HTMLMediaElement | null = null;
+    const paused = vi
+      .spyOn(HTMLMediaElement.prototype, "paused", "get")
+      .mockImplementation(function (this: HTMLMediaElement) {
+        return active !== this;
+      });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      active = this;
+      fireEvent.play(this);
+      return Promise.resolve();
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      active = null;
+      fireEvent.pause(this);
+    });
+    try {
+      stubFetch([
+        libraryRoute({
+          entries: [
+            soundEntry({ title: "Room", titleKey: null }),
+            soundEntry({
+              id: "se_2",
+              title: "Door",
+              titleKey: null,
+              mediaPath: "storage/library/door.wav",
+            }),
+          ],
+        }),
+      ]);
+      const { container } = renderWithClient(<SoundLibraryPanel projectId="prj_1" />);
+      const roomKey = await screen.findByRole("button", { name: `${t.playVideo}: Room` });
+      expect(roomKey.getAttribute("data-playing")).toBe("false");
+      fireEvent.click(roomKey);
+      expect(container.querySelector("audio")?.getAttribute("src")).toContain(
+        encodeURIComponent("storage/library/s1.wav"),
+      );
+      expect(screen.getByRole("button", { name: `${t.pauseVideo}: Room` })).toBe(roomKey);
+      expect(roomKey.getAttribute("data-playing")).toBe("true");
+      fireEvent.click(roomKey);
+      expect(pause).toHaveBeenCalledTimes(1);
+      expect(roomKey.getAttribute("data-playing")).toBe("false");
+      expect(screen.getByRole("button", { name: "Room", expanded: true })).toBeTruthy();
+      fireEvent.click(roomKey);
+      const doorKey = screen.getByRole("button", { name: `${t.playVideo}: Door` });
+      fireEvent.click(doorKey);
+      expect(pause).toHaveBeenCalledTimes(2);
+      expect(roomKey.getAttribute("data-playing")).toBe("false");
+      expect(doorKey.getAttribute("data-playing")).toBe("true");
+      expect(container.querySelectorAll("audio")).toHaveLength(1);
+      expect(container.querySelector("audio")?.getAttribute("src")).toContain(
+        encodeURIComponent("storage/library/door.wav"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: t.clearSelection }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Door", expanded: false }),
+      );
+      expect(pause).toHaveBeenCalledTimes(3);
+      expect(container.querySelector("audio")).toBeNull();
+    } finally {
+      cleanup();
+      paused.mockRestore();
+      play.mockRestore();
+      pause.mockRestore();
+    }
+  });
+
+  it("无媒体条目禁用试听键，但仍可以查看详情", async () => {
+    stubFetch([
+      libraryRoute({ entries: [soundEntry({ title: "Missing", titleKey: null, mediaPath: "" })] }),
+    ]);
+    const { container } = renderWithClient(<SoundLibraryPanel projectId="prj_1" />);
+    const audition = await screen.findByRole<HTMLButtonElement>("button", {
+      name: `${t.playVideo}: Missing`,
+    });
+    expect(audition.disabled).toBe(true);
+    const inspect = screen.getByRole("button", { name: "Missing", expanded: false });
+    fireEvent.click(audition);
+    expect(inspect.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(inspect);
+    expect(inspect.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector("audio")).toBeNull();
+    expect(screen.getByText(t.noProjectMediaFiles, { exact: false })).toBeTruthy();
   });
 
   it("内置配方：显示已安装 / 未安装", async () => {
@@ -226,7 +364,8 @@ describe("SoundLibraryPanel", () => {
       },
     ]);
     renderWithClient(<SoundLibraryPanel projectId="prj_1" />);
-    fireEvent.click(await screen.findByRole("button", { name: t.soundDelete }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
+    fireEvent.click(screen.getByRole("button", { name: `${t.soundDelete}: Mine` }));
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(t.soundDeleteConfirm)).toBeTruthy();
@@ -234,7 +373,7 @@ describe("SoundLibraryPanel", () => {
     await waitFor(() => expect(calls.some((call) => call.method === "DELETE")).toBe(true));
   });
 
-  it("三语表头与存储分类文案齐全", async () => {
+  it("中日文空状态正常显示", async () => {
     for (const locale of ["zh", "ja"] as const) {
       state.locale = locale;
       stubFetch([libraryRoute({})]);

@@ -57,6 +57,13 @@
 
   /* Tier-1 §2.3 操作色。主操作反相中性（`--mal-cta-*`），信息蓝只表达
      选中/当前/进度/焦点/链接，不当 CTA。 */
+  /* Project controls. Each triplet is consumed by projectControls.css. */
+  --desk-metal-rgb: 30 53 68;
+  --desk-hull-rgb: 13 28 39;
+  --desk-signal-rgb: 123 230 223;
+  --desk-label-rgb: 174 195 205;
+  --desk-on-action-rgb: 9 35 43;
+
   --mal-cta-bg: 242 242 242;
   --mal-cta-fg: 20 20 20;
   --mal-cta-hover: 224 224 224;
@@ -122,6 +129,12 @@
   --mal-text-disabled: 196 196 192;
 
   /* Tier-1 §2.3 操作色 */
+  --desk-metal-rgb: 222 235 239;
+  --desk-hull-rgb: 244 249 250;
+  --desk-signal-rgb: 8 99 105;
+  --desk-label-rgb: 62 86 99;
+  --desk-on-action-rgb: 248 255 254;
+
   --mal-cta-bg: 26 26 26;
   --mal-cta-fg: 250 250 250;
   --mal-cta-hover: 46 46 46;

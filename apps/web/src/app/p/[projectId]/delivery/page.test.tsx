@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,18 @@ const queryState = vi.hoisted(() => ({
   },
   queryFn: undefined as (() => Promise<unknown>) | undefined,
 }));
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.pathname);
+});
+
+function showProjectGates(container: HTMLElement) {
+  const scope = container.querySelector<HTMLSelectElement>("#delivery-gate-heading");
+  const picker = scope?.closest("section")?.querySelector("select");
+  expect(picker).toBeTruthy();
+  fireEvent.change(picker as HTMLSelectElement, { target: { value: "all" } });
+}
 
 const apiMock = vi.hoisted(() => vi.fn());
 const mutationState = vi.hoisted(() => ({
@@ -288,6 +300,63 @@ describe("delivery page", () => {
     expect(html).not.toContain("Completion status");
   });
 
+  it("links to films, gate evidence, compilation, and editing timelines in work order", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: deliveryDataWithSucceededTimeline,
+      error: null,
+    });
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const targets = Array.from(doc.querySelectorAll(".delivery-jump-list a"), (link) =>
+      link.getAttribute("href"),
+    );
+    expect(targets).toEqual([
+      "#delivery-films",
+      "#delivery-quality",
+      "#delivery-compilation",
+      "#delivery-exports",
+    ]);
+    const sections = targets.map((target) => doc.querySelector(target ?? ""));
+    expect(sections.every((section) => section?.getAttribute("tabindex") === "-1")).toBe(true);
+    expect(sections[0]?.querySelector('[data-testid="delivery-grid"]')).toBeTruthy();
+    expect(sections[1]?.closest("[hidden]")).toBeNull();
+    expect(sections[2]?.closest("[hidden]")).toBeTruthy();
+    expect(sections[3]?.closest("[hidden]")).toBeTruthy();
+    expect(
+      sections[3]?.querySelector('[data-testid="delivery-timeline-tl_succeeded"] button')
+        ?.textContent,
+    ).toBe("Export editing project");
+  });
+
+  it("opens an old export deep link after loading and restores the review on hash navigation", () => {
+    window.history.replaceState(null, "", "#delivery-exports");
+    queryState.current = { isLoading: true, data: undefined, error: null };
+    const view = render(<DeliveryPage />);
+    expect(view.getByTestId("loading-panel")).toBeTruthy();
+    // 老项目可以只剩历史时间线，没有候选文件。
+    queryState.current = {
+      isLoading: false,
+      data: { ...deliveryDataWithSucceededTimeline, candidates: [] },
+      error: null,
+    };
+    view.rerender(<DeliveryPage />);
+    expect(document.activeElement?.id).toBe("delivery-exports");
+    expect(view.getByRole("button", { name: "Export editing project" })).toBeTruthy();
+    expect(view.queryByRole("heading", { name: "Delivery grid" })).toBeNull();
+
+    fireEvent.click(view.getByRole("link", { name: "Full compilation" }));
+    expect(window.location.hash).toBe("#delivery-compilation");
+    expect(document.activeElement?.id).toBe("delivery-compilation");
+    expect(view.queryByRole("button", { name: "Export editing project" })).toBeNull();
+
+    act(() => {
+      window.history.replaceState(null, "", "#delivery-quality");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(document.activeElement?.id).toBe("delivery-quality");
+    expect(view.getByRole("heading", { name: "Delivery grid" })).toBeTruthy();
+  });
+
   it("筛选栏只剩四个维度，选项来自当前全部分组", () => {
     const html = renderPage({ isLoading: false, data: deliveryData, error: null });
 
@@ -378,20 +447,21 @@ const qualityProfiles = {
 };
 
 describe("delivery page: empty wall and enum localization (D-028)", () => {
-  it("shows only the EmptyState when no clip video exists and no delivery profile", () => {
+  it("shows only the production guide when no clip video or delivery profile exists", () => {
     const html = renderPage({
       isLoading: false,
       data: { ...deliveryData, candidates: [], deliveryQuality: undefined },
       error: null,
     });
 
-    expect(html).toContain("empty-state");
+    expect(html).toContain('data-has-profiles="false"');
+    expect(html).toContain('href="/p/project-1/production"');
     expect(html).toContain("No deliverable clips yet");
     expect(html).not.toContain("delivery-quality-heading");
     expect(html).not.toContain('data-testid="delivery-grid"');
   });
 
-  it("keeps delivery profile cards under a compact guide when tracks exist but no video does", () => {
+  it("keeps delivery profile cards beside the production guide when tracks exist but no video does", () => {
     const html = renderPage({
       isLoading: false,
       data: { ...deliveryData, candidates: [], deliveryQuality: qualityProfiles },
@@ -401,7 +471,7 @@ describe("delivery page: empty wall and enum localization (D-028)", () => {
     expect(html).toContain('data-testid="delivery-empty-guide"');
     expect(html).toContain("delivery-profile-list");
     expect(html).toContain("/p/project-1/production");
-    expect(html).not.toContain("No deliverable clips yet");
+    expect(html).toContain('data-has-profiles="true"');
     expect(html).not.toContain("delivery-quality-heading");
     expect(html).not.toContain('data-testid="delivery-grid"');
   });
@@ -498,7 +568,7 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
   });
 
   it("门禁证据默认折叠成一行摘要，且不显示内部 id 与原始码", () => {
-    const html = renderPage({
+    queryState.current = {
       isLoading: false,
       data: {
         ...deliveryData,
@@ -540,7 +610,10 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
         },
       },
       error: null,
-    });
+    };
+    const { container } = render(<DeliveryPage />);
+    showProjectGates(container);
+    const html = container.innerHTML;
 
     expect(html).toContain("1 manually approved");
     expect(html).toContain("1 unchecked");
@@ -610,6 +683,7 @@ describe("delivery page: F-130 门禁证据分页与白话", () => {
   it("展开只渲染 20 条，显示更多再 20 条，直到全部", () => {
     queryState.current = { isLoading: false, data: gateData(manyGates(45)), error: null };
     const { container } = render(React.createElement(DeliveryPage));
+    showProjectGates(container);
     expect(rows(container)).toHaveLength(0);
     click(container, "Show gate details");
     expect(rows(container)).toHaveLength(20);
@@ -646,6 +720,7 @@ describe("delivery page: F-130 门禁证据分页与白话", () => {
       error: null,
     };
     const { container } = render(React.createElement(DeliveryPage));
+    showProjectGates(container);
     const section = container.querySelector(
       'section[aria-labelledby="delivery-gate-heading"]',
     ) as HTMLElement;
@@ -710,21 +785,26 @@ describe("delivery page: F-132 / F-135 / F-136 / F-137 第 8 轮", () => {
     deliveryQuality: { gates },
   });
 
-  it("F-135: 集卡片按集号升序，即使数据乱序输入", () => {
-    const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
-    const order = [...html.matchAll(/data-testid="delivery-episode-(sep_\d+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(order).toEqual(["sep_2", "sep_5", "sep_10"]);
+  it("F-135: 分集选择按集号升序，只挂载当前分集的装配区", () => {
+    queryState.current = { isLoading: false, data: disorderedData(), error: null };
+    const { container, getByTestId } = render(<DeliveryPage />);
+    const select = within(
+      container.querySelector(".delivery-selection") as HTMLElement,
+    ).getByRole<HTMLSelectElement>("combobox", { name: "Episode" });
+    expect(Array.from(select.options, ({ value }) => value)).toEqual(["sep_2", "sep_5", "sep_10"]);
+    expect(getByTestId("delivery-episode-sep_2")).toBeTruthy();
+    expect(container.querySelectorAll('[data-testid^="delivery-episode-"]')).toHaveLength(1);
+    fireEvent.change(select, { target: { value: "sep_10" } });
+    expect(getByTestId("delivery-episode-sep_10")).toBeTruthy();
+    expect(container.querySelectorAll('[data-testid^="delivery-episode-"]')).toHaveLength(1);
   });
 
   it("F-132: 长片时间线提示是白话，不含状态链箭头与英文 stale（三语）", () => {
     for (const locale of ["en", "zh", "ja"] as const) {
       i18nState.locale = locale;
       const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
-      const hint = html.match(
-        /id="delivery-timeline-heading"[^>]*>[^<]*<\/h3><p[^>]*>([^<]*)<\/p>/,
-      )?.[1];
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const hint = doc.querySelector("#delivery-timeline-heading + p")?.textContent;
       expect(hint, locale).toBeTruthy();
       expect(hint, locale).not.toContain("→");
       expect(hint, locale).not.toMatch(/stale|queued|running/i);
@@ -741,15 +821,15 @@ describe("delivery page: F-132 / F-135 / F-136 / F-137 第 8 轮", () => {
       ]),
       error: null,
     };
-    const { container } = render(React.createElement(DeliveryPage));
-    const button = [...container.querySelectorAll("button")].find(
-      (node) => node.textContent === "Show gate details",
-    );
-    fireEvent.click(button as HTMLElement);
-    const titles = [...container.querySelectorAll('article[data-testid^="delivery-gate-"]')].map(
-      (node) => node.querySelector("p")?.textContent,
-    );
-    expect(titles).toEqual([
+    const { container, getByRole } = render(<DeliveryPage />);
+    fireEvent.click(getByRole("button", { name: "Show gate details" }));
+    const titles = () =>
+      [...container.querySelectorAll('article[data-testid^="delivery-gate-"]')].map(
+        (node) => node.querySelector("p")?.textContent,
+      );
+    expect(titles()).toEqual(["Episode 2 · Track 1 · Candidate 1"]);
+    showProjectGates(container);
+    expect(titles()).toEqual([
       "Episode 5 · Track 3 · Candidate 2",
       "Episode 2 · Track 1 · Candidate 1",
       "Keyframe / image check 3",

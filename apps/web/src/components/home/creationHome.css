@@ -1,347 +1,189 @@
-/*
- * 创作首页（`/`）的像素布局 owner：固定桌面画布、左栏与检查器抽屉、中央工作区、
- * 生成 composer、会话栏、资产选择器、时间线与候选卡的几何都在这里定。
- *
- * token 来源分两级：Tier-1 语义槽位 `--mal-*` 只在 `apps/web/src/app/tokens.css`
- * 定义，主题块覆盖的就是这一层；Tier-2 兼容别名 `--color-*` 在 `globals.css` 声明
- * 并指向 `--mal-*`。本文件只消费 token，不写字面色值（D-010）。品牌例外见
- * `docs/design-rules/DESIGN.md` §11.5/§12：`.creation-shell` 在局部把 Tier-2
- * accent 家族重映射到登记的品牌三色（`--color-art-*`，定义在 `globals.css`），
- * 作用域不得泄漏到 shell 之外。
- *
- * 边界：本文件管固定画布的布局与外观；抽屉焦点管理与交互状态由 `CreationHomeShell.tsx` 管理。
- *
- * 布局固定为桌面画布：1440px 最小宽度、248px 常驻完整侧栏与宽版中央区；视口变窄时不触发
- * 断点重排，画布超出浏览器窗口并由页面横向滚动查看。检查器为默认折叠的 360px 覆盖式滑出；
- * 空态 opt-out 920px 上限，以承载全宽 Hero 与 1040px 玻璃生成卡。
- *
- * 不变量：`CreationHomeShell.test.tsx`、`CreationWorkspace.test.tsx`、
- * `CreationHome.a11y.test.tsx`、`homeParity.contract.test.tsx` 按源码文本扫描本文件
- * （固定画布几何、44px 触控目标计数、声明体无 hex）；`homeParity.contract.test.tsx` 还从
- * 固定侧栏轨道与 `.creation-workspace-empty-main` 的 1040px 上限/16px 水平内边距推出 D-001 golden。
- * 断言按 `.sel\s*{` 形态匹配规则，因此注释写在选择器上一行，不得插进选择器与 `{`
- * 之间，也不要在注释里复述会被取值或点数的声明文本。
- *
- * History: 20260912 首页视觉重设计（Hero 空态 + 玻璃生成卡 + 单行 chips）；
- * 2026-09-24 品牌三色重映射；20260925 输入卡重设计（冻结附件槽位 + 参考图牌堆）。
- */
-
+/* The creation rail, stage and tools share one fluid grid over the app backdrop. */
 .creation-shell {
-  /*
-   * 2026-09-24 品牌配色：shell 内（含共用侧栏）把 accent 家族重映射到「科技蓝炫彩」
-   * 三色——电光蓝（主）、青（次，所有渐变里的高光）、水绿（第三），不留紫色。
-   * 依据视觉规范 §11.5 局部主题化 + §12 登记品牌三色；20260925 重构时曾脱落，
-   * 随合并恢复。
-   */
   --color-accent: var(--color-art-primary);
   --color-accent-foreground: var(--color-art-ink);
   --color-accent-warm: var(--color-art-secondary);
   --color-accent-cool: var(--color-art-tertiary);
+  --creation-rail-width: 232px;
+  --creation-bar-height: 56px;
   display: grid;
-  min-width: 1440px;
-  grid-template-columns: 248px minmax(1192px, 1fr);
-  grid-template-rows: 56px minmax(0, 1fr);
+  min-width: 0;
+  grid-template-columns: var(--creation-rail-width) minmax(0, 1fr);
+  grid-template-rows: var(--creation-bar-height) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
-  background: rgb(var(--mal-surface));
 }
 
 .creation-topbar {
-  grid-column: 1 / -1;
+  grid-column: 2;
   grid-row: 1;
-  z-index: 30;
+  z-index: 10;
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 56px;
-  padding: 0 24px;
-  border-bottom: 1px solid rgb(var(--mal-border));
-  background: rgb(var(--mal-panel));
+  gap: 8px;
+  padding-inline: clamp(16px, 2.4vw, 36px);
+  border-bottom: 1px solid var(--studio-edge);
+  background: var(--studio-glass);
 }
-
 .creation-topbar-title {
+  display: none;
   font-family: var(--font-display);
-  font-size: var(--text-14);
   font-weight: 600;
-  color: rgb(var(--mal-text-heading));
 }
-
-/*
- * 顶栏视图切换分段控件（§5.5 segmented）：pill 轨道 + pill 选项，选中项抬升为
- * raised 底加 1px 边框。品牌三色不进入这里（D-038），草稿点用信息蓝 accent。
- * 视觉高度 32px，热区由伪元素外扩到 44px（D-018），不撑高 56px 顶栏。
- */
 .creation-view-switch {
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 4px;
-  padding: 2px;
-  border-radius: 9999px;
-  background: rgb(var(--mal-chip));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--studio-edge);
+  border-radius: 12px;
+  background: rgb(var(--mal-surface) / 0.7);
 }
-
-.creation-view-option {
-  position: relative;
+.creation-view-option,
+.creation-icon-btn,
+.creation-topbar-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 7px;
   min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 9999px;
-  background: transparent;
+  padding-inline: 12px;
+  border-radius: 8px;
   font-size: var(--text-13);
   font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
   color: rgb(var(--mal-text-secondary));
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color
-    var(--motion-fast) ease;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
-
-/* 热区外扩：32px 视觉高度 + 上下各 6px = 44px。 */
+.creation-view-option {
+  position: relative;
+}
 .creation-view-option::before {
   content: "";
   position: absolute;
   inset: -6px 0;
 }
-
-.creation-view-option:hover {
-  color: rgb(var(--mal-text-primary));
-}
-
-.creation-view-option[aria-selected="true"] {
-  background: rgb(var(--mal-raised));
-  border-color: rgb(var(--mal-border));
-  color: rgb(var(--mal-text-heading));
-}
-
-.creation-view-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: rgb(var(--mal-accent));
-}
-
-.creation-topbar-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: var(--text-13);
-  color: rgb(var(--color-zinc-300));
-}
-
-.creation-topbar-link {
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
-}
-
+.creation-view-option:hover,
+.creation-icon-btn:hover,
 .creation-topbar-link:hover {
   color: rgb(var(--mal-text-heading));
-  background: rgb(var(--mal-chip) / 0.6);
+  background: rgb(var(--mal-hover-on-panel));
 }
-
-.creation-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 8px;
-  color: rgb(var(--mal-text-secondary));
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
-}
-
-.creation-icon-btn:hover {
-  background: rgb(var(--mal-chip) / 0.6);
-  color: rgb(var(--mal-text-heading));
-}
-
+.creation-view-option[aria-selected="true"],
 .creation-icon-btn[aria-expanded="true"],
 .creation-icon-btn[data-active="true"] {
-  background: rgb(var(--color-accent) / 0.18);
-  color: rgb(var(--color-accent));
+  background: var(--studio-wash);
+  color: var(--studio-accent);
 }
-
-/* D-010：键盘焦点始终可见，描边取主题 accent token。 */
+.creation-view-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--studio-accent);
+}
+.creation-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
 .creation-shell :is(a, button, input, textarea, [tabindex]):focus-visible {
-  outline: 2px solid rgb(var(--color-accent));
+  outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
 }
-
 .creation-rail {
   grid-row: 1 / -1;
   grid-column: 1;
-  width: 100%;
-  height: 100%;
   min-height: 0;
   min-width: 0;
-  /* 右边框与底色由 AppSidebar 的 Tailwind 类给，本文件不重复声明 */
 }
-
-.creation-topbar {
-  grid-column: 2;
+.creation-shell [data-testid="sidebar-brand"] {
+  min-height: var(--creation-bar-height);
+  padding: 12px 16px;
 }
-
-.creation-topbar-title {
-  display: none;
+.creation-shell [data-testid="sidebar-search"] {
+  padding-block: 8px 16px;
 }
-
-/* 首页的导航微调限定在 shell 内，避免改变项目工作台的共享侧栏。 */
 .creation-shell .rail-primary {
-  color: rgb(var(--mal-text-heading));
-  font-weight: 500;
+  justify-content: flex-start;
 }
-
 .creation-shell .rail-search {
-  border-color: transparent;
-  border-radius: 9999px;
-  background: rgb(var(--mal-surface));
-  transition: border-color var(--motion-fast) ease;
+  border-color: var(--studio-edge);
+  background: rgb(var(--mal-surface) / 0.74);
 }
-
 .creation-shell .rail-search:focus-within {
-  border-color: rgb(var(--mal-accent));
+  border-color: var(--studio-accent);
 }
-
 .creation-shell .rail-session {
   min-height: 36px;
 }
-
-.creation-shell .rail-session:hover,
-.creation-shell .rail-session:focus-within {
-  background: rgb(var(--mal-hover-on-panel));
-}
-
 .creation-shell .rail-session[data-active="true"] {
-  background: rgb(var(--mal-chip));
+  background: var(--studio-wash);
 }
-
-.creation-shell .rail-session[data-active="true"] .rail-session-title {
-  font-weight: 500;
-}
-
-.creation-shell .rail-secondary:hover,
-.creation-shell .rail-icon:hover {
-  background: rgb(var(--mal-hover-on-panel));
-}
-
-.creation-shell [data-testid="sidebar-brand"] {
-  padding: 20px 16px 16px;
-}
-
-.creation-shell [data-testid="sidebar-search"] {
-  padding-top: 8px;
-  padding-bottom: 12px;
-}
-
 .creation-center {
   position: relative;
-  isolation: isolate;
   grid-row: 2;
   grid-column: 2;
   min-width: 0;
-  overflow-y: auto;
-  background: rgb(var(--mal-surface));
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-/* 光层只属于创作舞台，媒体与状态条自身保持中性；固定在视口避免随历史滚动。 */
-.creation-center::before {
-  content: "";
-  position: fixed;
-  inset: 56px 0 0 248px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(
-      ellipse at 0% 15%,
-      rgb(var(--color-art-primary) / 0.1),
-      transparent 48%
-    ), radial-gradient(ellipse at 100% 95%, rgb(var(--color-art-secondary) / 0.08), transparent 48%);
-  animation: creation-stage-light calc(var(--motion-breathe-cycle) * 6) ease-in-out infinite
-    alternate;
-}
-
-[data-theme="mal-light"] .creation-center {
-  background: rgb(var(--mal-panel));
-}
-
-[data-theme="mal-light"] .creation-center::before {
-  opacity: 0.5;
-}
-
-@keyframes creation-stage-light {
-  from {
-    transform: translateY(-2%);
-  }
-  to {
-    transform: translateY(2%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .creation-center::before {
-    animation: none;
-  }
-}
-
 .creation-center-inner {
   min-width: 0;
   height: 100%;
 }
-
-.creation-center-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 176px;
+.creation-center-placeholder,
+.creation-workspace-restore-state {
   padding: 24px;
-  border: 1px dashed rgb(var(--mal-border));
-  border-radius: 12px;
-  color: rgb(var(--mal-text-tertiary));
+  margin: auto;
+  color: rgb(var(--mal-text-secondary));
   font-size: var(--text-14);
   text-align: center;
 }
-
-/*
- * 资产检查器（20260912）：所有档位都是 360px 覆盖式滑出，默认折叠，由顶栏开关
- * 打开或关闭；它永不作常驻第三列，所以中央列宽度不受影响。
- */
+.creation-workspace-retry {
+  align-self: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  border: 1px solid var(--studio-edge);
+  border-radius: 8px;
+}
+.creation-workspace-retry:hover {
+  border-color: var(--studio-accent);
+}
 .creation-inspector {
   position: fixed;
-  top: 56px;
-  bottom: 0;
-  right: 0;
-  z-index: 30;
+  inset: var(--creation-bar-height) 0 0 auto;
+  z-index: 40;
   display: flex;
   flex-direction: column;
   width: 360px;
+  max-width: calc(100% - 16px);
+  border-inline-start: 1px solid var(--studio-edge);
   background: rgb(var(--mal-panel));
+  visibility: hidden;
   transform: translateX(105%);
-  transition: transform var(--motion-base) var(--motion-ease-move);
+  transition: transform var(--motion-base) var(--motion-ease-move), visibility var(--motion-base);
 }
-
 .creation-shell[data-inspector-open="true"] .creation-inspector {
+  visibility: visible;
   transform: none;
   box-shadow: var(--mal-shadow-drawer);
 }
-
+.studio-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 16px 5px;
+  border-bottom: 1px solid var(--studio-edge);
+  color: rgb(var(--mal-text-heading));
+  font-weight: 600;
+}
 .creation-scrim {
   position: fixed;
-  inset: 56px 0 0 0;
-  z-index: 20;
+  inset: var(--creation-bar-height) 0 0;
+  z-index: 30;
   background: var(--mal-overlay-modal);
 }
 
-/*
- * 中央工作区（D-001/D-011）。消息列默认 920px 上限；空态 opt-out 该上限，
- * 好让 Hero 背板全宽铺开、托住 1040px 玻璃卡。
- */
-
 .creation-workspace {
-  position: relative;
   display: flex;
   flex-direction: column;
   max-width: 920px;
@@ -349,117 +191,143 @@
   margin: 0 auto;
   padding: 24px 16px;
 }
-
 .creation-workspace[data-workspace-view="empty"] {
   max-width: none;
   padding: 0;
 }
-
-/* Hero 背板：纯 CSS 径向渐变光斑，不引外部图片（有测试据此禁止资源引用）。 */
-.creation-hero {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(52% 40% at 16% 6%, rgb(var(--color-accent) / 0.2), transparent 70%),
-    radial-gradient(44% 34% at 85% 12%, rgb(var(--mal-text-secondary) / 0.12), transparent 72%),
-    radial-gradient(36% 30% at 62% 44%, rgb(var(--mal-text-placeholder) / 0.14), transparent 76%),
-    radial-gradient(70% 48% at 50% 112%, rgb(var(--color-accent) / 0.14), transparent 74%);
-}
-
-.creation-workspace-restore-state {
-  margin: auto;
-  padding: 24px;
-  color: rgb(var(--mal-text-tertiary));
-  font-size: var(--text-14);
-  text-align: center;
-}
-
-.creation-workspace-retry {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  margin: -16px auto auto;
-  padding: 0 16px;
-  border: 1px solid rgb(var(--mal-border));
-  border-radius: 8px;
-  color: rgb(var(--color-zinc-300));
-  font-size: var(--text-14);
-}
-
-.creation-workspace-retry:hover {
-  border-color: rgb(var(--color-accent));
-  color: rgb(var(--mal-text-heading));
-}
-
 .creation-workspace-empty-main {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 20px; /* D-003：项目架（scope shelf）落在输入卡下方 20px 处。 */
+  gap: 20px;
   width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: clamp(40px, 12vh, 120px) 16px 48px;
+  max-width: 1180px;
+  margin-inline: auto;
+  padding: clamp(16px, 2.5vw, 36px) clamp(16px, 3vw, 44px) 48px;
 }
-
+.creation-hero {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding-block: clamp(12px, 2.4vh, 24px) clamp(8px, 1.4vh, 16px);
+}
+.creation-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--studio-accent);
+  font-size: var(--text-12);
+  font-weight: 600;
+  letter-spacing: .09em;
+}
 .creation-hero-title {
+  max-width: 24ch;
   margin: 0;
   font-family: var(--font-display);
-  color: rgb(var(--mal-text-heading));
-  font-size: clamp(2rem, 4.2vw, 2.875rem); /* Hero 标题 32 → 46px 自适应 */
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  text-align: center;
-}
-
-.creation-hero-eyebrow {
-  align-self: center;
-  color: rgb(var(--mal-text-secondary));
-  font-size: var(--text-12);
+  font-size: clamp(2.1rem, 3.45vw, 3.25rem);
+  line-height: 1.15;
+  letter-spacing: -.032em;
   font-weight: 500;
-  letter-spacing: 0.12em;
-  line-height: 2;
-  text-transform: uppercase;
+  color: rgb(var(--mal-text-heading));
+  text-wrap: balance;
 }
-
-.creation-space-title {
-  font-family: var(--font-display); /* 空间页标题：D-043 展示字族，仅换字族 */
-}
-
 .creation-hero-tagline {
-  max-width: 560px;
-  margin: 2px auto 0;
+  max-width: 48ch;
   color: rgb(var(--mal-text-secondary));
-  font-size: var(--text-15);
-  text-align: center;
+  font-size: var(--text-14);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.creation-space-title {
+  font-family: var(--font-display);
 }
 
-/* 玻璃生成卡（20260912）：磨砂面板 + 24px 圆角 + 柔阴影，是登记的品牌例外。
- * 20260925 按反馈把宽度上限从 880 放宽到 1040；空态卡与时间线 dock 卡共用这条规则。 */
 .creation-empty-composer-card,
 .creation-composer-dock-card {
   position: relative;
   width: 100%;
-  max-width: 1040px;
+  min-width: 0;
   margin: 0 auto;
-  padding: 18px 20px 14px;
-  border: 1px solid rgb(var(--mal-border));
-  border-radius: 24px;
-  background: rgb(var(--mal-panel) / 0.94);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  box-shadow: inset 0 1px 0 rgb(var(--mal-panel) / 0.8), 0 4px 12px rgb(0 0 0 / 0.04), 0 24px 64px
-    rgb(0 0 0 / 0.08);
+  padding: clamp(14px, 2vw, 24px);
+  border: 1px solid var(--studio-edge);
+  border-radius: 12px;
+  background: var(--studio-glass);
+  backdrop-filter: blur(16px);
   transition: border-color var(--motion-fast) ease;
 }
-
-/* 输入和参数共用容器反馈；不改变卡框尺寸，附件和文本区的冻结槽位仍然有效。 */
 .creation-empty-composer-card:focus-within,
 .creation-composer-dock-card:focus-within {
-  border-color: rgb(var(--mal-border-strong));
+  border-color: var(--studio-accent);
+}
+.studio-composer-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+.studio-composer-label svg {
+  color: var(--studio-accent);
+}
+
+@media (min-width: 1440px) {
+  .creation-shell {
+    --creation-rail-width: 248px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .creation-shell {
+    --creation-rail-width: 200px;
+  }
+}
+@media (max-width: 767px) {
+  .creation-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .creation-center,
+  .creation-topbar {
+    grid-column: 1;
+  }
+  .creation-topbar {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .creation-view-option {
+    padding-inline: 8px;
+  }
+  .creation-assets-label {
+    display: none;
+  }
+  .creation-rail {
+    position: fixed;
+    inset: var(--creation-bar-height) auto 0 0;
+    z-index: 40;
+    width: min(280px, 85vw);
+    height: auto;
+    background: rgb(var(--mal-panel));
+    transform: translateX(-102%);
+    visibility: hidden;
+    transition: transform var(--motion-base) var(--motion-ease-move), visibility var(--motion-base);
+  }
+  .creation-shell[data-rail-drawer="true"] .creation-rail {
+    transform: none;
+    visibility: visible;
+  }
+  .creation-workspace-empty-main {
+    gap: 14px;
+    padding: 12px 12px 32px;
+  }
+  .creation-hero {
+    gap: 8px;
+    padding-block: 16px 8px;
+  }
+  .creation-hero-title {
+    font-size: clamp(1.85rem, 7.6vw, 2.45rem);
+  }
+  .creation-workspace {
+    padding: 14px 12px;
+  }
 }
 
 .creation-workspace-timeline {
@@ -1126,7 +994,7 @@
 }
 
 .generation-composer-prompt-input::placeholder {
-  color: rgb(var(--mal-text-tertiary));
+  color: rgb(var(--mal-text-secondary));
 }
 
 .generation-composer-prompt-input:focus {
@@ -1197,7 +1065,7 @@
 
 /* 还没配模型（暂无模型）时，触发器按 placeholder 文字色渲染。 */
 .generation-composer-trigger-placeholder {
-  color: rgb(var(--mal-text-tertiary));
+  color: rgb(var(--mal-text-secondary));
 }
 
 .generation-composer-trigger svg {
@@ -1488,6 +1356,7 @@
 
 /* 参数工具栏固定单行骨架；参数 chip 行空间不足时横向滚动，任何 chip 都不掉行。 */
 .generation-composer-spec {
+  position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1592,7 +1461,7 @@
 }
 
 .generation-composer-advanced {
-  position: relative;
+  position: static;
   margin: 0;
   flex: 0 0 auto;
 }
@@ -1635,13 +1504,13 @@
   bottom: calc(100% + 8px);
   max-height: min(60vh, 480px);
   overflow-y: auto;
-  left: 0;
+  right: 0;
   z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: 320px;
-  max-width: calc(100vw - 32px);
+  max-width: 100%;
   padding: 14px;
   border: 1px solid rgb(var(--mal-border));
   border-radius: 12px;
@@ -1749,6 +1618,12 @@
   gap: 8px;
 }
 
+@media (max-width: 767px) {
+  .creation-scope-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .creation-scope-card {
   display: flex;
   align-items: center;
@@ -1807,7 +1682,7 @@
 
 .creation-scope-empty {
   padding: 8px 12px;
-  color: rgb(var(--mal-text-tertiary));
+  color: rgb(var(--mal-text-secondary));
   font-size: var(--text-13);
 }
 
@@ -3062,5 +2937,29 @@
 @keyframes gc-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 767px) {
+  .generation-composer-spec {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding-top: 8px;
+    border-radius: 0;
+    background: transparent;
+  }
+  .generation-composer-chips {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+  .generation-composer-spec > [role="status"] {
+    grid-column: 1 / -1;
+  }
+  .generation-composer-advanced {
+    justify-self: start;
+  }
+  .generation-composer-submit {
+    justify-self: end;
   }
 }

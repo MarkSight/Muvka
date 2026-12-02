@@ -24,12 +24,12 @@ export function ProductionStep({
   const position = interpolateMessage(t.productionStepPosition, { step, total: 5 });
   return (
     <section
-      aria-label={position}
+      aria-label={title}
       data-testid="production-next-step"
-      className="panel flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+      className="production-step-guidance panel flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
     >
       <div className="min-w-0 flex-1">
-        <p className="text-11 tabular-nums text-fg-subtle">{position}</p>
+        <p className="production-step-position text-11 tabular-nums text-fg-subtle">{position}</p>
         <h2 className="text-14 font-medium text-fg-heading">{title}</h2>
       </div>
       {children}
@@ -44,7 +44,7 @@ export function NextAction({
 }: { label: string; onClick: () => void; disabled?: boolean }) {
   const { t } = useI18n();
   return (
-    <button type="button" className="btn gap-2" disabled={disabled} onClick={onClick}>
+    <button type="button" className="btn production-next-key" disabled={disabled} onClick={onClick}>
       {nextStepLabel(t, label)}
       <ArrowRight size={14} aria-hidden="true" />
     </button>
@@ -69,7 +69,7 @@ export function NextCandidate({
     <>
       <button
         type="button"
-        className="btn gap-2"
+        className="btn production-next-key"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >

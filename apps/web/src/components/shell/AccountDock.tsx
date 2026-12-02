@@ -2,14 +2,12 @@
 
 /**
  * 账户入口：侧栏底部那个下拉里的全部内容——用户信息、预览模式、设置与登出——
- * 以及全局唯一持有 `SettingsModal` 的地方。
+ * 同文件的 AccountSettingsHost 在应用外壳中持有设置，切换侧栏宽度时仍可继续编辑。
  *
  * 数据来源：共享身份查询 `useCurrentUser()`；登出后由 `clearCurrentUserCache` 与 `queryClient.clear()`
  * 清理缓存。本组件不自己请求用户资料。
  * 状态集合：加载中（骨架 + `<output aria-busy>`）、出错或未登录（一行提示）、已登录（触发器加下拉）。
- * 导航归属：项目列表页与项目工作区都不自己渲染设置弹窗，只挂 `<AccountDock />`，设置入口因此只有
- * 这一个；被 `apps/web/src/app/projectHomeSettings.test.ts` 按源码文本扫描，必须保留那条
- * `SettingsModal` 的 import、`setSettingsOpen(true)` 与 `<SettingsModal` 的字面写法。
+ * 每个工作区各挂一个账户按钮和一个设置宿主，设置菜单与页内快捷入口共用打开事件。
  * 菜单行为：Esc 关闭并把焦点还给触发器，点击面板外关闭；`role="menu"` 只包设置与登出两项。
  * 语言与主题统一在设置通用中调整，账户面板不重复提供控件。窄侧栏下名称有最小宽度。
  */
@@ -17,31 +15,48 @@
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
-import { type SettingsSection, subscribeOpenSettings } from "@/lib/client/openSettings";
+import {
+  type SettingsSection,
+  openSettings,
+  subscribeOpenSettings,
+} from "@/lib/client/openSettings";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-export function AccountDock({ projectId }: { projectId?: string }) {
+export function AccountSettingsHost({ projectId }: { projectId?: string }) {
+  const { data } = useCurrentUser();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [initialSection, setInitialSection] = useState<SettingsSection>();
+  useEffect(
+    () =>
+      subscribeOpenSettings((section) => {
+        setInitialSection(section);
+        setSettingsOpen(true);
+      }),
+    [],
+  );
+  if (!settingsOpen || !data?.user) return null;
+  return (
+    <SettingsModal
+      projectId={projectId}
+      open
+      onClose={() => setSettingsOpen(false)}
+      initialSection={initialSection}
+    />
+  );
+}
+
+export function AccountDock({ placement = "sidebar" }: { placement?: "sidebar" | "header" } = {}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { t } = useI18n();
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [initialSection, setInitialSection] = useState<SettingsSection | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  // 外部通过 openSettings 通道请求打开设置到指定分区（D-1403）；卸载时注销防泄漏。
-  useEffect(() => {
-    return subscribeOpenSettings((section) => {
-      setInitialSection(section);
-      setSettingsOpen(true);
-    });
-  }, []);
 
   const user = userData?.user ?? null;
 
@@ -146,13 +161,12 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           <div
             ref={menuRef}
             data-testid="account-popover"
-            className="popover absolute bottom-full left-0 mb-1 w-56"
+            className={`popover absolute w-56 ${placement === "header" ? "right-0 top-full mt-1" : "bottom-full left-0 mb-1"}`}
           >
             {/* 用户信息头 */}
             <div className="border-b border-line px-3 py-2">
               <p className="text-13 font-medium text-fg-heading">{user.name}</p>
-              {/* zinc-500 只有 3.65:1；换 zinc-400，两种主题下都过 4.5:1。 */}
-              <p className="text-12 text-fg-subtle">
+              <p className="text-12 text-fg-muted">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}
               </p>
@@ -166,8 +180,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-13 text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
                 role="menuitem"
                 onClick={() => {
-                  setInitialSection(undefined);
-                  setSettingsOpen(true);
+                  triggerRef.current?.focus();
+                  openSettings();
                   setMenuOpen(false);
                 }}
               >
@@ -188,16 +202,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           </div>
         )}
       </div>
-
-      <SettingsModal
-        projectId={projectId}
-        open={settingsOpen}
-        onClose={() => {
-          setSettingsOpen(false);
-          setInitialSection(undefined);
-        }}
-        initialSection={initialSection}
-      />
     </div>
   );
 }

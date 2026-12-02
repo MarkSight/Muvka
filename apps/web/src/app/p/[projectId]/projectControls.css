@@ -1,0 +1,558 @@
+/* The detached support dock and native dialogs inherit the same controls as the project. */
+body:has(.studio-project-shell) {
+  --desk-panel: rgb(var(--desk-hull-rgb) / .86);
+  --desk-inset: rgb(var(--desk-hull-rgb) / .97);
+  --desk-key: rgb(var(--desk-metal-rgb) / .94);
+  --desk-line: color-mix(in srgb, rgb(var(--desk-metal-rgb)) 66%, rgb(var(--desk-label-rgb)));
+  --desk-hairline: rgb(var(--desk-label-rgb) / .22);
+  --desk-signal: rgb(var(--desk-signal-rgb));
+  --desk-selected: color-mix(in srgb, var(--desk-inset) 82%, var(--desk-signal));
+  --desk-action: var(--desk-signal);
+  --desk-on-action: rgb(var(--desk-on-action-rgb));
+  --desk-text: color-mix(in srgb, rgb(var(--mal-text-heading)) 92%, var(--desk-signal));
+  --desk-muted: rgb(var(--desk-label-rgb));
+  --desk-bevel: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+
+.studio-project-shell {
+  --studio-accent: var(--desk-signal);
+  --studio-edge: var(--desk-hairline);
+  --studio-wash: var(--desk-selected);
+  --studio-glass: var(--desk-panel);
+}
+
+/* Only the controls share this finish. Images, video, canvas elements and prose retain their own colors. */
+:is(.studio-project-shell, .project-support-controls) :where(.btn, .btn-ghost, .btn-icon, .button-primary, .button-secondary, .create-submit) {
+  border-radius: 4px;
+  font-weight: 500;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease, transform var(--motion-fast) ease;
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline, .btn-ghost), .button-primary, .create-submit) {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background: transparent;
+  color: var(--desk-on-action);
+  padding-inline: 16px;
+  /* The single filled action keeps its label legible against the bright key surface. */
+  font-weight: 600;
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline, .btn-ghost), .button-primary, .create-submit)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--desk-action);
+  clip-path: var(--desk-bevel);
+  pointer-events: none;
+  transition: background-color var(--motion-fast) ease;
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn-secondary, .btn-outline, .button-secondary, .btn-icon) {
+  border: 1px solid var(--desk-line);
+  border-block-start-color: color-mix(in srgb, var(--desk-line) 70%, var(--desk-muted));
+  background: var(--desk-key);
+  color: var(--desk-text);
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn-outline, .btn-ghost) {
+  background: transparent;
+}
+:is(.studio-project-shell, .project-support-controls) :where(.btn-ghost):not(.text-status-danger-fg, .text-destructive-fg) {
+  color: var(--desk-muted);
+}
+.studio-project-shell :is(.btn-ghost.text-status-danger-fg, .btn-outline.text-status-danger-fg) {
+  color: rgb(var(--mal-status-danger-fg));
+}
+.studio-project-shell .btn-ghost.candidate-delete-action {
+  color: rgb(var(--mal-status-danger-fg));
+}
+.studio-project-shell :where(.btn-outline, .btn-secondary, .button-secondary, .btn-icon) > svg {
+  flex: none;
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn, .btn-ghost, .btn-icon, .button-primary, .button-secondary, .create-submit):is(:disabled, [aria-disabled="true"]) {
+  opacity: .7;
+  cursor: not-allowed;
+  transform: none;
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline), .button-primary, .create-submit):is(:disabled, [aria-disabled="true"]) {
+  color: var(--desk-muted);
+}
+:is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline), .button-primary, .create-submit):is(:disabled, [aria-disabled="true"])::before {
+  background: var(--desk-key);
+}
+:is(.studio-project-shell, .project-support-controls) :where(button, summary, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--desk-signal);
+  outline-offset: 2px;
+}
+.studio-project-shell :where(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--desk-signal);
+}
+.studio-project-shell :is(.input, .create-brief-input, .studio-toolbar-heading select, .script-episode-picker select) {
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background-color: var(--desk-inset);
+  color: var(--desk-text);
+}
+.studio-project-shell :is(.input, .create-brief-input)::placeholder {
+  color: var(--desk-muted);
+}
+.studio-project-shell :is(.input, .create-brief-input):focus {
+  border-color: var(--desk-signal);
+}
+
+/* The navigation is a row of instrument switches. The current switch has a short luminous contact. */
+.studio-project-shell .project-masthead {
+  background: var(--desk-inset);
+  border-block-end-color: var(--desk-line);
+}
+.studio-project-shell .project-navigation {
+  background: var(--desk-panel);
+}
+.studio-project-shell :is(.project-command, .project-switcher, .project-utility) {
+  border: 1px solid var(--desk-hairline);
+  border-radius: 4px;
+  background: var(--desk-key);
+  color: var(--desk-muted);
+}
+.studio-project-shell .project-switcher {
+  padding: 5px 9px;
+  color: var(--desk-text);
+  background: var(--desk-inset);
+}
+.studio-project-shell .project-utility {
+  background: transparent;
+}
+.studio-project-shell .project-utility:is([aria-expanded="true"], [data-current-tool="true"]) {
+  border-color: var(--desk-signal);
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+}
+.studio-project-shell .project-stage-strip {
+  gap: 2px;
+  padding-block: 4px;
+}
+.studio-project-shell .project-stage-strip a {
+  padding: 5px clamp(9px, 1.05vw, 16px);
+  border: 1px solid transparent;
+  border-inline-end-color: var(--desk-hairline);
+  border-radius: 2px;
+  color: var(--desk-muted);
+}
+.studio-project-shell .project-stage-strip a[aria-current="page"] {
+  border-color: var(--desk-line);
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+}
+.studio-project-shell .project-stage-strip a[aria-current="page"]::after {
+  inset: auto auto -1px 8px;
+  width: 22px;
+  height: 3px;
+  background: var(--desk-signal);
+}
+.studio-project-shell :is(.project-menu-popover, .panel-popover, .popover, .project-assistant-panel) {
+  border-color: var(--desk-line);
+  background-color: var(--desk-inset);
+}
+.studio-project-shell :is(.settings-workbench, .project-command-palette) {
+  border: 1px solid var(--desk-line);
+  border-block-start: 2px solid var(--desk-signal);
+  background-color: var(--desk-inset);
+}
+.studio-project-shell :is(.settings-workbench-head, .settings-workbench-nav, .project-command-palette > div:first-child) {
+  border-color: var(--desk-line);
+  background: var(--desk-panel);
+}
+.studio-project-shell .settings-workbench [role="radiogroup"] {
+  padding: 2px;
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+.studio-project-shell .settings-workbench button[role="radio"] {
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--desk-muted);
+}
+.studio-project-shell .settings-workbench button[aria-checked="true"],
+.studio-project-shell .project-command-palette button[data-highlighted="true"] {
+  border-color: var(--desk-line);
+  border-inline-start: 3px solid var(--desk-signal);
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+}
+.studio-project-shell .project-command-palette button[data-highlighted] {
+  border-radius: 4px;
+}
+.studio-project-shell .project-command-palette button[data-highlighted] > span[aria-hidden] {
+  border-radius: 2px;
+  background: var(--desk-signal);
+}
+.studio-project-shell .project-menu-popover a[aria-current="page"] {
+  border-inline-start: 3px solid var(--desk-signal);
+}
+.studio-project-shell .studio-stage-main .page-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio-project-shell .studio-stage-main .page-title::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: .68em;
+  border-block: 3px solid var(--desk-signal);
+  border-inline-start: 1px solid var(--desk-signal);
+  pointer-events: none;
+}
+
+/* Quiet material for ordinary cards; navigation, content and actions receive different edges. */
+:is(.studio-project-shell, .project-support-controls) :where(.panel, .stage-rail, .stage-card, .empty-state) {
+  border-color: var(--desk-line);
+  border-radius: 8px;
+  background-color: var(--desk-panel);
+}
+.studio-project-shell :is(.novel-reader, .script-reader > .panel, .agent-conversation-stage, .stage-create-screen .create-brief-fieldset,
+  .skill-document, .tasks-results > .panel, .stage-canvas-viewport, .reference-shot, .breakdown-gallery-item,
+  .production-workspace > .production-result, .production-workspace > .production-progress) {
+  position: relative;
+  border: 1px solid var(--desk-line);
+  border-block-start-color: color-mix(in srgb, var(--desk-line) 72%, var(--desk-signal));
+  border-radius: 8px;
+  background-color: var(--desk-panel);
+}
+.studio-project-shell :is(.novel-reader, .script-reader > .panel, .agent-conversation-stage, .stage-create-screen .create-brief-fieldset,
+  .skill-document, .tasks-results > .panel, .reference-shot, .production-workspace > .production-result)::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 14px;
+  width: 42px;
+  height: 3px;
+  background: var(--desk-signal);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  pointer-events: none;
+}
+.studio-project-shell :is(.novel-reader, .script-reader > .panel, .agent-conversation-stage, .stage-create-screen .create-brief-fieldset,
+  .skill-document, .production-workspace > .production-result)::after {
+  content: "";
+  position: absolute;
+  inset: auto 5px 5px auto;
+  width: 13px;
+  height: 8px;
+  border-inline-end: 2px solid var(--desk-line);
+  border-block-end: 2px solid var(--desk-line);
+  pointer-events: none;
+}
+
+/* Discrete selector keys in writing, planning, branches and the task queue. */
+.studio-project-shell :is(.stage-filter-choice, .tab, .promo-planning-index a) {
+  border: 1px solid var(--desk-hairline);
+  border-radius: 4px;
+  background: var(--desk-inset);
+  color: var(--desk-muted);
+}
+.studio-project-shell :is(.stage-filter-choice, .tab, .promo-planning-index a):is(.tab-active, [aria-pressed="true"], [aria-selected="true"], [aria-current="true"], [aria-current="page"], [aria-current="location"]) {
+  border-color: var(--desk-line);
+  border-inline-start: 3px solid var(--desk-signal);
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+  font-weight: 500;
+}
+.studio-project-shell :is(.novel-switcher, .branch-tool-switch, .tasks-filter-choices, .promo-planning-index, .canvas-view-selector, .canvas-density-selector) {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--desk-hairline);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+.studio-project-shell .canvas-view-selector .btn,
+.studio-project-shell .canvas-density-selector .btn {
+  color: var(--desk-signal);
+  border-block-end: 2px solid var(--desk-signal);
+}
+.studio-project-shell .canvas-view-selector .btn::before,
+.studio-project-shell .canvas-density-selector .btn::before {
+  background: var(--desk-selected);
+  clip-path: none;
+}
+.studio-project-shell .tasks-results thead,
+.studio-project-shell .script-reader > .panel > header,
+.studio-project-shell .stage-canvas-viewport .canvas-layout-tools {
+  background: var(--desk-key);
+  color: var(--desk-muted);
+}
+.studio-project-shell .tasks-results td {
+  border-block-start: 1px solid var(--desk-hairline);
+}
+.studio-project-shell .tasks-results tr:has(input:checked) {
+  background: var(--desk-selected);
+}
+.studio-project-shell :is(.novel-secondary-tools, .novel-memory, .script-secondary, .script-documents) {
+  border-inline-start: 3px solid var(--desk-line);
+  border-radius: 4px;
+}
+.studio-project-shell :is(.novel-secondary-tools, .novel-memory, .script-secondary, .script-documents)[open] {
+  border-inline-start-color: var(--desk-signal);
+}
+.studio-project-shell .novel-reader-heading > span,
+.studio-project-shell .reference-shot-number,
+.studio-project-shell .production-plan-counts dd {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--desk-signal);
+}
+.studio-project-shell .novel-reader-heading > span {
+  display: inline-block;
+  padding: 2px 8px;
+  border-inline-start: 2px solid var(--desk-signal);
+  background: var(--desk-selected);
+}
+.studio-project-shell :is(.novel-outline button[aria-current="page"], [data-skill-tree-row][data-selected="true"]) {
+  border-inline-start: 3px solid var(--desk-signal);
+  border-radius: 2px;
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+}
+.studio-project-shell .novel-reader-tools,
+.studio-project-shell .agent-conversation-stage [data-agent-chat-form] {
+  border-block-start: 1px solid var(--desk-line);
+}
+.studio-project-shell .branch-layers .group {
+  border-radius: 4px;
+  border-inline-start-width: 3px;
+}
+.studio-project-shell .branch-layers .group:has(> button[aria-pressed="true"]) {
+  border-color: var(--desk-signal);
+  background: var(--desk-selected);
+}
+.studio-project-shell .reference-shot-timing,
+.studio-project-shell .production-plan-counts {
+  color: var(--desk-signal);
+  font-variant-numeric: tabular-nums;
+}
+.studio-project-shell .production-plan-counts {
+  border: 1px solid var(--desk-line);
+  border-inline-start: 3px solid var(--desk-signal);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+
+.studio-project-shell [data-media-frame] .media-preview-open:focus-visible {
+  outline: 3px solid var(--desk-signal);
+  outline-offset: -4px;
+}
+/* Keep the play and mute hit areas inside their own slots, including near the edge of the frame. */
+.studio-project-shell [data-control-bar="video"] > button::after { inset: -2px; }
+.studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] {
+  min-height: 36px;
+  gap: 4px;
+  border-radius: 4px;
+}
+.studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] > button {
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+}
+.studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] > button::after { display: none; }
+.studio-project-shell [data-candidate-current] { border-radius: 4px; }
+.studio-project-shell [data-candidate-current="true"] { border-color: var(--desk-signal); }
+.studio-project-shell .media-selection-marker { border-radius: 4px; background-color: var(--desk-action); }
+.studio-project-shell .media-selection-marker > svg { color: var(--desk-on-action); }
+
+/* Indicators keep their existing state color and label; only their housing changes. */
+:is(.studio-project-shell, .project-support-controls) [data-status-group] {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, currentColor 42%, transparent);
+  border-radius: 4px;
+  line-height: 1.35;
+}
+:is(.studio-project-shell, .project-support-controls) [data-status-group] > .shrink-0 {
+  width: 5px;
+  height: 8px;
+  border-radius: 2px;
+}
+.studio-project-shell .tasks-results [data-task-state] {
+  --desk-task-marker: var(--desk-line);
+}
+.studio-project-shell .tasks-results [data-task-state="failed"] { --desk-task-marker: rgb(var(--mal-status-danger-fg)); }
+.studio-project-shell .tasks-results [data-task-state="succeeded"] { --desk-task-marker: rgb(var(--mal-status-success-fg)); }
+.studio-project-shell .tasks-results [data-task-state="running"] { --desk-task-marker: rgb(var(--mal-status-running-fg)); }
+.studio-project-shell .tasks-results tr[data-task-state] > td:first-child,
+.studio-project-shell .tasks-results article[data-task-state] {
+  border-inline-start: 3px solid var(--desk-task-marker);
+}
+.studio-project-shell .tasks-results article[data-task-state] {
+  border-radius: 4px;
+  background: var(--desk-panel);
+}
+.studio-project-shell .tasks-results article[data-task-state] > div:first-child {
+  border-color: var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-key);
+}
+
+/* Prompt actions have an icon socket, a readable label and an insertion affordance. */
+.studio-project-shell .agent-welcome-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.studio-project-shell .agent-welcome-mark {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  background: var(--desk-action);
+  color: var(--desk-on-action);
+  clip-path: var(--desk-bevel);
+}
+.studio-project-shell .project-assistant-panel .agent-welcome {
+  border-color: var(--desk-line);
+  background: var(--desk-panel);
+}
+.studio-project-shell .project-assistant-panel .agent-starters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.studio-project-shell :is(.agent-conversation-stage, .project-assistant-panel) .agent-starters button {
+  display: grid;
+  position: relative;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 8px 12px;
+  border: 1px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-key);
+  color: var(--desk-text);
+  font-size: var(--text-13);
+  text-align: start;
+}
+.studio-project-shell .agent-starter-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  background: var(--desk-selected);
+  color: var(--desk-signal);
+  clip-path: var(--desk-bevel);
+}
+.studio-project-shell .agent-starter-arrow { color: var(--desk-muted); }
+.studio-project-shell .agent-starters button::after {
+  content: "";
+  position: absolute;
+  inset: auto auto -1px 12px;
+  width: 24px;
+  height: 2px;
+  background: var(--desk-signal);
+  transform: scaleX(.3);
+  transform-origin: left;
+  pointer-events: none;
+}
+.studio-project-shell .agent-starters button:is(:hover, :focus-visible)::after { transform: scaleX(1); }
+.studio-project-shell .studio-stage-main a.text-accent { color: var(--desk-signal); }
+.studio-project-shell .agent-conversation-stage [data-agent-chat-form] {
+  padding: 10px;
+  border: 1px solid var(--desk-line);
+  border-inline-start: 3px solid var(--desk-line);
+  border-radius: 4px;
+  background: var(--desk-inset);
+}
+.studio-project-shell .agent-conversation-stage [data-agent-chat-form]:focus-within { border-inline-start-color: var(--desk-signal); }
+.studio-project-shell .agent-conversation-stage textarea { background-color: var(--desk-inset); }
+.project-support-controls .project-support-key {
+  min-height: 40px;
+  border: 1px solid var(--desk-line);
+  border-inline-start: 3px solid var(--desk-signal);
+  border-radius: 4px;
+  background: var(--desk-inset);
+  color: var(--desk-text);
+}
+.project-support-key > svg { color: var(--desk-signal); }
+
+@media (hover: hover) {
+  :is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline, .btn-ghost), .button-primary, .create-submit):hover:not(:disabled, [aria-disabled="true"]) {
+    background: transparent;
+  }
+  :is(.studio-project-shell, .project-support-controls) :is(.btn:not(.btn-danger, .btn-secondary, .btn-outline, .btn-ghost), .button-primary, .create-submit):hover:not(:disabled, [aria-disabled="true"])::before {
+    background: color-mix(in srgb, var(--desk-action) 82%, var(--desk-text));
+  }
+  :is(.studio-project-shell, .project-support-controls) :is(.btn-secondary, .btn-outline, .button-secondary, .btn-icon, .stage-filter-choice,
+    .tab, .project-stage-strip a, .project-command, .project-utility, .project-switcher, .agent-starters button):hover:not(:disabled, [aria-disabled="true"], [aria-current="step"], .sound-library-play, .text-status-danger-fg, .text-destructive-fg) {
+    border-color: var(--desk-signal);
+    background: var(--desk-selected);
+    color: var(--desk-signal);
+  }
+  :is(.studio-project-shell, .project-support-controls) :is(.btn-ghost, .btn-outline):is(.text-status-danger-fg, .candidate-delete-action, .hover\:text-status-danger-fg):hover:not(:disabled) {
+    border-color: var(--mal-status-danger-border);
+    color: rgb(var(--mal-status-danger-fg));
+    background: var(--mal-status-danger-soft);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-project-shell .agent-starters button::after { transition: transform var(--motion-fast) ease; }
+  :is(.studio-project-shell, .project-support-controls) :is(.btn, .btn-ghost, .btn-icon, .button-primary, .button-secondary, .create-submit, .project-command, .project-utility):active:not(:disabled, [aria-disabled="true"]) {
+    transform: translateY(1px);
+  }
+}
+@media (max-width: 767px) {
+  .studio-project-shell .media-candidate-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-project-shell .media-candidate-actions > button {
+    min-height: 44px;
+    white-space: normal;
+  }
+  .studio-project-shell .project-utilities, .studio-project-shell .project-nav-actions { gap: 2px; }
+  .studio-project-shell .project-stage-strip { padding-block: 0; }
+  .studio-project-shell .project-stage-strip a { padding-inline: 8px; }
+  .studio-project-shell :is(.project-brand, .project-switcher, .project-menu-popover a, .project-stage-strip a),
+  .studio-project-shell .studio-stage-main :is(.btn, .btn-icon, .btn-ghost, .button-primary, .button-secondary),
+  .studio-project-shell .settings-workbench :is(button[role="radio"], .settings-close),
+  .studio-project-shell .project-command-palette button[data-highlighted],
+  .project-support-controls .project-support-key { min-height: 44px; }
+  .project-support-controls .project-support-key[aria-expanded="false"] {
+    justify-content: center;
+    min-width: 44px;
+    padding-inline: 9px;
+  }
+  .project-support-controls .project-support-key[aria-expanded="false"] .project-support-label { display: none; }
+  .studio-project-shell :is(.project-command, .project-utility, .project-account button[aria-haspopup="menu"]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .studio-project-shell .project-command, .studio-project-shell .project-utility { border-color: transparent; }
+  .studio-project-shell :is(.agent-conversation-stage, .project-assistant-panel) .agent-starters button {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    min-height: 44px;
+    gap: 8px;
+    padding: 5px 8px;
+  }
+  .studio-project-shell .agent-starter-icon { width: 28px; height: 28px; }
+  .studio-project-shell .agent-welcome-mark { width: 32px; height: 32px; }
+  .studio-project-shell .agent-conversation-stage [data-agent-chat-form] { padding: 6px; }
+  .studio-project-shell :is(.studio-toolbar-actions, .tasks-filter-choices, .branch-tool-switch, .create-submit-row) :is(button, a) { min-height: 44px; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] {
+    min-height: 48px;
+    padding-inline: 2px;
+  }
+  .studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] > button {
+    width: 44px;
+    height: 44px;
+  }
+  .studio-project-shell [data-media-frame="stage"] [data-control-bar="video"] > input { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  :is(.studio-project-shell, .project-support-controls) :is(.btn, .button-primary, .create-submit, .agent-starters button, .project-stage-strip a[aria-current="page"]) {
+    border: 1px solid ButtonText;
+  }
+  :is(.studio-project-shell, .project-support-controls) :is(.btn, .button-primary, .create-submit)::before {
+    clip-path: none;
+  }
+}

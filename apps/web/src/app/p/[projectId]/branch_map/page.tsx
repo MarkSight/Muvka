@@ -1,17 +1,6 @@
 "use client";
 
-/**
- * 分支地图页的 owner：左边是分支图编辑器，右边是模拟器与完整性检查两个只读面板。
- *
- * 数据通道：查一次工作区文档 `workspaces/branch_graph`（内容是 JSON 文本），把解析出来的图交给
- * 右侧两个面板；左侧的 `BranchGraphEditor` 用的是同一个 query key，读写都由它自己负责，本页
- * 不参与它的保存流程，也不消费 SSE。
- * 状态集合：没有 loading 分档；工作区内容缺失或解析失败都回落到空图（`EMPTY_GRAPH`），页面
- * 不报错，两个面板按空图渲染。降级是有意的：分支图还没生成时不该挡住编辑器。
- * 响应式：`lg`（1024，与 `viewportModel` 的 laptop 下限一致）以上分两栏，编辑器占剩余宽度、
- * 右栏固定 320px；`lg` 以下右栏落到编辑器下方堆叠。
- * 动画：本页没有动画。
- */
+/** 编辑、模拟与检查共用一份项目分支图，各个视图保留自身操作状态。 */
 
 import { type BranchGraphData, BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { BranchIntegrityPanel } from "@/components/branch/BranchIntegrityPanel";
@@ -21,6 +10,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 /** 工作区缺失或内容非法时用的空图；常量实例共享，引用相等便于子组件的 memo 判断。 */
 const EMPTY_GRAPH: BranchGraphData = { nodes: [], edges: [] };
@@ -50,25 +40,61 @@ export default function BranchMapPage() {
   });
 
   const graph = graphQuery.data ?? EMPTY_GRAPH;
+  const [inspection, setInspection] = useState<"edit" | "simulate" | "integrity">("edit");
 
   return (
-    <div className="space-y-6">
-      <PageToolbar title={t.branchMapTitle} bleed />
-      <p className="text-14 text-fg-muted">{t.branchMapPurpose}</p>
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-6">
+    <div className="stage-screen branch-screen">
+      <PageToolbar
+        title={t.branchMapTitle}
+        bleed
+        tabs={
+          <div className="branch-tool-switch">
+            <button
+              type="button"
+              className="stage-filter-choice"
+              aria-pressed={inspection === "edit"}
+              onClick={() => setInspection("edit")}
+            >
+              {t.branchGraphEditor}
+            </button>
+            <button
+              type="button"
+              className="stage-filter-choice"
+              aria-pressed={inspection === "simulate"}
+              onClick={() => setInspection("simulate")}
+            >
+              {t.branchSimulator}
+            </button>
+            <button
+              type="button"
+              className="stage-filter-choice"
+              aria-pressed={inspection === "integrity"}
+              onClick={() => setInspection("integrity")}
+            >
+              {t.branchIntegrity}
+            </button>
+          </div>
+        }
+      />
+      <div className="branch-layout">
+        <div className="branch-editor" hidden={inspection !== "edit"}>
+          <p className="mb-3 text-13 text-fg-muted">{t.branchMapPurpose}</p>
           <BranchGraphEditor projectId={projectId} />
         </div>
-
-        <div className="space-y-6">
-          <div className="rounded-xl border border-line bg-panel p-4">
-            <BranchSimulator graph={graph} />
-          </div>
-          <div className="rounded-xl border border-line bg-panel p-4">
-            <BranchIntegrityPanel graph={graph} />
-          </div>
-        </div>
+        <section
+          hidden={inspection !== "simulate"}
+          className="branch-inspection"
+          aria-label={t.branchSimulator}
+        >
+          <BranchSimulator graph={graph} />
+        </section>
+        <section
+          hidden={inspection !== "integrity"}
+          className="branch-inspection"
+          aria-label={t.branchIntegrity}
+        >
+          <BranchIntegrityPanel graph={graph} />
+        </section>
       </div>
     </div>
   );

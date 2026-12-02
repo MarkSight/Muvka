@@ -19,11 +19,9 @@ function functionSlice(source: string, declaration: string): string {
  *
  * 锁住 docs/design-rules/DESIGN.md 里三条由页面自己负责的规则：
  *
- * 1. §7.4 末行「数值由 `mediaPreviewLayout.ts` 暴露 `mediaGridMinColumn(ratio, tier)`，
- *    页面不写死」——资产网格的最小列宽只能来自 `mediaGridMinColumn`，不得出现
- *    `minmax(168px…)` 这类写死表值。
- * 2. §5.1 两步裁决：资产卡是 container 12（`rounded-xl`），卡内画框是 inner 8
- *    （`rounded-lg`），标签面板是 pill（`rounded-full`）。
+ * 1. 紧凑目录与详情各有语义区块；目录不再套用全尺寸媒体网格的画幅列宽。
+ * 2. 项目操作面详情使用专属外框；卡内画框仍是 inner 8（`rounded-lg`），
+ *    标签面板仍是 pill（`rounded-full`）。
  * 3. §7.3 F2 + 2026-09-22 契约第 2 条：页面不得在外层再套 `aspect-ratio`，
  *    画框唯一 owner 是 `MediaPreview`。
  *
@@ -50,41 +48,40 @@ function classBuckets(text: string): string[] {
   return [...text.matchAll(re)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
 }
 
-describe("T-E04-F05-014 §7.4 资产网格列宽来自 mediaGridMinColumn", () => {
-  it("imports mediaGridMinColumn instead of hardcoding the §7.4 table", () => {
-    expect(source).toContain('from "@/components/mediaPreviewLayout"');
-    expect(source).toContain("mediaGridMinColumn(");
+describe("资产目录与操作区布局", () => {
+  const css = readFileSync(new URL("./assetLibrary.css", import.meta.url), "utf8");
+
+  it("uses a semantic catalog and one independent detail rather than full media cards in the list", () => {
+    expect(source).toContain('<ul className="asset-library-grid">');
+    expect(source.match(/<AssetCard\b/g)).toHaveLength(1);
+    expect(source.indexOf('className="asset-library-detail"')).toBeGreaterThan(
+      source.indexOf("<AssetCatalogTile"),
+    );
+    expect(source).not.toContain("--asset-grid-min");
   });
 
-  it("does not hardcode any §7.4 minimum column width in the asset grid", () => {
-    // §7.4 表值 desktop 168/184/200/232/264/320、mobile 140/150/156/160。
-    const hardcoded = /minmax\(\s*\d+px/.exec(source);
-    expect(hardcoded).toBeNull();
-    expect(source).not.toMatch(/grid-template-columns:\s*repeat/);
+  it("switches narrow containers between catalog and detail", () => {
+    expect(css).toMatch(/@container \(width < 50rem\)/);
+    expect(css).toContain('[data-mobile-detail="false"] .asset-library-detail');
+    expect(css).toMatch(/\[data-mobile-detail="true"\]\s+:is\(\.asset-library-catalog/);
+    expect(source).toContain('className="btn btn-secondary btn-sm asset-library-back"');
   });
 
-  it("feeds a mediaGridMinColumn-derived custom property into the grid style", () => {
-    expect(source).toContain("--asset-grid-min");
-    // 该自定义属性在 grid style 对象里由 gridColumn.minPx 解析后写入。
-    expect(source).toMatch(/["']--asset-grid-min["']\s*as string\]:\s*`\$\{\s*gridColumn\.minPx/);
-    expect(source).toContain("mediaGridMinColumn(ratio, viewportTier)");
-    // 网格列定义消费该变量（数值只有一个 owner）。
-    expect(source).toMatch(/repeat\(auto-fill,\s*minmax\(var\(--asset-grid-min\)/);
-  });
-
-  it("resolves the grid row against the §7.4 collection ratio, not the viewport", () => {
-    // §7.3「同一集合共用一个视口比例」：集合比例 = 项目/轨道比例或资产设定图比例。
-    expect(source).toMatch(/mediaGridMinColumn\(/);
-    expect(source).toContain("useViewportTier(");
+  it("separates the current catalog row from the batch checkbox and keeps rack detail out of the media", () => {
+    expect(css).toMatch(
+      /\.asset-library-tile\[data-current="true"\] \{\s*border-color: var\(--desk-signal\)/,
+    );
+    expect(css).toMatch(/\.asset-library-tile-check:has\(:checked\) \{/);
+    expect(css).toMatch(/\.asset-library-preview::after \{[^}]*pointer-events: none/);
+    expect(css).not.toMatch(/(?:filter\s*:|gradient\()/);
   });
 });
 
-describe("T-E04-F05-014 §5.1 资产卡 container 12 / 画框 inner 8", () => {
-  it("asset card is a 12px container and never uses a forbidden radius", () => {
+describe("资产操作面外框 / T-E04-F05-014 卡内画框", () => {
+  it("asset card uses its own rack frame over the shared panel", () => {
     const card = functionSlice(source, "function AssetCard");
-    expect(card).toContain("rounded-xl");
-    expect(card).not.toMatch(/\brounded(?![-a-z])/);
-    expect(card).not.toMatch(/\brounded-(?:sm|md|2xl|3xl)\b/);
+    expect(card).toContain('className="panel asset-library-card"');
+    expect(card).toMatch(/className=\{`asset-library-preview\b/);
   });
 
   it("keeps the in-card media frame at inner 8 via the shared rail", () => {

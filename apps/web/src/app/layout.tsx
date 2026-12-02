@@ -12,6 +12,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
+import "./studio.css";
+import "./stageWorkspaces.css";
 import { AppProviders } from "@/components/AppProviders";
 
 /** 站点级默认 metadata，各段可以声明自己的覆盖。 */

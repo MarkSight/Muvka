@@ -208,26 +208,60 @@ export function CreationSpace(props: CreationSpaceProps) {
           <h1 className="creation-space-title">{t.creationSpaceTitle}</h1>
           <p className="creation-space-tagline">{t.creationSpaceTagline}</p>
         </div>
-        <div className="creation-space-tabs" role="tablist" aria-label={t.creationSpaceTitle}>
-          {TABS.map(({ id, key, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={props.tab === id}
-              className="creation-space-tab"
-              data-space-tab-id={id}
-              onClick={() => props.onTabChange(id)}
-            >
-              <Icon size={14} aria-hidden="true" />
-              {lookup(t, key)}
-              {id === "drafts" && props.drafts.length > 0 && (
-                <span className="creation-space-count">{props.drafts.length}</span>
-              )}
-            </button>
-          ))}
-        </div>
       </header>
+      <div
+        className="creation-space-tabs"
+        role="tablist"
+        aria-label={t.creationSpaceTitle}
+        onKeyDown={(event) => {
+          const buttons = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+          );
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          if (index < 0) return;
+          let next: number;
+          switch (event.key) {
+            case "ArrowRight":
+            case "ArrowDown":
+              next = (index + 1) % buttons.length;
+              break;
+            case "ArrowLeft":
+            case "ArrowUp":
+              next = (index + buttons.length - 1) % buttons.length;
+              break;
+            case "Home":
+              next = 0;
+              break;
+            case "End":
+              next = buttons.length - 1;
+              break;
+            default:
+              return;
+          }
+          event.preventDefault();
+          buttons[next]?.focus();
+          buttons[next]?.click();
+        }}
+      >
+        {TABS.map(({ id, key, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={props.tab === id}
+            tabIndex={props.tab === id ? 0 : -1}
+            className="creation-space-tab"
+            data-space-tab-id={id}
+            onClick={() => props.onTabChange(id)}
+          >
+            <Icon size={14} aria-hidden="true" />
+            {lookup(t, key)}
+            {id === "drafts" && props.drafts.length > 0 && (
+              <span className="creation-space-count">{props.drafts.length}</span>
+            )}
+          </button>
+        ))}
+      </div>
 
       {props.tab === "records" && (
         <div className="creation-space-panel" role="tabpanel">

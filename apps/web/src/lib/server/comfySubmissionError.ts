@@ -67,12 +67,12 @@ export function submissionFailureReleasesReservation(err: unknown): boolean {
 }
 
 /**
- * 视频镜头的自动重提标注（D-212）：写成任务中心认识的 `retry` 字段。
+ * 异步生成的自动重提标注（D-212）：写成任务中心认识的 `retry` 字段。
  * 只有明确未送达才允许自动重提（次数预算由任务中心的 `retryCount / maxRetries` 管）；
  * 其余一律 `retry: false`——maybe_accepted 重提可能重复出片，rejected 重提只会再被拒。
  * 就地标注并返回同一个错误对象，保持 `instanceof ComfySubmissionError`。
  */
-export function markVideoSubmissionRetryPolicy<T>(err: T): T {
+export function markComfySubmissionRetryPolicy<T>(err: T): T {
   if (!(err instanceof ComfySubmissionError)) return err;
   Object.assign(err, {
     retry: isUndeliveredSubmission(err)

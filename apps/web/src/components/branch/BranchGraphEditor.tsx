@@ -100,6 +100,12 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
   });
 
   const graph = graphQuery.data ?? EMPTY_GRAPH;
+  const layers = new Map<number, BranchNode[]>();
+  for (const node of graph.nodes) {
+    const siblings = layers.get(node.depth);
+    if (siblings) siblings.push(node);
+    else layers.set(node.depth, [node]);
+  }
 
   // 整图覆盖写（content 是美化后的 JSON）；成功后记下新版本并失效同一 key 让编辑器重读。
   const saveGraph = useMutation({
@@ -243,76 +249,82 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-3">
-            {graph.nodes
-              .sort((a, b) => a.depth - b.depth)
-              .map((node) => (
-                // 卡片自身带操作按钮，不能再是 <button>（按钮不能嵌套）。选中态由一张
-                // 铺满卡片的 <button> 承担，放在内容下层，键盘仍可聚焦与操作。
-                <div
-                  key={node.id}
-                  className={`group relative rounded-xl border px-3 py-2 text-12 transition-colors ${
-                    nodeTypeStyles[node.type]
-                  } ${selectedNode === node.id ? "border-accent ring-1 ring-accent" : ""}`}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={selectedNode === node.id}
-                    onClick={() => setSelectedNode(node.id)}
-                    className="absolute inset-0 cursor-pointer rounded-xl"
-                  >
-                    <span className="sr-only">{node.label}</span>
-                  </button>
-                  <div className="pointer-events-none relative font-medium text-fg">
-                    {node.label}
-                  </div>
-                  <div className="pointer-events-none relative mt-0.5 text-10 text-fg-subtle">
-                    {node.type === "decision" && `${node.choices?.length ?? 0} choices`}
-                    {node.type === "segment" && `${node.episodeIds?.length ?? 0} episodes`}
-                    {node.type === "ending" && t.branchEnding}
-                  </div>
-                  {/* 操作按钮层：只在 hover 时出现，盖在铺满卡片的选中按钮之上（z-10），
-                      因此每个按钮都要 stopPropagation 才能不触发选中。 */}
-                  <div className="absolute -right-1 -top-1 z-10 hidden gap-0.5 group-hover:flex">
-                    {node.type === "decision" && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          addPath(node.id);
-                        }}
-                        className="rounded-keycap bg-accent p-0.5 text-overlay-fg"
-                        title={t.branchAddPath}
-                      >
-                        <Plus className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-                    {node.type !== "start" && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleEnding(node.id);
-                        }}
-                        className="rounded-keycap bg-status-awaiting p-0.5 text-overlay-fg"
-                        title={t.branchEnding}
-                      >
-                        <GitBranch className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeNode(node.id);
-                      }}
-                      className="rounded-keycap bg-status-destructive p-0.5 text-destructive-fg"
-                      aria-label={t.delete}
+          <div className="branch-layers">
+            {Array.from(layers)
+              .sort(([a], [b]) => a - b)
+              .map(([depth, nodes]) => (
+                <section className="branch-layer" key={depth}>
+                  <h3>
+                    {t.branchDepth} {depth}
+                  </h3>
+                  {nodes.map((node) => (
+                    // 卡片自身带操作按钮，不能再是 <button>（按钮不能嵌套）。选中态由一张
+                    // 铺满卡片的 <button> 承担，放在内容下层，键盘仍可聚焦与操作。
+                    <div
+                      key={node.id}
+                      className={`group relative rounded-xl border px-3 py-2 text-12 transition-colors ${
+                        nodeTypeStyles[node.type]
+                      } ${selectedNode === node.id ? "border-accent ring-1 ring-accent" : ""}`}
                     >
-                      <Trash2 className="h-2.5 w-2.5" />
-                    </button>
-                  </div>
-                </div>
+                      <button
+                        type="button"
+                        aria-pressed={selectedNode === node.id}
+                        onClick={() => setSelectedNode(node.id)}
+                        className="absolute inset-0 cursor-pointer rounded-xl"
+                      >
+                        <span className="sr-only">{node.label}</span>
+                      </button>
+                      <div className="pointer-events-none relative font-medium text-fg">
+                        {node.label}
+                      </div>
+                      <div className="pointer-events-none relative mt-0.5 text-10 text-fg-subtle">
+                        {node.type === "decision" && `${node.choices?.length ?? 0} choices`}
+                        {node.type === "segment" && `${node.episodeIds?.length ?? 0} episodes`}
+                        {node.type === "ending" && t.branchEnding}
+                      </div>
+                      {/* 操作和节点同时可见，手机与键盘均可访问。 */}
+                      <div className="branch-node-actions relative z-10 flex gap-1">
+                        {node.type === "decision" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addPath(node.id);
+                            }}
+                            className="rounded-keycap bg-accent p-0.5 text-overlay-fg"
+                            title={t.branchAddPath}
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                        {node.type !== "start" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleEnding(node.id);
+                            }}
+                            className="rounded-keycap bg-status-awaiting p-0.5 text-overlay-fg"
+                            title={t.branchEnding}
+                          >
+                            <GitBranch className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeNode(node.id);
+                          }}
+                          className="rounded-keycap bg-status-destructive p-0.5 text-destructive-fg"
+                          aria-label={t.delete}
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </section>
               ))}
           </div>
         )}

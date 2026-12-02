@@ -330,6 +330,7 @@ export function MediaPreview({
   const controlBarVisible = kind === "video" && !onClick;
   return (
     <div
+      data-media-frame={frame}
       className={`relative overflow-hidden border border-line bg-letterbox ${FRAME_RADIUS_CLASS[frame]} ${className}`}
       style={{ aspectRatio: viewport === "square" ? "1" : aspectRatio(ratio) }}
     >
@@ -389,7 +390,7 @@ export function MediaPreview({
             {onClick && (
               <button
                 type="button"
-                className="absolute inset-0 cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="media-preview-open absolute inset-0 cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
                 aria-label={`${t.previewLabel}: ${alt ?? ""}`}
                 onClick={onClick}
               />
@@ -740,12 +741,11 @@ function FrameOverlays({
       )}
       <span data-overlay="top-right" className="pointer-events-none absolute right-1.5 top-1.5">
         {selected ? (
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent">
-            <Check
-              size={12}
-              style={{ color: "rgb(var(--mal-media-overlay-fg))" }}
-              aria-hidden="true"
-            />
+          <span
+            className="media-selection-marker flex h-5 w-5 items-center justify-center rounded-full bg-accent"
+            style={overlayFgStyle}
+          >
+            <Check size={12} aria-hidden="true" />
           </span>
         ) : (
           /* §2.4：8px 状态点。压在画面上时必须用固定叠加色，才能在任何画框上保持可读。 */

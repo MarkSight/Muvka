@@ -104,7 +104,7 @@ export function WorkspaceSupport({
   return (
     <SupportContext.Provider value={{ continuity: host, context: contextHost }}>
       {children}
-      <div className="fixed bottom-3 right-3 z-40 max-w-[calc(100vw-1.5rem)]">
+      <div className="project-support-controls fixed bottom-3 right-3 z-40 max-w-[calc(100vw-1.5rem)]">
         <section
           hidden={!open}
           aria-label={t.workspaceSupport}
@@ -194,13 +194,14 @@ export function WorkspaceSupport({
             </button>
             <button
               type="button"
-              className="panel flex items-center gap-2 rounded-full px-4 py-2 text-13 shadow-menu"
+              className="project-support-key panel flex items-center gap-2 rounded-full px-4 py-2 text-13 shadow-menu"
               aria-expanded={open}
               aria-label={t.workspaceSupport}
+              title={t.workspaceSupport}
               onClick={() => setOpen(!open)}
             >
               <ListTodo size={16} />
-              {t.workspaceSupport}
+              <span className="project-support-label">{t.workspaceSupport}</span>
               {queue.activeCount === 0 && queue.byFilter("failed").length > 0 && (
                 <span
                   className="chip bg-status-danger-soft tabular-nums text-status-danger-fg"

@@ -40,6 +40,10 @@ artifacts/
 
 .pptx-workspace/
 .tmp/
+.markgate/logs/
+.markgate/traces/
+.markgate/state/
+.markgate/runtime/
 tmp/
 *.sqlite
 *.sqlite-journal

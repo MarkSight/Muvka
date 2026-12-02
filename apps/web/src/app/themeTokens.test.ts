@@ -238,6 +238,20 @@ describe("theme token guard (docs/design-rules/DESIGN.md §11.4)", () => {
         ? parseTriplet(theme.block.vars.get("mal-text-tertiary") ?? "")
         : null;
 
+      it(`${theme.name}: project action, navigation and tool labels retain text contrast`, () => {
+        for (const [foreground, background] of [
+          ["desk-on-action-rgb", "desk-signal-rgb"],
+          ["desk-signal-rgb", "desk-metal-rgb"],
+          ["desk-label-rgb", "desk-metal-rgb"],
+          ["desk-label-rgb", "desk-hull-rgb"],
+        ] as const) {
+          const fg = parseTriplet(theme.block?.vars.get(foreground) ?? "");
+          const bg = parseTriplet(theme.block?.vars.get(background) ?? "");
+          expect(fg && bg, `${foreground} on ${background}`).toBeTruthy();
+          if (fg && bg) expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+
       it(`${theme.name}: text-primary >= 7:1 against surface and panel`, () => {
         expect(surface && textPrimary).toBeTruthy();
         expect(panel && textPrimary).toBeTruthy();

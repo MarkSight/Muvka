@@ -142,12 +142,12 @@ export function BreakdownReport({
   })();
 
   return (
-    <div className="flex h-full flex-col gap-4">
+    <div className="breakdown-report">
       {/* 头部信息区 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="breakdown-report-head stage-card">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <h1 className="text-18 font-semibold text-fg">{breakdown.title}</h1>
+            <h1 className="studio-report-title">{breakdown.title}</h1>
             <StateChip state={breakdown.state} />
             <span className="chip bg-chip text-11 text-fg-muted" title={dialogueChipText}>
               {t.breakdown_field_dialogue}: {dialogueChipText}
@@ -173,7 +173,7 @@ export function BreakdownReport({
         </div>
 
         {/* 头部操作按钮 */}
-        <div className="flex items-center gap-2">
+        <div className="breakdown-report-actions">
           {shots.length > 0 && projectId && breakdown.id && (
             <button
               type="button"
@@ -230,49 +230,52 @@ export function BreakdownReport({
         </div>
       </div>
 
-      {/* 节奏卡片 */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="panel border border-line bg-panel p-3">
-          <p className="text-11 text-fg-subtle">{t.breakdown_shotCount}</p>
-          <p className="mt-1 text-18 font-semibold tabular-nums text-fg">{rhythmStats.count}</p>
-        </div>
+      <div className="breakdown-report-body">
+        <aside className="breakdown-metrics" aria-label={t.breakdown_rhythm}>
+          <h2 className="stage-section-label">{t.breakdown_rhythm}</h2>
+          <div className="breakdown-metric-list">
+            <div className="panel border border-line bg-panel p-3">
+              <p className="text-11 text-fg-subtle">{t.breakdown_shotCount}</p>
+              <p className="mt-1 text-18 font-semibold tabular-nums text-fg">{rhythmStats.count}</p>
+            </div>
 
-        <div className="panel border border-line bg-panel p-3">
-          <p className="text-11 text-fg-subtle">{t.breakdown_meanShot}</p>
-          <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
-            {formatDurationSeconds(rhythmStats.meanMs)}
-          </p>
-        </div>
+            <div className="panel border border-line bg-panel p-3">
+              <p className="text-11 text-fg-subtle">{t.breakdown_meanShot}</p>
+              <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
+                {formatDurationSeconds(rhythmStats.meanMs)}
+              </p>
+            </div>
 
-        <div className="panel border border-line bg-panel p-3">
-          <p className="text-11 text-fg-subtle">{t.breakdown_medianShot}</p>
-          <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
-            {formatDurationSeconds(rhythmStats.medianMs)}
-          </p>
-        </div>
+            <div className="panel border border-line bg-panel p-3">
+              <p className="text-11 text-fg-subtle">{t.breakdown_medianShot}</p>
+              <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
+                {formatDurationSeconds(rhythmStats.medianMs)}
+              </p>
+            </div>
 
-        <div className="panel border border-line bg-panel p-3">
-          <p className="text-11 text-fg-subtle">{t.breakdown_cutsPerMinute}</p>
-          <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
-            {rhythmStats.cpm != null ? rhythmStats.cpm : "—"}
-          </p>
+            <div className="panel border border-line bg-panel p-3">
+              <p className="text-11 text-fg-subtle">{t.breakdown_cutsPerMinute}</p>
+              <p className="mt-1 text-18 font-semibold tabular-nums text-fg">
+                {rhythmStats.cpm != null ? rhythmStats.cpm : "—"}
+              </p>
+            </div>
+          </div>
+
+          {rhythmStats.summary && (
+            <div className="panel border border-line bg-panel p-3 text-12 text-fg-muted">
+              <p className="mt-1">{rhythmStats.summary}</p>
+            </div>
+          )}
+        </aside>
+        <div className="breakdown-shots">
+          <BreakdownShotTable
+            shots={shots}
+            dialogueState={dialogueState}
+            sourceUrl={breakdown.sourceUrl}
+            projectId={projectId}
+          />
         </div>
       </div>
-
-      {rhythmStats.summary && (
-        <div className="panel border border-line bg-panel p-3 text-12 text-fg-muted">
-          <p className="font-medium text-fg">{t.breakdown_rhythm}</p>
-          <p className="mt-1">{rhythmStats.summary}</p>
-        </div>
-      )}
-
-      {/* 镜头表格 */}
-      <BreakdownShotTable
-        shots={shots}
-        dialogueState={dialogueState}
-        sourceUrl={breakdown.sourceUrl}
-        projectId={projectId}
-      />
 
       {/* 应用到分镜对话框 */}
       {showApplyDialog && breakdown.id && projectId && (

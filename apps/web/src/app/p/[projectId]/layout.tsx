@@ -1,35 +1,17 @@
 "use client";
 
-/**
- * 项目工作区的布局壳：侧栏导航、工作流待办入口、命令面板、Agent 侧面板挂载点，以及首屏预热。
- *
- * 数据通道：`project` 查询（项目 + 服务端解析好的场景）决定导航项；服务端没带场景时按
- * `projectType` 取内置组合，未知类型回落到 comic_drama。导航项再按身份过一层：目录里标了
- * `adminOnly` 的阶段（「技能」）只对系统管理员渲染，身份读共享的 `["me"]` owner。下游数据的实时性
- * 各有 owner：长文本流由 `GenerationStreamProvider` 开一条项目级 SSE，任务轮询归
- * `ConnectionStatusLight`，本文件只承接它们，不自己订阅任务或开流。
- * 状态集合：不渲染加载骨架与空态——页面内容由子段负责；`WorkspaceSupport` 带 `key={projectId}`，
- * 切项目时它的子树（含工作流待办面板）整体重建，不复用上一个项目的内部状态。
- * 响应式：桌面外壳固定 `h-screen`，主区留白 `p-3 pb-20 sm:p-6 sm:pb-20`（底部留白给反馈条让位）；
- * 窄屏（< 768px）侧栏收进 `SidebarDrawer`（页头汉堡按钮打开），正文用满宽并给固定页头让出 `pt-14`；
- * 侧栏折叠态是 64px 图标列，折叠状态与宽度归 `components/shell/sidebarCollapse.ts` 与
- * `AppSidebar`，本文件只把 `data-rail-collapsible` 这类标记交给插槽。
- * 动画：本文件不含动画；侧栏宽度过渡写在 `globals.css`，那里同时尊重 `prefers-reduced-motion`。
- * 不变量：被 `layout.integration.test.tsx`、`progressiveLoading.test.ts`、
- * `projectLayoutWorkflow.test.tsx`、`resultVisualSystem.test.ts` 按源码文本扫描——不得出现事件源
- * 的构造调用（开流归 `GenerationStreamProvider`）、不得订阅活动任务键（归
- * `ConnectionStatusLight`），也不得使用结果层语义类（界面外壳保持中性）。预热节奏由
- * `progressiveLoading.test.ts` 锁定。
- */
+/** 项目工作区。场景和用户身份决定可见阶段，预热与生成流继续由项目级 owner 管理。 */
 
+import "./projectWorkspace.css";
+import "./projectDesks.css";
+import "./projectControls.css";
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
-import { AccountDock } from "@/components/shell/AccountDock";
-import { AppSidebar } from "@/components/shell/AppSidebar";
-import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
-import { useIsDrawerViewport } from "@/components/shell/sidebarCollapse";
+import { AccountDock, AccountSettingsHost } from "@/components/shell/AccountDock";
+import { ProjectNavigation } from "@/components/shell/ProjectNavigation";
+import { StudioMark } from "@/components/shell/StudioMark";
 import {
   OPEN_TERM_REPLACE_EVENT,
   ProjectTermReplaceDialog,
@@ -46,8 +28,9 @@ import { useI18n } from "@/lib/i18n/provider";
 import { isStageVisibleTo } from "@/lib/scenarios/catalog";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
+import { PlanScenarioSchema } from "@muvka/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Home, ListChecks, Search } from "lucide-react";
+import { AudioLines, ChevronDown, Film, ListChecks, Search, WandSparkles } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -55,7 +38,7 @@ import { useEffect, useMemo, useState } from "react";
 /**
  * 项目工作区布局：`/p/<projectId>` 下所有页面的外壳。
  *
- * 承载项目级 provider（Agent 表面、生成流、变更订阅）、工作流待办与命令面板，并把侧栏导航按
+ * 承载项目级 provider（Agent 表面、生成流、变更订阅）、工作流待办与命令面板，并把顶栏导航按
  * 场景的 stage 列表渲染出来；Agent 侧面板只在当前 stage 声明了 `panel` 时挂载。
  */
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
@@ -78,8 +61,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     ],
     [t],
   );
-  // 窄屏侧栏收进抽屉；固定页头占 h-11，正文要让位
-  const drawerMode = useIsDrawerViewport();
+  const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
   const base = `/p/${params.projectId}`;
   // 身份走共享 owner（`["me"]`，与账户区同一份缓存，不额外发请求）；导航据此过滤管理员专属阶段。
   // 管理员的用户预览态下服务端已把 role 降级成 `user`，所以预览时导航与普通用户一致。
@@ -117,7 +99,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const project = useQuery({
     queryKey: ["project", params.projectId],
     queryFn: () =>
-      api<{ project: { projectType: string }; scenario?: Scenario }>(
+      api<{ project: { name: string; projectType: string }; scenario?: Scenario }>(
         `/api/projects/${params.projectId}`,
       ),
   });
@@ -180,6 +162,18 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
       label: t[stage.labelKey as keyof typeof t],
       icon: stageIcon(stage.icon),
     }));
+  const studioTools = [
+    ...(PlanScenarioSchema.safeParse(project.data?.project.projectType).success
+      ? [{ id: "create", href: `${base}/create`, label: t.createPageTitle, icon: WandSparkles }]
+      : []),
+    { id: "breakdowns", href: `${base}/breakdowns`, label: t.breakdown_pageTitle, icon: Film },
+    {
+      id: "sound-library",
+      href: `${base}/sound-library`,
+      label: t.soundLibraryTitle,
+      icon: AudioLines,
+    },
+  ].filter((tool) => !nav.some((stage) => stage.id === tool.id));
 
   return (
     <AgentSurfaceProvider projectId={params.projectId}>
@@ -192,89 +186,69 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           requestedTodo={todoOpen}
           onTodoHandled={() => setTodoOpen(false)}
         >
-          <div className="flex h-screen overflow-hidden">
-            <SidebarDrawer resetKey={pathname}>
-              <AppSidebar
-                collapsible={!drawerMode}
-                brand={
-                  <Link
-                    href="/"
-                    className="sidebar-item flex items-center gap-2 text-fg-heading"
-                    title={t.appName}
-                    aria-label={t.appName}
-                  >
-                    <Home size={16} />
-                    <span className="font-display font-medium" data-rail-collapsible>
-                      {t.appName}
-                    </span>
-                  </Link>
-                }
-                primaryAction={
-                  <button
-                    type="button"
-                    className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
-                    onClick={() => setTodoOpen((open) => !open)}
-                    title={t.workflowTodoTitle}
-                    aria-label={t.workflowTodoTitle}
-                  >
-                    <ListChecks size={15} />
-                    <span data-rail-collapsible>{t.workflowTodoTitle}</span>
-                  </button>
-                }
-                search={
-                  <button
-                    type="button"
-                    className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
-                    onClick={() => setPaletteOpen(true)}
-                    title={t.workflowCommandOpen}
-                    aria-label={t.workflowCommandOpen}
-                  >
-                    <Search size={15} />
-                    <span data-rail-collapsible>{t.workflowCommandOpen}</span>
-                  </button>
-                }
-                navigation={
-                  <nav className="space-y-1">
-                    {nav.map(({ id, href, label, icon: Icon }) => (
-                      <Link
-                        key={href}
-                        href={href}
-                        onMouseEnter={() => prefetchStage(id)}
-                        onFocus={() => prefetchStage(id)}
-                        title={label}
-                        aria-label={label}
-                        className={`sidebar-item flex items-center gap-2 rounded-full px-2 py-1.5 text-14 ${
-                          pathname.startsWith(href)
-                            ? "bg-accent-soft text-fg-heading"
-                            : "text-fg-muted hover:text-fg"
-                        }`}
-                      >
-                        <Icon size={15} />
-                        <span
-                          className="truncate overflow-hidden whitespace-nowrap"
-                          data-rail-collapsible
-                        >
-                          {label}
-                        </span>
-                      </Link>
-                    ))}
-                  </nav>
-                }
-                status={<ConnectionStatusLight projectId={params.projectId} />}
-                account={<AccountDock projectId={params.projectId} />}
-              />
-            </SidebarDrawer>
-            <main
-              className={`min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20 ${drawerMode ? "pt-14" : ""}`}
+          <div className="studio-project-shell">
+            <header className="project-masthead">
+              <Link href="/" className="project-brand" title={t.appName} aria-label={t.appName}>
+                <StudioMark />
+                <span>{t.appName}</span>
+              </Link>
+              <span className="project-masthead-divider" aria-hidden="true" />
+              <Link
+                href="/projects"
+                className="project-switcher"
+                title={t.projects}
+                aria-label={t.projects}
+              >
+                <span>{project.data?.project.name || t.projects}</span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </Link>
+              <div className="project-utilities">
+                <button
+                  type="button"
+                  className="project-command"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label={t.workflowCommandOpen}
+                  title={t.workflowCommandOpen}
+                >
+                  <Search size={16} aria-hidden="true" />
+                  <span>{t.workflowCommandOpen}</span>
+                </button>
+                <button
+                  type="button"
+                  className="project-utility"
+                  onClick={() => setTodoOpen((open) => !open)}
+                  aria-label={t.workflowTodoTitle}
+                  title={t.workflowTodoTitle}
+                >
+                  <ListChecks size={16} aria-hidden="true" />
+                  <span>{t.workflowTodoTitle}</span>
+                </button>
+                <div className="project-account">
+                  <AccountDock placement="header" />
+                </div>
+              </div>
+            </header>
+            <ProjectNavigation
+              pathname={pathname}
+              stages={nav}
+              tools={studioTools}
+              onWarmup={prefetchStage}
+              status={<ConnectionStatusLight projectId={params.projectId} />}
             >
-              {children}
-            </main>
-            {scenario.stages
-              // 只有声明了 `panel` 的 stage 才挂 Agent 侧面板，避免每条路由都开一个会话面板
-              .filter((stage) => stage.panel)
-              .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
-              <AgentChatPanel projectId={params.projectId} />
-            )}
+              {scenario.stages.some(
+                (stage) => stage.panel && pathname.startsWith(`${base}/${stage.id}`),
+              ) && <AgentChatPanel projectId={params.projectId} panelHost={panelHost} />}
+            </ProjectNavigation>
+            <AccountSettingsHost projectId={params.projectId} />
+            <div className="project-room">
+              <main
+                data-stage={pathname.slice(base.length + 1).split("/")[0]}
+                className="studio-stage-main"
+              >
+                {children}
+              </main>
+              <div className="project-panel-host" ref={setPanelHost} />
+            </div>
             <CommandPalette
               projectId={params.projectId}
               open={paletteOpen}

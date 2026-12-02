@@ -1,20 +1,6 @@
 "use client";
 
-/**
- * Agent 控制台（整页）的 owner：左侧是共享的流式会话，右侧 rail 放会话历史、场景信息、
- * 流水线路线图与三个快捷动作。
- *
- * 数据通道：会话列表来自 `useAgentConversations(projectId)`（query key 以会话列表与项目 id 拼成，
- * 选中会话由该 hook 持久化到项目级 localStorage 键）；消息流由 `AgentConversation` 消费项目级
- * SSE，本文件不自己开流；rail 另查项目与概览两个 query；快捷动作只是把预置提示词交给会话，
- * 不发请求。
- * 状态集合：加载骨架由路由级 `loading.tsx` 承担；会话列表为空时历史面板留白；项目/概览未返回时
- * 路线图用场景登记的 `stages` 铺行、进度点按未知（灰点）渲染；没有空态与权限态分支。
- * 响应式：固定桌面双栏（`h-[calc(100vh-3rem)]` + `w-72` rail），没有断点分支，也没有触控专有分支。
- * 动画：只有 `transition-colors` 与加载指示器，无常驻动画。
- * 不变量：被 `src/components/agent/useAgentConversations.test.ts` 按源码文本扫描——本页不得出现
- * 会话持久化键的字面量与 `api<…>` 形态的会话创建调用，两者都归 `useAgentConversations`。
- */
+/** 对话占据主区。打开历史后可切换会话、查看场景进度和运行快捷操作。 */
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { formatRecordTime } from "@/components/TaskMetadata";
@@ -27,7 +13,7 @@ import { scenarioDisplayDescription, scenarioDisplayName } from "@/lib/scenarios
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type OverviewCountKey, type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useQuery } from "@tanstack/react-query";
-import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
+import { History, MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -39,8 +25,6 @@ interface ProjectInfo {
 }
 
 type OverviewCounts = Record<OverviewCountKey, number>;
-
-/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
 
 /**
  * 场景级 Agent 控制台整页（与 stage 侧面板 `AgentChatPanel` 不同，不挂在某一阶段上）。
@@ -62,6 +46,7 @@ export default function AgentPage() {
   const initialSessionRef = useRef(sessionParam);
   useEffect(() => {
     const initial = initialSessionRef.current;
+    initialSessionRef.current = null;
     if (initial && initial !== agentConversations.selectedSessionId) {
       selectSession(initial);
     }
@@ -79,11 +64,37 @@ export default function AgentPage() {
     }
   }, [agentConversations.selectedSessionId, searchParams, sessionParam]);
 
+  const [toolsOpen, setToolsOpen] = useState(false);
   return (
-    <div className="flex h-[calc(100vh-3rem)] flex-col">
-      <PageToolbar title={t.agent} bleed className="shrink-0" />
-      <div className="mt-3 flex min-h-0 flex-1 gap-4">
-        <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="stage-screen agent-screen">
+      <PageToolbar
+        title={t.agent}
+        bleed
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={agentConversations.createConversation.isPending}
+              onClick={() => agentConversations.createConversation.mutate()}
+            >
+              <Plus size={15} aria-hidden="true" /> {t.newConversation}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline agent-tools-toggle"
+              aria-expanded={toolsOpen}
+              aria-controls="agent-console-tools"
+              onClick={() => setToolsOpen(!toolsOpen)}
+            >
+              <History size={15} aria-hidden="true" />
+              {t.conversationHistory}
+            </button>
+          </>
+        }
+      />
+      <div className="agent-workbench" data-tools-open={toolsOpen}>
+        <section className="panel agent-conversation-stage">
           <AgentConversation
             projectId={projectId}
             context={{ stage: "agent" }}
@@ -92,7 +103,14 @@ export default function AgentPage() {
             onSessionBranched={selectSession}
           />
         </section>
-        <ConsoleRail projectId={projectId} chat={chat} agentConversations={agentConversations} />
+        {toolsOpen && (
+          <ConsoleRail
+            projectId={projectId}
+            chat={chat}
+            agentConversations={agentConversations}
+            onReturn={() => setToolsOpen(false)}
+          />
+        )}
       </div>
     </div>
   );
@@ -108,9 +126,11 @@ function ConsoleRail({
   projectId,
   chat,
   agentConversations,
+  onReturn,
 }: {
   projectId: string;
   chat: AgentConversationApi | null;
+  onReturn: () => void;
   agentConversations: ReturnType<typeof useAgentConversations>;
 }) {
   const { t, locale } = useI18n();
@@ -123,13 +143,8 @@ function ConsoleRail({
     queryKey: ["overview", projectId],
     queryFn: () => api<{ counts: OverviewCounts }>(`/api/projects/${projectId}/overview`),
   });
-  const {
-    conversations,
-    selectedSessionId,
-    selectSession,
-    createConversation,
-    deleteConversation,
-  } = agentConversations;
+  const { conversations, selectedSessionId, selectSession, deleteConversation } =
+    agentConversations;
 
   // 服务端通常随项目下发 scenario；没有时按 projectType 取内置组合，未知类型回落到 comic_drama
   const scenario = project.data?.scenario ?? getScenario(project.data?.project.projectType);
@@ -144,20 +159,10 @@ function ConsoleRail({
   ];
 
   return (
-    <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
+    <aside id="agent-console-tools" className="agent-console-tools" aria-label={t.studioTools}>
       <div className="panel space-y-2 p-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.conversationHistory}</p>
-          <button
-            type="button"
-            className="btn-ghost p-1.5"
-            title={t.newConversation}
-            aria-label={t.newConversation}
-            disabled={createConversation.isPending}
-            onClick={() => createConversation.mutate()}
-          >
-            <Plus size={14} />
-          </button>
+          <h2 className="stage-section-label">{t.conversationHistory}</h2>
         </div>
         <div className="space-y-1">
           {(conversations.data?.conversations ?? []).map((conversation) => {
@@ -175,7 +180,10 @@ function ConsoleRail({
                       : "text-fg-muted hover:bg-hover-panel hover:text-fg"
                   }`}
                   title={conversation.title}
-                  onClick={() => selectSession(conversation.id)}
+                  onClick={() => {
+                    selectSession(conversation.id);
+                    onReturn();
+                  }}
                 >
                   <span className="block truncate">{conversation.title}</span>
                   <span className="block text-10 text-fg-subtle">
@@ -233,8 +241,8 @@ function ConsoleRail({
         </p>
       </div>
 
-      <div className="panel space-y-2 p-3">
-        <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.roadmap}</p>
+      <details className="panel space-y-2 p-3">
+        <summary className="stage-disclosure-title">{t.roadmap}</summary>
         <div className="space-y-0.5">
           {scenario.stages
             // 不列 agent（就是本页）与 skills（没有 countKey，在进度列表里只能显示灰点）
@@ -267,10 +275,10 @@ function ConsoleRail({
               );
             })}
         </div>
-      </div>
+      </details>
 
       <div className="panel space-y-2 p-3">
-        <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.quickActions}</p>
+        <h2 className="stage-section-label">{t.quickActions}</h2>
         <div className="space-y-1.5">
           {quickActions.map((action) => (
             <button
@@ -278,7 +286,10 @@ function ConsoleRail({
               type="button"
               disabled={!chat || chat.isStreaming}
               className="btn-ghost w-full justify-start text-left text-12 disabled:opacity-50"
-              onClick={() => chat?.ask(action.prompt)}
+              onClick={() => {
+                chat?.ask(action.prompt);
+                onReturn();
+              }}
             >
               <Sparkles size={13} />
               {action.label}

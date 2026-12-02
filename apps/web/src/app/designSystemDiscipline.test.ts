@@ -260,8 +260,12 @@ function exemptLineRanges(
   rel: string,
   lines: string[],
 ): { start: number; end: number }[] {
-  if (rel !== "components/home/creationHome.css") return [];
-  const selectors = CSS_SELECTOR_EXEMPTIONS[ruleId];
+  const selectors =
+    rel === "components/home/creationHome.css"
+      ? CSS_SELECTOR_EXEMPTIONS[ruleId]
+      : rel === "app/studio.css" && ruleId === "gradient"
+        ? [".studio-atmosphere::before"]
+        : undefined;
   if (!selectors || selectors.length === 0) return [];
   const ranges: { start: number; end: number }[] = [];
   for (const selector of selectors) {

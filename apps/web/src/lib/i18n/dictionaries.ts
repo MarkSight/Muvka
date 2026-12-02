@@ -995,7 +995,7 @@ const en = {
   providerDesc_kimi: "Moonshot Kimi models.",
   providerDesc_openrouter: "Aggregated routing across many models.",
   providerDesc_lmstudio: "Local LM Studio server; OpenAI-compatible and no API key required.",
-  providerDesc_comfyui: "Local ComfyUI server for image/video generation with workflow API files.",
+  providerDesc_comfyui: "ComfyUI connection for image and video workflows and Drama3 TTS.",
   providerDesc_generic_image: "Async image generation endpoint with submit and polling APIs.",
   providerDesc_generic_video: "Async video generation endpoint with submit and polling APIs.",
   providerDesc_generic_tts: "Text-to-speech endpoint with a declared voice list.",
@@ -2568,7 +2568,7 @@ const en = {
   generationComposerPromptPlaceholderImage:
     "Upload reference images, type text, or @ a subject to describe the image you want to generate.",
   generationComposerPromptPlaceholderVideo:
-    "Upload up to 50 reference materials, type text, or @ reference content — freely combine images, text, audio and video to define rich interactions. Example: @Image1 imitates @Video1's motion, with the voice referencing @Audio1.",
+    "Describe the shot. Upload up to 50 reference materials and use @ to include them.",
   generationComposerReferencesLabel: "References",
   generationComposerReferenceMoveUp: "Move reference up",
   generationComposerReferenceMoveDown: "Move reference down",
@@ -2661,6 +2661,17 @@ const en = {
   // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
 
   creationHeroTitle: "Turn stories into moving pictures.",
+  studioPauseBackdrop: "Pause background motion",
+  studioProjectStages: "Project workflow",
+  studioProjectType: "Project type",
+  studioOpenProduction: "Open production workspace",
+  studioTools: "Studio tools",
+  studioNavigationIndex: "Project navigation and tools",
+  studioTaskFilters: "Task status",
+  studioPreferences: "Preferences",
+  studioAdministration: "Administration",
+  studioMotionLabel: "Animate the studio background",
+  studioPlayBackdrop: "Play background motion",
   creationHeroTagline:
     "Local models render picture and sound together — one line of text becomes a shot.",
   // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
@@ -5531,7 +5542,7 @@ const zh: Dict = {
   providerDesc_kimi: "Moonshot Kimi 模型。",
   providerDesc_openrouter: "聚合路由到多家模型服务。",
   providerDesc_lmstudio: "本地 LM Studio 服务，兼容 OpenAI 接口，通常无需 API 密钥。",
-  providerDesc_comfyui: "本地 ComfyUI 服务，通过工作流 API 文件生成图片或视频。",
+  providerDesc_comfyui: "使用 ComfyUI 工作流生成图片和视频，或用 Drama3 TTS 生成配音。",
   providerDesc_generic_image: "异步图片生成接口，支持提交与轮询。",
   providerDesc_generic_video: "异步视频生成接口，支持提交与轮询。",
   providerDesc_generic_tts: "文本转语音接口，使用已声明的音色列表。",
@@ -6978,7 +6989,7 @@ const zh: Dict = {
   generationComposerPromptLabel: "提示词",
   generationComposerPromptPlaceholderImage: "上传参考图、输入文字或 @ 主体，描述你想生成的图片。",
   generationComposerPromptPlaceholderVideo:
-    "上传最多50个参考素材、输入文字或 @ 参考内容，自由组合图、文、音、视频多元素，定义精彩互动。例如：@图片1 模仿 @视频1 的动作，音色参考 @音频1。",
+    "描述你想拍的镜头。输入 @ 引用素材，最多可用 50 个。",
   generationComposerReferencesLabel: "引用",
   generationComposerReferenceMoveUp: "上移引用",
   generationComposerReferenceMoveDown: "下移引用",
@@ -7064,6 +7075,17 @@ const zh: Dict = {
   // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
 
   creationHeroTitle: "把故事，拍成画面",
+  studioPauseBackdrop: "暂停动态背景",
+  studioProjectStages: "项目流程",
+  studioProjectType: "项目类型",
+  studioOpenProduction: "打开制作台",
+  studioTools: "工作室工具",
+  studioNavigationIndex: "项目导航与工具",
+  studioTaskFilters: "任务状态",
+  studioPreferences: "个人偏好",
+  studioAdministration: "管理设置",
+  studioMotionLabel: "启用工作室动态背景",
+  studioPlayBackdrop: "播放动态背景",
   creationHeroTagline: "本地模型原生音画出片 · 一句话，成一个镜头",
   // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
   creationViewWorkspace: "创作",
@@ -9445,7 +9467,8 @@ const ja: Dict = {
   providerDesc_kimi: "Moonshot Kimi モデル。",
   providerDesc_openrouter: "多数のモデルへ集約ルーティングします。",
   providerDesc_lmstudio: "ローカル LM Studio サーバー。OpenAI 互換で通常 API キー不要です。",
-  providerDesc_comfyui: "ワークフロー API ファイルで画像/動画を生成するローカル ComfyUI サーバー。",
+  providerDesc_comfyui:
+    "ComfyUI のワークフローで画像と動画を生成し、Drama3 TTS で台詞を合成します。",
   providerDesc_generic_image: "送信とポーリングに対応した非同期画像生成エンドポイント。",
   providerDesc_generic_video: "送信とポーリングに対応した非同期動画生成エンドポイント。",
   providerDesc_generic_tts: "宣言済み音声リストを使うテキスト読み上げエンドポイント。",
@@ -11006,7 +11029,7 @@ const ja: Dict = {
   generationComposerPromptPlaceholderImage:
     "参考画像をアップロード、テキストを入力、または @ で被写体を指定して、生成したい画像を記述しましょう。",
   generationComposerPromptPlaceholderVideo:
-    "最大50個の参考素材をアップロード、テキスト入力や @ で参照内容を指定し、画像・文・音・動画を自由に組み合わせてインタラクションを定義しましょう。例：@画像1 が @動画1 の動きを真似、音色は @音声1 を参考に。",
+    "撮りたいシーンを入力してください。@ で最大50件の参考素材を指定できます。",
   generationComposerReferencesLabel: "参照",
   generationComposerReferenceMoveUp: "参照を上へ移動",
   generationComposerReferenceMoveDown: "参照を下へ移動",
@@ -11100,6 +11123,17 @@ const ja: Dict = {
   // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
 
   creationHeroTitle: "物語を、動く映像に。",
+  studioPauseBackdrop: "背景の動きを一時停止",
+  studioProjectStages: "プロジェクト工程",
+  studioProjectType: "プロジェクトの種類",
+  studioOpenProduction: "制作画面を開く",
+  studioTools: "スタジオツール",
+  studioNavigationIndex: "プロジェクトの工程とツール",
+  studioTaskFilters: "タスク状態",
+  studioPreferences: "個人設定",
+  studioAdministration: "管理設定",
+  studioMotionLabel: "スタジオの背景を動かす",
+  studioPlayBackdrop: "背景の動きを再生",
   creationHeroTagline: "ローカルモデルが映像と音を同時生成 — 一文がワンショットになる。",
   // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
   creationViewWorkspace: "制作",

@@ -229,6 +229,9 @@ describe("AssemblyCell 状态", () => {
     expect(await screen.findByText(t.assemblyStatus_succeeded)).toBeTruthy();
     expect(screen.getByText(t.assemblyDraftChip)).toBeTruthy();
     expect(screen.getByText(t.assemblyReleasePass)).toBeTruthy();
+    expect(screen.getByRole("link", { name: t.deliveryGateTitle }).getAttribute("href")).toBe(
+      "#delivery-quality",
+    );
     expect(container.querySelector("video")).toBeTruthy();
     const srt = screen.getByRole("link", { name: t.assemblyDownloadSrt });
     expect(srt.getAttribute("href")).toContain(
@@ -254,6 +257,28 @@ describe("AssemblyCell 状态", () => {
     stubFetch([readinessRoute(readiness(ok)), tasksRoute()]);
     renderCell({ gates: [] });
     expect(await screen.findByText(t.assemblyReleaseUnchecked)).toBeTruthy();
+  });
+
+  it("将已失效的通过证据标为未通过", async () => {
+    stubFetch([
+      readinessRoute(
+        readiness({
+          timeline: {
+            id: "tl",
+            status: "succeeded",
+            effectiveStatus: "succeeded",
+            stale: false,
+            outputCandidateId: "out_1",
+          },
+        }),
+      ),
+      tasksRoute(),
+    ]);
+    renderCell({
+      gates: [{ id: "g", candidateId: "out_1", status: "pass", applicability: "stale" }],
+    });
+    expect(await screen.findByText(t.assemblyReleaseFail)).toBeTruthy();
+    expect(screen.queryByText(t.assemblyReleasePass)).toBeNull();
   });
 
   it("过期：给「重新装配」", async () => {

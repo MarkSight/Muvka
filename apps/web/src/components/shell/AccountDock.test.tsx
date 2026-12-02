@@ -9,12 +9,21 @@ import { GeneralSection } from "@/components/settings/GeneralSection";
  * 组件读到 undefined。
  */
 import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import { act, cleanup, fireEvent, render as renderView, screen } from "@testing-library/react";
+import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { getOpenSettingsSubscriberCount, openSettings } from "@/lib/client/openSettings";
-import { AccountDock } from "./AccountDock";
+import { AccountDock, AccountSettingsHost } from "./AccountDock";
+
+function render(dock: React.ReactElement) {
+  return renderView(
+    <>
+      {dock}
+      <AccountSettingsHost />
+    </>,
+  );
+}
 
 // ── 提升到 mock 工厂可用的 helper ──────────────────────────────────────────────────
 

@@ -236,9 +236,8 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
     expect(cssSource).toContain("@media (prefers-reduced-motion: reduce)");
   });
 
-  it("keeps a fixed-width canvas with page-level horizontal scrolling", () => {
-    // 整页桌面画布窄于视口时允许文档横向滚动；内部组件仍由各自的滚动区管理溢出。
-    expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*min-width: 1440px;/s);
+  it("keeps scrolling inside the appropriate region at narrow widths", () => {
+    expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*min-width: 0;/s);
     expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*overflow: hidden;/s);
     expect(cssSource).toMatch(/\.asset-picker-grid\s*{[^}]*overflow-x: auto;/s);
     expect(cssSource).toMatch(/\.creation-center\s*{[^}]*min-width: 0;/s);

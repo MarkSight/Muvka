@@ -43,8 +43,10 @@ describe("project queue integration wiring", () => {
     expect(tasksPage).not.toContain("new EventSource");
   });
 
-  it("hosts the sidebar in the narrow-screen drawer (D-034)", () => {
-    expect(source).toContain("<SidebarDrawer");
-    expect(source).toContain("useIsDrawerViewport");
+  it("mounts the scenario navigation above the project content", () => {
+    expect(source).toContain("<ProjectNavigation");
+    expect(source).toContain("stages={nav}");
+    expect(source).toContain("tools={studioTools}");
+    expect(source.indexOf("<ProjectNavigation")).toBeLessThan(source.indexOf("<main"));
   });
 });

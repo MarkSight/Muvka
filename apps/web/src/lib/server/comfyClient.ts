@@ -14,8 +14,10 @@
  * 连接失败的用户可见后果：抛出 `ComfyConnectionError`，其中文消息直接成为任务失败原因，
  *   而不是底层 fetch 的报错文本。
  */
-import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { materializeForProvider } from "@muvka/db";
 import {
   AsyncJobGenerationFailedError,
@@ -24,6 +26,11 @@ import {
   type ComfyOutputRef,
   type ComfyWorkflowMapping,
   type H3WeightDType,
+  TTS_REFERENCE_MAX_BYTES,
+  type TtsFormat,
+  TtsRequestError,
+  type TtsResult,
+  type TtsSynthesizeInput,
   applyWorkflowInputs,
   comfyViewUrl,
   extractComfyOutput,
@@ -31,10 +38,16 @@ import {
   probeComfyWorkflow,
   project,
 } from "@muvka/providers";
-import { type GenerationIntent, calculateVideoDimensions } from "@muvka/shared";
+import {
+  type GenerationIntent,
+  MAX_GENERATED_MEDIA_BYTES,
+  calculateVideoDimensions,
+} from "@muvka/shared";
 import { MAX_REFERENCE_MEDIA_BYTES } from "@muvka/shared";
 import { redactUrl } from "@muvka/shared";
-import { ComfySubmissionError } from "./comfySubmissionError";
+import { sniffAudioFormat } from "./audioUpload";
+import { ComfySubmissionError, markComfySubmissionRetryPolicy } from "./comfySubmissionError";
+import { runFfmpeg } from "./ffmpeg";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { readResponseBytes } from "./resourceBudget";
@@ -313,7 +326,7 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
   return { bytes, name: basename(fullPath) };
 }
 
-/** 上传一张图到 ComfyUI 的 input 库，返回 LoadImage 认的文件名（带子目录前缀时拼上）。 */
+/** 上传图像或已经登记的媒体路径，返回可供 ComfyUI 加载的文件名。 */
 async function uploadImage(
   baseUrl: string,
   pathOrUrl: string,
@@ -321,9 +334,19 @@ async function uploadImage(
 ): Promise<string> {
   throwIfAborted(signal);
   const { bytes, name } = await loadBytes(pathOrUrl);
+  return uploadComfyInput(baseUrl, new Blob([bytes]), name, signal);
+}
+
+/** 上传文件到 ComfyUI 的 input 库，返回文件名和可选子目录。 */
+async function uploadComfyInput(
+  baseUrl: string,
+  file: Blob,
+  name: string,
+  signal?: AbortSignal,
+): Promise<string> {
   throwIfAborted(signal);
   const form = new FormData();
-  form.append("image", new Blob([bytes]), name);
+  form.append("image", file, name);
   form.append("overwrite", "true");
   // 上传阶段 `/prompt` 还没发出：ComfyUI 侧的任何失败都打 `not_accepted` 标记（取消除外）。
   try {
@@ -418,6 +441,7 @@ async function queuePrompt(
 }
 
 type ComfyHistoryEntry = {
+  outputs?: Record<string, { audio?: ComfyOutputRef[] }>;
   status?: {
     status_str?: string;
     messages?: unknown[];
@@ -460,6 +484,11 @@ async function pollHistory(
   promptId: string,
   outputNodeId?: string,
   signal?: AbortSignal,
+  selectOutput: (
+    history: unknown,
+    id: string,
+    node?: string,
+  ) => ComfyOutputRef | undefined = extractComfyOutput,
 ): Promise<ComfyOutputRef> {
   let deadline = Date.now() + POLL_TIMEOUT_MS;
   let wasQueued = false;
@@ -512,12 +541,154 @@ async function pollHistory(
     }
     if (entry.status?.status_str === "error")
       throw new AsyncJobGenerationFailedError(promptId, comfyExecutionFailure(entry));
-    const ref = extractComfyOutput(history, promptId, outputNodeId);
+    const ref = selectOutput(history, promptId, outputNodeId);
     if (ref) return ref;
   }
   throw new AsyncJobPendingError(
     promptId,
     "ComfyUI 生成超时：远端任务可能仍在运行，请先检查原作业结果。",
+  );
+}
+
+const DRAMA3_AUDIO_OUTPUT_NODE = "2";
+
+/** Drama3 接收服务器文件路径。部署有目录覆盖时取 ComfyUI 公布的启动参数。 */
+function comfyInputDirectory(argv: string[]): string {
+  const flagValue = (flag: string) => {
+    const exact = argv.indexOf(flag);
+    if (exact >= 0) return argv[exact + 1];
+    return argv.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1);
+  };
+  const inputDirectory = flagValue("--input-directory");
+  if (inputDirectory) return inputDirectory;
+  const baseDirectory = flagValue("--base-directory");
+  return baseDirectory ? `${baseDirectory.replace(/[\\/]+$/, "")}/input` : "input";
+}
+
+function drama3AudioOutput(history: unknown, promptId: string): ComfyOutputRef | undefined {
+  const entry = (history as Record<string, ComfyHistoryEntry>)[promptId];
+  const ref = entry?.outputs?.[DRAMA3_AUDIO_OUTPUT_NODE]?.audio?.[0];
+  if (ref?.type === "temp" && typeof ref.filename === "string" && ref.filename.endsWith(".flac")) {
+    return { filename: ref.filename, subfolder: ref.subfolder ?? "", type: ref.type };
+  }
+  if (entry?.status?.status_str === "success") {
+    throw new AsyncJobGenerationFailedError(promptId, "ComfyUI returned no Drama3 audio preview");
+  }
+}
+
+/** PreviewAudio 输出无损 FLAC。转换后交给现有的试听、逐句文件和预混流程。 */
+async function convertDrama3Audio(
+  bytes: Uint8Array,
+  format: TtsFormat,
+  signal?: AbortSignal,
+): Promise<TtsResult> {
+  if (Buffer.from(bytes.subarray(0, 4)).toString("ascii") !== "fLaC") {
+    throw new Error("ComfyUI did not return valid FLAC audio");
+  }
+  const dir = await mkdtemp(join(tmpdir(), "muvka-drama3-"));
+  const source = join(dir, "preview.flac");
+  const target = join(dir, `speech.${format}`);
+  try {
+    await writeFile(source, bytes, { mode: 0o600 });
+    await runFfmpeg(["-hide_banner", "-loglevel", "error", "-i", source, target], {
+      signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    });
+    const audio = await readFile(target);
+    if (audio.byteLength === 0) throw new Error("Drama3 output is empty");
+    return { bytes: audio, contentType: format === "wav" ? "audio/wav" : "audio/mpeg" };
+  } finally {
+    await Promise.allSettled([rm(source, { force: true }), rm(target, { force: true })]);
+    await rmdir(dir).catch(() => {});
+  }
+}
+
+/** 调用当前 ComfyUI 实例的 Drama3 节点。语音服务地址由 GPU 侧节点的默认配置提供。 */
+export async function runComfyDrama3Tts(
+  baseUrl: string,
+  input: TtsSynthesizeInput,
+  signal?: AbortSignal,
+): Promise<TtsResult> {
+  if (input.mode !== "reference_clone") {
+    throw new TtsRequestError("tts_mode_unsupported", "Drama3 requires a reference recording");
+  }
+  if (!input.reference.transcript.trim()) {
+    throw new TtsRequestError("tts_reference_transcript_required", "Reference transcript required");
+  }
+  const encoded = /^data:audio\/[^;,]+;base64,(.+)$/.exec(input.reference.audioDataUri)?.[1];
+  if (!encoded) throw new Error("Drama3 requires a base64 reference recording");
+  const reference = Uint8Array.from(Buffer.from(encoded, "base64"));
+  if (reference.byteLength > TTS_REFERENCE_MAX_BYTES) {
+    throw new TtsRequestError("tts_reference_too_large", "Reference audio exceeds the size limit");
+  }
+  const audioFormat = sniffAudioFormat(reference, ["wav", "mp3", "m4a"]);
+  if (!audioFormat) throw new Error("Drama3 reference audio format is invalid");
+
+  return runWithLocalEndpointLease(
+    "comfyui",
+    async () => {
+      const base = trimBase(baseUrl);
+      let promptId: string;
+      try {
+        const stats = await comfyFetch(base, `${base}/system_stats`, {}, signal);
+        if (!stats.ok) throw new Error(`ComfyUI system stats failed (${stats.status})`);
+        const system = (await stats.json())?.system;
+        const argv: string[] = Array.isArray(system?.argv)
+          ? system.argv.filter((arg: unknown) => typeof arg === "string")
+          : [];
+        const fingerprint = createHash("sha256").update(reference).digest("hex");
+        const name = `muvka-drama3-${fingerprint}.${audioFormat.format}`;
+        const file = new Blob([reference], { type: audioFormat.mime });
+        const uploaded = await uploadComfyInput(base, file, name, signal);
+        if (uploaded !== name) throw new Error("ComfyUI returned an unexpected Drama3 upload name");
+        const inputDirectory = comfyInputDirectory(argv).replace(/[\\/]+$/, "");
+        promptId = await queuePrompt(
+          base,
+          {
+            "1": {
+              class_type: "Drama3TTS",
+              inputs: {
+                text: input.text,
+                reference_audio_path: `${inputDirectory}/${uploaded}`,
+                reference_text: input.reference.transcript,
+                language: "auto",
+                seed: 0,
+              },
+            },
+            [DRAMA3_AUDIO_OUTPUT_NODE]: { class_type: "PreviewAudio", inputs: { audio: ["1", 0] } },
+          },
+          crypto.randomUUID(),
+          signal,
+        );
+      } catch (error) {
+        throw markComfySubmissionRetryPolicy(error);
+      }
+
+      try {
+        const ref = await pollHistory(
+          base,
+          promptId,
+          DRAMA3_AUDIO_OUTPUT_NODE,
+          signal,
+          drama3AudioOutput,
+        );
+        const audio = await comfyFetch(base, comfyViewUrl(base, ref), {}, signal);
+        if (!audio.ok) throw new Error(`ComfyUI audio download failed (${audio.status})`);
+        const bytes = await readResponseBytes(audio, MAX_GENERATED_MEDIA_BYTES, "generated_media");
+        return await convertDrama3Audio(bytes, input.format, signal);
+      } catch (error) {
+        throwIfAborted(signal);
+        if (
+          error instanceof AsyncJobPendingError ||
+          error instanceof AsyncJobGenerationFailedError
+        ) {
+          throw error;
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new AsyncJobPendingError(promptId, `Drama3 audio ${promptId}: ${detail}`, error);
+      }
+    },
+    { signal },
   );
 }
 

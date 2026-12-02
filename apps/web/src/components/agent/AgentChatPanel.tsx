@@ -1,23 +1,10 @@
-/**
- * 阶段页右侧的停靠式 Agent 聊天面板（小说/剧本/生产页都用它）。
- *
- * 数据通道：页面上下文来自 `AgentSurfaceProvider`（`useAgentSurfaceContext`），随每轮请求的
- * `context` 一起发给服务端；对话本身由共享的 `AgentConversation` 渲染，全页 Agent 控制台用的是
- * 同一个组件——本文件不持有会话状态，也不重复实现聊天逻辑。
- * 渲染状态：收起时只剩右上角的悬浮按钮；展开时是侧栏加对话。会话内部的 loading / 空态 / 错误
- * 都归 `AgentConversation`。
- * 响应式：`<xl` 固定定位覆盖在内容右侧（宽度取 380px 与视口宽度的较小值），`xl` 及以上回到
- * 文档流，成为真正的右栏。
- * 开关持久化：读 `agentPanelOpen` 失败（隐私模式等）按收起处理；写失败只是这次会话内的开关失效，
- * 不报错也不回滚 UI。
- * 被 `agentContextContract.test.ts` 按源码文本扫描：本面板必须继续从 surface context 取值，
- * 并把同一个上下文对象原样传给对话框。
- */
+/** 项目阶段导航提供对话开关。宽屏并排参照正文，手机在面板中对话。 */
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
-import { DoorClosed, DoorOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { MessagesSquare, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AgentConversation } from "./AgentConversation";
 import { useAgentSurfaceContext } from "./AgentSurfaceContext";
 
@@ -27,10 +14,23 @@ import { useAgentSurfaceContext } from "./AgentSurfaceContext";
  * 展开状态先按收起渲染，挂载后再从 localStorage 读——避免服务端渲染与首帧不一致。
  * 传给 `AgentConversation` 的 `context` 只描述当前页面（阶段、页签、集），不含会话内容。
  */
-export function AgentChatPanel({ projectId }: { projectId: string }) {
+export function AgentChatPanel({
+  projectId,
+  panelHost,
+}: { projectId: string; panelHost: HTMLElement | null }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const context = useAgentSurfaceContext();
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dismissButton = useRef<HTMLButtonElement>(null);
+  const focusPanel = useRef(false);
+  useEffect(() => {
+    if (open && panelHost && focusPanel.current) {
+      dismissButton.current?.focus();
+      focusPanel.current = false;
+    }
+  }, [open, panelHost]);
 
   useEffect(() => {
     try {
@@ -40,17 +40,6 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
     }
   }, []);
 
-  useEffect(() => {
-    /* 收起态时在文档根挂载标记，使页面工具行留出避让悬浮按钮的右内边距 */
-    if (!open) {
-      document.documentElement.dataset.agentPanelCollapsed = "true";
-    } else {
-      delete document.documentElement.dataset.agentPanelCollapsed;
-    }
-    return () => {
-      delete document.documentElement.dataset.agentPanelCollapsed;
-    };
-  }, [open]);
   const toggle = (next: boolean) => {
     setOpen(next);
     try {
@@ -60,35 +49,56 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
     }
   };
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        title={t.openAgentPanel}
-        aria-label={t.openAgentPanel}
-        className="fixed right-3 top-3 z-overlay rounded-full border border-line bg-panel p-2 text-fg-muted transition-colors hover:text-fg-heading"
-        onClick={() => toggle(true)}
-      >
-        <DoorClosed size={16} />
-      </button>
-    );
-  }
-
+  const close = () => {
+    toggle(false);
+    trigger.current?.focus();
+  };
   return (
-    <aside className="fixed inset-y-0 right-0 z-drawer flex h-dvh w-[min(380px,100vw)] shrink-0 xl:static flex-col border-l border-line bg-panel">
-      <header className="flex items-center justify-between border-b border-line px-3 py-2">
-        <span className="text-14 font-medium text-fg-heading">{t.agentPanel}</span>
-        <button
-          type="button"
-          title={t.closeAgentPanel}
-          aria-label={t.closeAgentPanel}
-          className="text-fg-muted transition-colors hover:text-fg-heading"
-          onClick={() => toggle(false)}
-        >
-          <DoorOpen size={16} />
-        </button>
-      </header>
-      <AgentConversation projectId={projectId} context={context} />
-    </aside>
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className="project-utility project-assistant-toggle"
+        title={open ? t.closeAgentPanel : t.openAgentPanel}
+        aria-label={open ? t.closeAgentPanel : t.openAgentPanel}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => {
+          focusPanel.current = !open;
+          toggle(!open);
+        }}
+      >
+        <MessagesSquare size={16} aria-hidden="true" />
+        <span>{t.agentPanel}</span>
+      </button>
+      {open &&
+        panelHost &&
+        createPortal(
+          <aside
+            id={panelId}
+            className="project-assistant-panel"
+            aria-label={t.agentPanel}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented) close();
+            }}
+          >
+            <header>
+              <span>{t.agentPanel}</span>
+              <button
+                type="button"
+                className="project-utility"
+                ref={dismissButton}
+                aria-label={t.close}
+                title={t.closeAgentPanel}
+                onClick={close}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </header>
+            <AgentConversation projectId={projectId} context={context} />
+          </aside>,
+          panelHost,
+        )}
+    </>
   );
 }

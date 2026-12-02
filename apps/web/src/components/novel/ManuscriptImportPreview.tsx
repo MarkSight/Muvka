@@ -110,6 +110,16 @@ export function ManuscriptImportPreview({
             {t.manuscriptChooseAnother}
           </button>
         </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!importable || pending}
+          onClick={onConfirm}
+        >
+          {pending
+            ? t.manuscriptImporting
+            : interpolateMessage(t.manuscriptImportCount, { count: included.length })}
+        </button>
       </div>
 
       {preview.warnings.map((warning) => (
@@ -155,7 +165,7 @@ export function ManuscriptImportPreview({
         </div>
       )}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="novel-import-preview grid gap-3">
         <section
           className="panel max-h-[60vh] overflow-y-auto p-2"
           aria-label={t.manuscriptChapterList}
@@ -228,7 +238,7 @@ export function ManuscriptImportPreview({
                   {paragraphIndex > 0 && (
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm opacity-0 focus:opacity-100 group-hover:opacity-100"
+                      className="btn btn-ghost btn-sm novel-import-split focus:opacity-100 group-hover:opacity-100"
                       onClick={() => onDraftChange(splitAt(draft, selected.key, paragraphIndex))}
                     >
                       {t.manuscriptSplitHere}
@@ -252,17 +262,6 @@ export function ManuscriptImportPreview({
           {errorText}
         </p>
       )}
-
-      <button
-        type="button"
-        className="btn btn-primary"
-        disabled={!importable || pending}
-        onClick={onConfirm}
-      >
-        {pending
-          ? t.manuscriptImporting
-          : interpolateMessage(t.manuscriptImportCount, { count: included.length })}
-      </button>
     </div>
   );
 }

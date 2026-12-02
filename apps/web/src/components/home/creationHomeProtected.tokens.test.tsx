@@ -4,24 +4,10 @@ import { describe, expect, it } from "vitest";
 import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
 
-/**
- * T-E04-F09-018 创作首页与生成组件（§12 protected 面）视觉契约测试。
- *
- * 两个方向同时锁：
- *  ① 正向 —— 迁移确实把字号 rem 字面量、非白名单圆角、硬编码动效时长与非品牌
- *     中性色收到了 token / §3.2 / §5.1 / §6.2 登记值上；
- *  ② 反向 —— §12 登记的品牌例外**仍在**（品牌三色重映射、Hero 径向渐变、
- *     玻璃卡 backdrop-filter/0 18px 48px 阴影/24px 圆角/1040 上限、提交按钮
- *     品牌色），防止迁移把品牌例外一起误删；
- *  ③ 几何 —— 固定桌面画布 1440px、248px 侧栏、360px 检查器、1040px 生成卡与 44px 触控目标。
- *
- * 规范数值以 apps/web/src/app/tokens.css 为真相（§3.2 / §5.1 / §6.2 / §11.5）。
- * 20260925 composer 重设计合并后，本面登记外观以重设计值为准（24px 模糊/
- * 24px 圆角/纯色提交按钮/无渐变标题字），视觉规范原文的 28px/26px/渐变三件套
- * 是迁移前旧外观，不再适用。
- */
+/** 创作工作区的颜色、间距、响应式布局、媒体层与触控尺寸契约。 */
 
 const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
+const studioCss = readFileSync(new URL("../../app/studio.css", import.meta.url), "utf8");
 
 /** 剥掉 CSS 块注释：注释里的规范引用不应参与断言（与 D-010 既有断言同款口径）。 */
 const css = cssSource.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -52,22 +38,18 @@ function ruleBody(selector: string): string {
 
 describe("creationHome.css 中性色归一（§2.1/§2.2/§2.3/§12）", () => {
   it("页面底与顶栏改用 §2.1 层面 token，不再读 Tier-2 旧 alias", () => {
-    // §2.1：页面底 = --mal-surface，顶栏 = --mal-panel。
-    expect(ruleBody(".creation-shell")).toContain("background: rgb(var(--mal-surface))");
-    expect(ruleBody(".creation-topbar")).toContain("background: rgb(var(--mal-panel))");
-    expect(ruleBody(".creation-topbar")).toContain(
-      "border-bottom: 1px solid rgb(var(--mal-border))",
-    );
+    expect(ruleBody(".creation-topbar")).toContain("background: var(--studio-glass)");
+    expect(ruleBody(".creation-topbar")).toContain("border-bottom: 1px solid var(--studio-edge)");
     // shell 不得再读已退役的 --color-surface / --color-edge 中性 alias。
     expect(ruleBody(".creation-shell")).not.toContain("var(--color-surface)");
     expect(ruleBody(".creation-topbar")).not.toContain("var(--color-edge)");
   });
 
   it("文字层级改用 §2.2 token：heading / primary / secondary / tertiary", () => {
-    expect(ruleBody(".creation-topbar-title")).toContain("color: rgb(var(--mal-text-heading))");
+    expect(ruleBody(".creation-hero-title")).toContain("color: rgb(var(--mal-text-heading))");
     expect(ruleBody(".creation-hero-tagline")).toContain("color: rgb(var(--mal-text-secondary))");
     expect(ruleBody(".creation-workspace-restore-state")).toContain(
-      "color: rgb(var(--mal-text-tertiary))",
+      "color: rgb(var(--mal-text-secondary))",
     );
     expect(ruleBody(".creation-inspector-empty")).toContain("color: rgb(var(--mal-text-tertiary))");
     // 旧 zinc alias 不再出现在中性文字上。
@@ -115,8 +97,7 @@ describe("creationHome.css 字号归一（§3.2 白名单）", () => {
       (value) => !/^var\(--text-(?:10|11|12|13|14|15|16|18|20|24|28)\)$/.test(value),
     );
     // 唯一允许的例外：§3.2「品牌面（§12）的 Hero 标题可用 clamp()，仅限登记文件」。
-    // 20260925 重设计按反馈缩小了 Hero 字号（clamp(2rem, 4.2vw, 2.875rem)）。
-    expect(offenders).toEqual(["clamp(2rem, 4.2vw, 2.875rem)"]);
+    expect(offenders).toEqual(["clamp(2.1rem, 3.45vw, 3.25rem)", "clamp(1.85rem, 7.6vw, 2.45rem)"]);
   });
 
   it("Hero 标题保留登记 clamp（既有 CreationWorkspace tripwire 依赖）", () => {
@@ -141,15 +122,7 @@ describe("creationHome.css 圆角归一（§5.1 三档 8/12/pill）", () => {
       (m[1] ?? "").trim().split(/\s+/).filter(Boolean),
     );
     expect(radii.length).toBeGreaterThan(20);
-    // §12 登记品牌例外：composer 玻璃卡的 24px 圆角随玻璃卡一起保留，仅此一处
-    // （20260925 重设计的登记值；视觉规范原文的 26px 是迁移前旧外观）。
-    const brandException = new Set(["24px"]);
-    const offenders = radii.filter((parts) =>
-      parts.some((p) => !allowed.has(p) && !brandException.has(p)),
-    );
-    expect(offenders).toEqual([]);
-    const exceptions = radii.filter((parts) => parts.some((p) => brandException.has(p)));
-    expect(exceptions).toEqual([["24px"]]);
+    expect(radii.filter((parts) => parts.some((p) => !allowed.has(p)))).toEqual([]);
   });
 
   it("卡片/面板容器归 12，内层媒体画框与小格归 8", () => {
@@ -196,11 +169,14 @@ describe("§12 protected：登记的品牌例外未被迁移误删", () => {
     expect(shell).toContain("--color-accent-cool: var(--color-art-tertiary)");
   });
 
-  it("Hero 径向渐变背景仍在（§12 允许例外）", () => {
-    const hero = ruleBody(".creation-hero");
-    expect(hero).toContain("radial-gradient(");
-    // 20260925 重设计的 Hero 渐变以品牌 accent 拉出两团光晕（不再用三色）。
-    expect(hero).toContain("var(--color-accent)");
+  it("keeps the translucent film on the fixed app backdrop and the heading unframed", () => {
+    expect(studioCss).toMatch(
+      /\.studio-atmosphere\s*\{[^}]*position: fixed;[^}]*inset: 0;[^}]*pointer-events: none;/,
+    );
+    expect(studioCss).toMatch(
+      /\.studio-film-frame\s*\{[^}]*var\(--studio-cover\)[^}]*opacity: var\(--studio-film-opacity\)/,
+    );
+    expect(ruleBody(".creation-hero")).not.toMatch(/background|border|min-height/);
   });
 
   it("Hero 标题保持 token 纯色与登记 clamp，无渐变字/光扫", () => {
@@ -212,17 +188,12 @@ describe("§12 protected：登记的品牌例外未被迁移误删", () => {
     expect(css).not.toContain("creation-title-sweep");
   });
 
-  it("composer 保留玻璃与几何，光影使用登记的顶光、接触影与环境影", () => {
+  it("shares a translucent card with an opaque border between creation and timeline", () => {
     const card = ruleBody(".creation-empty-composer-card");
-    expect(card).toContain("backdrop-filter: blur(24px)");
-    expect(card).toContain("inset 0 1px 0 rgb(var(--mal-panel) / 0.8)");
-    expect(card).toContain("0 4px 12px rgb(0 0 0 / 0.04)");
-    expect(card).toContain("0 24px 64px rgb(0 0 0 / 0.08)");
-    expect(card).toContain("border-radius: 24px");
-    expect(card).toContain("max-width: 1040px");
-    expect(card).toContain("border: 1px solid rgb(var(--mal-border))");
-    // dock 变体与空态卡共用同一份玻璃规格。
-    expect(css).toContain(".creation-composer-dock-card");
+    expect(card).toContain("backdrop-filter: blur(16px)");
+    expect(card).toContain("background: var(--studio-glass)");
+    expect(card).toContain("border: 1px solid var(--studio-edge)");
+    expect(ruleBody(".creation-composer-dock-card")).toBe(card);
   });
 
   it("提交按钮品牌色仍在（§12 允许例外）", () => {
@@ -251,14 +222,12 @@ describe("§12 protected：登记的品牌例外未被迁移误删", () => {
 // ③ 固定画布几何：1440/248/1192/360/1040/44 与 reduced-motion
 // ---------------------------------------------------------------------------
 
-describe("固定桌面画布几何（P5）", () => {
-  it("keeps the 1440px desktop canvas, expanded rail, 360px inspector, and 1040px composer", () => {
-    expect(css).toContain("min-width: 1440px");
-    expect(css).toContain("grid-template-columns: 248px minmax(1192px, 1fr)");
-    expect(css).toContain("max-width: 1040px");
+describe("responsive stage geometry", () => {
+  it("fits the rail and inspector to the viewport", () => {
+    expect(css).toContain("grid-template-columns: var(--creation-rail-width) minmax(0, 1fr)");
+    expect(css).toContain("max-width: 1180px");
     expect(css).toContain("width: 360px");
-    expect(css).not.toContain("@media (max-width: 767.98px)");
-    expect(css).not.toContain("grid-template-columns: 232px minmax(0, 1fr)");
+    expect(css).toContain("width: min(280px, 85vw)");
   });
 
   it("44px 触控热区数量未减少（§4.2 / D-018）", () => {

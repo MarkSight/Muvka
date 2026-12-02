@@ -25,7 +25,6 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { PageToolbar } from "@/components/shell/PageToolbar";
-import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -213,16 +212,28 @@ export default function SkillsPage() {
     setResourceContent("");
   }
 
-  /** 树节点点击：技能行（含 overview）打开编辑器，文件行只做选中预览，目录行不响应。 */
+  function toggleFolder(nodeId: string) {
+    setExpandedNodes((current) => {
+      const next = new Set(current);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
+
+  /** 从目录打开技能、资源文件或子目录。 */
   function selectTreeNode(node: SkillTreeNode) {
     if (node.skillName) {
       openEditor(node.skillName);
       return;
     }
     if (node.type === "file") {
+      setEditing(null);
+      setCreating(false);
       setSelectedFilePath(node.path);
       return;
     }
+    if (node.children.length) toggleFolder(node.id);
   }
 
   /** 按相对路径读出一个内置资源并填进资源面板；没有正在编辑的技能时直接返回，失败点亮顶部提示条。 */
@@ -288,26 +299,18 @@ export default function SkillsPage() {
     : [];
 
   return (
-    <div className="space-y-4">
+    <div className="stage-screen skills-screen">
       <PageToolbar
         title={t.skills}
         bleed
         actions={
-          <>
-            <input
-              className="input w-64 max-w-full"
-              placeholder={t.searchSkills}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary shrink-0 whitespace-nowrap"
-              onClick={openCreate}
-            >
-              {t.newSkill}
-            </button>
-          </>
+          <button
+            type="button"
+            className="btn btn-secondary shrink-0 whitespace-nowrap"
+            onClick={openCreate}
+          >
+            {t.newSkill}
+          </button>
         }
       />
       <div className="w-full space-y-4">
@@ -371,9 +374,22 @@ export default function SkillsPage() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className="panel p-2">
-            <div className="px-2 pb-2 text-12 font-medium text-fg-muted">{t.skillPackages}</div>
+        <div
+          className="skill-layout"
+          hidden={creating}
+          data-reading={!!(selectedSkill || selectedFilePath)}
+        >
+          <aside className="skill-package-index stage-rail">
+            <div className="skill-browser-head">
+              <h2 className="stage-section-label">{t.skillPackages}</h2>
+              <input
+                className="input"
+                aria-label={t.searchSkills}
+                placeholder={t.searchSkills}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </div>
             {visibleTree.length > 0 ? (
               <SkillTree
                 nodes={visibleTree}
@@ -383,103 +399,104 @@ export default function SkillsPage() {
                 expandedNodes={expandedNodes}
                 filtering={normalizedFilter.length > 0}
                 onSelect={selectTreeNode}
-                onToggleExpanded={(nodeId) =>
-                  setExpandedNodes((current: Set<string>) => {
-                    const next = new Set(current);
-                    if (next.has(nodeId)) next.delete(nodeId);
-                    else next.add(nodeId);
-                    return next;
-                  })
-                }
+                onToggleExpanded={toggleFolder}
                 onToggleEnabled={(name, enabled) => toggle.mutate({ name, enabled })}
                 togglePending={toggle.isPending}
               />
             ) : (
               <p className="px-2 py-6 text-14 text-fg-subtle">{t.empty}</p>
             )}
-          </div>
+          </aside>
 
-          <div className="panel min-w-0 p-3">
-            {selectedSkill ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-14 font-medium text-fg-heading">
-                        {selectedSkill.name}
-                      </span>
-                      <span className="chip bg-chip text-fg-muted">
-                        {selectedSkill.isOverview
-                          ? "overview"
-                          : skillExecutionLabel(selectedSkill.execution, locale)}
-                      </span>
-                      <span className="chip bg-chip text-fg-muted">
-                        {selectedSkill.builtin ? t.builtin : t.custom}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-12 text-fg-subtle">
-                      {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={save.isPending}
-                      onClick={() => save.mutate()}
-                    >
-                      {t.save}
-                    </button>
-                  </div>
-                </div>
-                <details>
-                  <summary className="cursor-pointer text-12 text-fg-muted">
-                    {t.uiTechnicalDetails}
-                  </summary>
-                  <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
-                </details>
-                <SkillResourcesPanel
-                  resources={resources.data?.resources ?? []}
-                  selectedPath={selectedResource}
-                  resourcePath={resourcePath}
-                  resourceContent={resourceContent}
-                  loading={resources.isFetching}
-                  saving={saveResource.isPending}
-                  deleting={deleteResource.isPending}
-                  onOpen={openResource}
-                  onPathChange={setResourcePath}
-                  onContentChange={setResourceContent}
-                  onSave={() => saveResource.mutate()}
-                  onDelete={(path) => {
-                    void confirm({ message: t.skillResourceDeleteConfirm, destructive: true }).then(
-                      (ok) => {
-                        if (ok) deleteResource.mutate(path);
-                      },
-                    );
-                  }}
-                />
-                <textarea
-                  className="input h-[50vh] w-full font-mono text-12 leading-relaxed"
-                  value={raw}
-                  onChange={(e) => setRaw(e.target.value)}
-                />
-              </div>
-            ) : selectedFilePath ? (
-              <div className="space-y-2 text-14">
-                <h2 className="font-medium text-fg-heading">{selectedFilePath}</h2>
-                <p className="text-12 text-fg-subtle">{t.skillsFileTreeHint}</p>
-              </div>
-            ) : (
-              <EmptyState
-                spec={{
-                  variant: "action",
-                  iconKey: "action",
-                  titleKey: "skillsDetailEmptyTitle",
-                  bodyKey: "skillsSelectToViewDetail",
+          {(selectedSkill || selectedFilePath) && (
+            <div className="stage-card skill-document">
+              <button
+                type="button"
+                className="btn-ghost skill-back"
+                onClick={() => {
+                  setEditing(null);
+                  setSelectedFilePath(null);
                 }}
-              />
-            )}
-          </div>
+              >
+                ← {t.skillPackages}
+              </button>
+              {selectedSkill ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-14 font-medium text-fg-heading">
+                          {selectedSkill.name}
+                        </span>
+                        <span className="chip bg-chip text-fg-muted">
+                          {selectedSkill.isOverview
+                            ? "overview"
+                            : skillExecutionLabel(selectedSkill.execution, locale)}
+                        </span>
+                        <span className="chip bg-chip text-fg-muted">
+                          {selectedSkill.builtin ? t.builtin : t.custom}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-12 text-fg-subtle">
+                        {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={save.isPending}
+                        onClick={() => save.mutate()}
+                      >
+                        {t.save}
+                      </button>
+                    </div>
+                  </div>
+                  <details>
+                    <summary className="cursor-pointer text-12 text-fg-muted">
+                      {t.uiTechnicalDetails}
+                    </summary>
+                    <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
+                  </details>
+                  <textarea
+                    aria-label={selectedSkill.name}
+                    className="input h-[50vh] w-full font-mono text-12 leading-relaxed"
+                    value={raw}
+                    onChange={(e) => setRaw(e.target.value)}
+                  />
+                  <details className="skill-resources">
+                    <summary className="stage-disclosure-title">{t.bundledResources}</summary>
+                    <SkillResourcesPanel
+                      resources={resources.data?.resources ?? []}
+                      selectedPath={selectedResource}
+                      resourcePath={resourcePath}
+                      resourceContent={resourceContent}
+                      loading={resources.isFetching}
+                      saving={saveResource.isPending}
+                      deleting={deleteResource.isPending}
+                      onOpen={openResource}
+                      onPathChange={setResourcePath}
+                      onContentChange={setResourceContent}
+                      onSave={() => saveResource.mutate()}
+                      onDelete={(path) => {
+                        void confirm({
+                          message: t.skillResourceDeleteConfirm,
+                          destructive: true,
+                        }).then((ok) => {
+                          if (ok) deleteResource.mutate(path);
+                        });
+                      }}
+                    />
+                  </details>
+                </div>
+              ) : selectedFilePath ? (
+                <div className="space-y-2 text-14">
+                  <h2 className="font-medium text-fg-heading">{selectedFilePath}</h2>
+                  <p className="text-12 text-fg-subtle">{t.skillsFileTreeHint}</p>
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
       {dialog}
@@ -555,7 +572,7 @@ function SkillTree({
 }) {
   const { t, locale } = useI18n();
   return (
-    <div className="space-y-0.5">
+    <div className="space-y-0.5" data-skill-depth={depth}>
       {nodes.map((node) => {
         const skill = node.skillName ? skillByName.get(node.skillName) : undefined;
         const selected =
@@ -571,6 +588,7 @@ function SkillTree({
           <div key={node.id}>
             <div
               data-skill-tree-row="true"
+              data-selected={selected || undefined}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-12 ${
                 selected
                   ? "bg-accent-soft text-accent-fg"

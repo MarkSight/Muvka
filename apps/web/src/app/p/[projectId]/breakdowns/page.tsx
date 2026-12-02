@@ -11,6 +11,7 @@
 
 import { StateChip } from "@/components/StateChip";
 import { BreakdownCreateDialog } from "@/components/breakdown/BreakdownCreateDialog";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import {
   type BreakdownSummaryItem,
   breakdownsQueryKey,
@@ -64,53 +65,42 @@ export default function ReferenceBreakdownsPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-6 p-6">
-      {/* 页头 */}
-      <div className="flex items-center justify-between border-b border-line pb-4">
-        <div>
-          <h1 className="text-20 font-semibold text-fg">{t.breakdown_pageTitle}</h1>
-          <p className="mt-1 text-13 text-fg-muted">{t.breakdown_emptyHint}</p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setIsCreateOpen(true)}
-          className="button-primary flex items-center gap-1.5 px-4 py-2 text-13 font-medium"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{t.breakdown_new}</span>
-        </button>
-      </div>
-
+    <div className="stage-screen breakdown-library">
+      <PageToolbar
+        title={t.breakdown_pageTitle}
+        bleed
+        actions={
+          <button
+            type="button"
+            onClick={() => setIsCreateOpen(true)}
+            className="button-primary inline-flex items-center gap-2"
+          >
+            <Plus size={16} aria-hidden="true" />
+            {t.breakdown_new}
+          </button>
+        }
+      />
       {/* 列表区 */}
       {breakdownsQ.isLoading ? (
         <div className="flex flex-1 items-center justify-center text-13 text-fg-subtle">
           {t.loading}
         </div>
       ) : breakdowns.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line p-12 text-center bg-canvas">
+        <div className="breakdown-library-empty stage-card">
           <Film className="h-10 w-10 text-fg-subtle" />
           <p className="text-15 font-semibold text-fg">{t.breakdown_emptyTitle}</p>
           <p className="max-w-md text-13 text-fg-muted">{t.breakdown_uploadHint}</p>
-          <button
-            type="button"
-            onClick={() => setIsCreateOpen(true)}
-            className="button-primary mt-2 flex items-center gap-1.5 px-4 py-2 text-13 font-medium"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.breakdown_new}</span>
-          </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="breakdown-gallery">
           {breakdowns.map((item) => (
             <Link
               key={item.id}
               href={`/p/${projectId}/breakdowns/${item.id}`}
-              className="group flex flex-col overflow-hidden rounded-xl border border-line bg-panel transition hover:border-accent"
+              className="group breakdown-gallery-item"
             >
               {/* 封面代表帧 */}
-              <div className="relative aspect-video w-full overflow-hidden bg-canvas">
+              <div className="breakdown-gallery-preview relative overflow-hidden bg-canvas">
                 {item.coverKeyframeUrl ? (
                   <img
                     src={item.coverKeyframeUrl}
@@ -128,8 +118,8 @@ export default function ReferenceBreakdownsPage() {
                 </div>
               </div>
 
-              {/* 卡片详情 */}
-              <div className="flex flex-1 flex-col justify-between p-4">
+              {/* 片名、时长、镜头数和识别状态都随代表帧显示。 */}
+              <div className="reference-film-caption">
                 <div>
                   <h3 className="line-clamp-1 text-14 font-semibold text-fg group-hover:text-accent">
                     {item.title}

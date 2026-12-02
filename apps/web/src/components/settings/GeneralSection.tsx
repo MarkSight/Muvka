@@ -17,6 +17,7 @@
  * 响应式：单列三行，标签固定 `w-28`；<768 不折叠也不溢出。无动画，无触控专有分支。
  */
 
+import { useStudioMotion } from "@/components/shell/StudioMotion";
 import {
   useNotificationPermission,
   useNotificationPreference,
@@ -46,6 +47,7 @@ const THEME_MODE_OPTIONS: {
 export function GeneralSection({ serverNetwork = false }: { serverNetwork?: boolean }) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
+  const motion = useStudioMotion();
   const [notificationsEnabled, setNotificationsEnabled] = useNotificationPreference();
   const { state: permission, request: requestPermission } = useNotificationPermission();
   const notificationsUnavailable = permission === "unavailable";
@@ -86,6 +88,17 @@ export function GeneralSection({ serverNetwork = false }: { serverNetwork?: bool
               </button>
             ))}
           </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="studio-motion-setting">
+            <input
+              type="checkbox"
+              checked={motion.enabled}
+              disabled={!motion.available}
+              onChange={(event) => motion.setPaused(!event.target.checked)}
+            />
+            {t.studioMotionLabel}
+          </label>
         </div>
         <div className="flex items-center gap-3">
           <span className="w-28 shrink-0 text-12 text-fg-muted">{t.language}</span>

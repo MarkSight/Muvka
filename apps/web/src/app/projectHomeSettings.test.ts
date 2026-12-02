@@ -21,7 +21,7 @@ describe("project home global settings access", () => {
     const projectSource = read("src/app/projects/page.tsx");
     const accountSource = read("src/components/shell/AccountDock.tsx");
 
-    expect(projectSource).toContain('import { AccountDock } from "@/components/shell/AccountDock"');
+    expect(projectSource).toContain("<AccountSettingsHost />");
     expect(projectSource).toContain("account={<AccountDock />}");
     expect(projectSource).not.toContain("<SettingsModal");
     expect(accountSource).toContain(

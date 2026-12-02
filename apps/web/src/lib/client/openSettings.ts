@@ -45,7 +45,7 @@ export function normalizeSettingsSection(section?: unknown): SettingsSection | u
 /**
  * 订阅设置打开事件（D-1402 / D-1403）。
  *
- * 由持有设置弹窗的根宿主（`AccountDock`）在挂载时调用，返回清理函数。
+ * 由工作区的 AccountSettingsHost 在挂载时调用，返回清理函数。
  */
 export function subscribeOpenSettings(listener: OpenSettingsListener): () => void {
   listeners.add(listener);

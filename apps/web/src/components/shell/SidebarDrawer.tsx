@@ -12,26 +12,28 @@
  * 使用约定：包进来的 `AppSidebar` 应传 `collapsible={false}`（抽屉永远显示完整列表）。
  */
 
+import { useModalDialog } from "@/components/useModalDialog";
 import { useI18n } from "@/lib/i18n/provider";
-import { Menu } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useIsDrawerViewport } from "./sidebarCollapse";
 
 export function SidebarDrawer({
   children,
   resetKey,
+  label,
 }: {
   children: ReactNode;
   /** 变化时关闭抽屉，宿主传当前路径即可：点导航项跳转后不必再手动收起。 */
   resetKey?: string;
+  label?: string;
 }) {
   const { t } = useI18n();
   const narrow = useIsDrawerViewport();
   const [open, setOpen] = useState(false);
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const wasOpenRef = useRef(false);
   const visible = narrow && open;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useModalDialog(visible, () => setOpen(false), closeRef);
 
   // resetKey 只作触发器：路径变了就收起
   // biome-ignore lint/correctness/useExhaustiveDependencies: resetKey 是有意的触发依赖
@@ -44,29 +46,12 @@ export function SidebarDrawer({
     if (!narrow) setOpen(false);
   }, [narrow]);
 
-  useEffect(() => {
-    if (visible) {
-      panelRef.current?.focus();
-      const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") setOpen(false);
-      };
-      document.addEventListener("keydown", onKeyDown);
-      wasOpenRef.current = true;
-      return () => document.removeEventListener("keydown", onKeyDown);
-    }
-    if (wasOpenRef.current) {
-      wasOpenRef.current = false;
-      toggleRef.current?.focus();
-    }
-  }, [visible]);
-
   if (!narrow) return <>{children}</>;
 
   return (
     <>
-      <header className="fixed inset-x-0 top-0 z-30 flex h-11 items-center border-b border-line bg-panel px-2">
+      <header className="studio-mobile-bar fixed inset-x-0 top-0 z-30 flex h-11 items-center gap-2 border-b border-line bg-panel px-2">
         <button
-          ref={toggleRef}
           type="button"
           className="btn-ghost inline-flex h-8 w-8 items-center justify-center p-0"
           data-testid="sidebar-drawer-toggle"
@@ -77,28 +62,31 @@ export function SidebarDrawer({
         >
           <Menu size={18} className="shrink-0" aria-hidden="true" />
         </button>
+        <span className="truncate text-14 font-medium">{label || t.appName}</span>
       </header>
       {visible && (
-        <>
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: aria-hidden 遮罩，键盘用户用 Esc 关闭 */}
-          <div
-            className="fixed inset-0 z-40 bg-[var(--mal-overlay-modal)]"
+        <dialog ref={panelRef} className="studio-mobile-drawer" aria-label={t.shellDrawerOpen}>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t.shellDrawerClose}
+            className="absolute inset-0 h-full w-full"
             data-testid="sidebar-drawer-scrim"
-            aria-hidden="true"
             onClick={() => setOpen(false)}
           />
-          <div
-            ref={panelRef}
-            // biome-ignore lint/a11y/useSemanticElements: 抽屉需要 fixed 定位与自管焦点，原生 <dialog> 的顶层渲染会脱离 flex 外壳
-            role="dialog"
-            aria-modal="true"
-            aria-label={t.shellDrawerClose}
-            tabIndex={-1}
-            className="fixed inset-y-0 left-0 z-50 max-w-[85vw] shadow-drawer outline-none"
-          >
+          <div className="studio-mobile-drawer-panel">
             {children}
+            <button
+              ref={closeRef}
+              type="button"
+              className="studio-drawer-close"
+              aria-label={t.shellDrawerClose}
+              onClick={() => setOpen(false)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
           </div>
-        </>
+        </dialog>
       )}
     </>
   );

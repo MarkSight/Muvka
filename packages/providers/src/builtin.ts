@@ -33,6 +33,8 @@ import {
 /** 本地模型的上下文/输出上限，单位 token。远端发现接口只返回模型 id，拿不到真实值，取 128k 兜底。 */
 const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
 
+export const COMFYUI_DRAMA3_TTS_MODEL = "comfyui-drama3-tts";
+
 /** 「API Key」输入项，密码框、必填。 */
 const apiKeyInput = {
   key: "apiKey",
@@ -373,7 +375,7 @@ export const BUILTIN_PROVIDERS = [
     defaultConcurrency: 1,
     defaultRateLimitPerMin: 0,
     name: "ComfyUI",
-    description: "Local ComfyUI server — image/video generation via workflow API files",
+    description: "ComfyUI service for image and video workflows and Drama3 TTS",
     transport: "comfyui",
     inputs: [{ ...baseUrlInput("http://127.0.0.1:8281"), required: true }],
     endpoints: {
@@ -534,6 +536,13 @@ export const BUILTIN_PROVIDERS = [
         supportsLipsync: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["480P", "768P", "2K"],
+      },
+      {
+        kind: "tts",
+        name: "Drama3 TTS",
+        modelName: COMFYUI_DRAMA3_TTS_MODEL,
+        voiceModes: ["reference_clone"],
+        requiresExplicitSelection: true,
       },
     ],
   },

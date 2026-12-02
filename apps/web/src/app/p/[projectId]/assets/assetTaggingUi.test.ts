@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
+import { AssetTagPanel, matchesAssetTags } from "@/components/assets/AssetTagPanel";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import {
   createAsset,
@@ -160,5 +160,22 @@ describe("AssetTagPanel (D-017/D-018)", () => {
     const html = render("edit", { onRemove });
     expect(html).toContain(en.addTag);
     expect(onRemove).not.toHaveBeenCalled();
+  });
+});
+
+describe("asset library tag filter", () => {
+  it("requires all selected tags, not all tags on the asset", () => {
+    const base = { tags: ["hero", "night", "stunt"] };
+    expect(matchesAssetTags(["hero", "night"], base)).toBe(true);
+    expect(matchesAssetTags(["day"], base)).toBe(false);
+    expect(matchesAssetTags([], {})).toBe(true);
+  });
+
+  it("matches a derived asset without combining tags from different cards", () => {
+    const base = { tags: ["hero"] };
+    const derived = [{ tags: ["night", "stunt"] }, { tags: ["day"] }];
+    expect(matchesAssetTags(["night", "stunt"], base, derived)).toBe(true);
+    expect(matchesAssetTags(["hero", "night"], base, derived)).toBe(false);
+    expect(matchesAssetTags(["night", "day"], base, derived)).toBe(false);
   });
 });

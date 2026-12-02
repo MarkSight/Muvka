@@ -62,6 +62,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import {
   AtSign,
+  BookOpen,
+  Bot,
+  Clapperboard,
+  ListTree,
+  ScanLine,
   CornerDownLeft,
   GitBranch,
   Loader2,
@@ -1174,23 +1179,32 @@ function ChatSession({
             <GenerationContextPanel view={context.generationContext} />
           )}
           {messages.length === 0 && (
-            <div className="rounded-lg border border-line bg-surface/40 p-4 text-left">
-              <p className="text-14 font-medium text-fg-heading">{t.uiAgentWelcomeHeading}</p>
+            <div className="agent-welcome rounded-lg border border-line bg-surface/40 p-4 text-left">
+              <p className="agent-welcome-title text-14 font-medium text-fg-heading">
+                <span className="agent-welcome-mark" aria-hidden="true">
+                  <Bot size={23} />
+                </span>
+                {t.uiAgentWelcomeHeading}
+              </p>
               <p className="mt-1 text-12 text-fg-muted">{t.uiAgentWelcomeDescription}</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className="agent-starters mt-3 flex flex-wrap gap-1.5">
                 {[
-                  t.uiStarterStoryBible,
-                  t.uiStarterChapterOutline,
-                  t.uiStarterReviewContinuity,
-                  t.uiStarterShootingPlan,
-                ].map((starter) => (
+                  { starter: t.uiStarterStoryBible, Icon: BookOpen },
+                  { starter: t.uiStarterChapterOutline, Icon: ListTree },
+                  { starter: t.uiStarterReviewContinuity, Icon: ScanLine },
+                  { starter: t.uiStarterShootingPlan, Icon: Clapperboard },
+                ].map(({ starter, Icon }) => (
                   <button
                     key={starter}
                     type="button"
                     className="chip hover:border-accent hover:text-fg-heading transition-colors text-12 py-1"
                     onClick={() => setInput(starter)}
                   >
-                    {starter}
+                    <span className="agent-starter-icon" aria-hidden="true">
+                      <Icon size={18} />
+                    </span>
+                    <span>{starter}</span>
+                    <CornerDownLeft className="agent-starter-arrow" size={14} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -2883,7 +2897,7 @@ function ChatInput({
           </p>
           {matches.map((item) => (
             <button
-              key={`${item.kind}:${item.name}`}
+              key={`${item.kind}:${item.id ?? item.name}`}
               type="button"
               className="flex w-full items-center gap-2 px-2 py-1 text-left text-12 text-fg hover:bg-hover-panel"
               onClick={() => insertMention(item)}

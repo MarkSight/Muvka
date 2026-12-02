@@ -9,16 +9,13 @@
  * `/batches/{id}/{stop|resume|retry-failed}`，成功后失效对应 query（含 `invalidateTasksQuery`）；
  * 列表与详情每 2500ms 轮询一次，本页不另开 SSE 订阅。
  *
- * 状态集合：loading / permission_denied / error / empty / ready，由 `./pageState` 的 `promoBatchPageState`
- * 折算；empty 只说明项目还没有任务行，此时照样渲染建批表单，只是多一条引导。
- *
- * 响应式：表单与进度块在 `md` 以上按 3～4 列铺开，窄屏退回单列；镜头矩阵（`min-w-[900px]`）与任务表
- * （`min-w-[760px]`）放在 `overflow-x-auto` 里，移动端靠横向滚动而不是换卡片。
+ * 加载、权限与错误继续由页面状态模型裁定；任务为空不代表没有批次。没有批次时保留配置、
+ * 创建引导与项目任务，不展示零值批次读数。配方、选中批次、矩阵、任务分别占一个工作区。
  *
  * 动画：只有加载图标的 `animate-spin` 和进度条的 `transition-colors`，没有自研 keyframes。
  *
  * 不变量：
- *   1. 详情只取批次列表的第一条（`batches[0]`），历史批次不在本页展开；
+ *   1. 默认选中最新批次，手动选择不受列表轮询重排影响；详情与操作始终对应选中批次；
  *   2. 被 `promo_batch/page.test.ts`、`lib/i18n/dictionaries.test.ts` 与
  *      `lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：注释里不得出现生成提示词的接口路径、
  *      `prompt` 后紧跟引号的写法、ASCII 引号包中文，以及中文字面量参与比较的写法。
@@ -49,13 +46,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Loader2, Plus, RotateCcw, Square } from "lucide-react";
+import { Check, Loader2, Play, Plus, RotateCcw, Square } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
 import { type PromoTaskRow, promoBatchPageState, visiblePromoTasks } from "./pageState";
-
-/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，所以用负外边距抵掉，并保持与内容的间距。 */
+import "./promoBatchWorkbench.css";
 
 /** 循环配方的变体轴：一个批次只允许沿一个维度做变体，冲突判定见 `validatePromoLoopRecipe`。 */
 export type PromoLoopVariantAxis = "hook" | "style" | "cast" | "cta" | "duration";
@@ -287,6 +283,8 @@ function PromoLoopRecipeEditor({
 
   return (
     <section
+      id="promo-loop-recipe"
+      tabIndex={-1}
       className="space-y-3"
       aria-labelledby="promo-loop-recipe-heading"
       data-testid="promo-loop-recipe"
@@ -298,13 +296,13 @@ function PromoLoopRecipeEditor({
         <p className="mt-1 text-12 text-fg-subtle">{t.promoLoopRecipeHint}</p>
       </div>
       <form
-        className="panel grid gap-4 p-4"
+        className="panel promo-recipe-form"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit();
         }}
       >
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="promo-recipe-grid">
           <RecipeInput
             label={t.promoLoopNameLabel}
             value={recipe.name}
@@ -333,175 +331,8 @@ function PromoLoopRecipeEditor({
             onChange={(value) => update({ count: Math.max(1, Number(value) || 1) })}
             testId="promo-loop-count"
           />
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-3">
-          <RecipeInput
-            label={t.promoLoopNarrativeStylesLabel}
-            value={csvValue(recipe.narrativeStyleIds)}
-            onChange={(value) => update({ narrativeStyleIds: csvStrings(value) })}
-          />
-          <RecipeInput
-            label={t.promoLoopSceneStylesLabel}
-            value={csvValue(recipe.sceneStyleIds)}
-            onChange={(value) => update({ sceneStyleIds: csvStrings(value) })}
-          />
-          <RecipeInput
-            label={t.promoLoopFormatsLabel}
-            value={csvValue(recipe.formats)}
-            onChange={(value) => update({ formats: csvStrings(value) })}
-          />
-        </div>
-
-        <fieldset className="grid gap-3 rounded-xl border border-line p-3 md:grid-cols-4">
-          <legend className="px-1 text-12 text-fg-muted">{t.promoLoopCastingLegend}</legend>
-          <RecipeInput
-            label={t.promoLoopCastingTotal}
-            type="number"
-            min={1}
-            value={recipe.casting.total}
-            onChange={(value) => updateCasting({ total: Math.max(1, Number(value) || 1) })}
-          />
-          <RecipeInput
-            label={t.promoLoopCastingLeads}
-            type="number"
-            min={1}
-            value={recipe.casting.leadCount}
-            onChange={(value) => updateCasting({ leadCount: Math.max(1, Number(value) || 1) })}
-          />
-          <RecipeInput
-            label={t.promoLoopCastingSupports}
-            type="number"
-            min={0}
-            value={recipe.casting.supportCount}
-            onChange={(value) => updateCasting({ supportCount: Math.max(0, Number(value) || 0) })}
-          />
-          <RecipeInput
-            label={t.promoLoopCastingPool}
-            value={csvValue(recipe.casting.pool)}
-            onChange={(value) => updateCasting({ pool: csvStrings(value) })}
-          />
-          <RecipeInput
-            label="seed"
-            value={recipe.casting.seed}
-            onChange={(value) => updateCasting({ seed: value || "default" })}
-          />
-          <RecipeInput
-            label={t.promoLoopCastingNoRepeat}
-            type="number"
-            min={0}
-            value={recipe.casting.noRepeatWithinN}
-            onChange={(value) =>
-              updateCasting({ noRepeatWithinN: Math.max(0, Number(value) || 0) })
-            }
-          />
-          <label className="space-y-1 text-12 text-fg-muted">
-            <span>{t.promoLoopRotation}</span>
-            <select
-              className="input w-full"
-              value={recipe.casting.rotation}
-              onChange={(event) =>
-                updateCasting({
-                  rotation: event.target.value as PromoLoopRecipeDraft["casting"]["rotation"],
-                })
-              }
-            >
-              <option value="round_robin">round_robin</option>
-              <option value="random">random</option>
-              <option value="weighted">weighted</option>
-            </select>
-          </label>
-        </fieldset>
-
-        <div className="grid gap-3 md:grid-cols-4">
-          <RecipeInput
-            label={t.promoLoopDurationTiersLabel}
-            value={csvValue(recipe.durationTiers)}
-            onChange={(value) => update({ durationTiers: csvStrings(value) })}
-          />
-          <RecipeInput
-            label={t.promoLoopVariantsPerClip}
-            type="number"
-            min={1}
-            value={recipe.variantsPerClip}
-            onChange={(value) => update({ variantsPerClip: Math.max(1, Number(value) || 1) })}
-          />
-          <RecipeInput
-            label={t.promoLoopEngineTier}
-            value={recipe.engineTier}
-            onChange={(value) => update({ engineTier: value })}
-          />
-          <RecipeInput
-            label={t.promoLoopConcurrency}
-            type="number"
-            min={1}
-            value={recipe.concurrency}
-            onChange={(value) => update({ concurrency: Math.max(1, Number(value) || 1) })}
-          />
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-4">
-          <label className="space-y-1 text-12 text-fg-muted">
-            <span>{t.promoLoopVariantAxisLabel}</span>
-            <select
-              className="input w-full"
-              value={recipe.variantAxis}
-              onChange={(event) =>
-                update({ variantAxis: event.target.value as PromoLoopVariantAxis })
-              }
-              data-testid="promo-loop-variant-axis"
-            >
-              <option value="hook">{t.promoAxis_hook}</option>
-              <option value="style">{t.promoAxis_style}</option>
-              <option value="cast">{t.promoAxis_cast}</option>
-              <option value="cta">{t.promoAxis_cta}</option>
-              <option value="duration">{t.promoAxis_duration}</option>
-            </select>
-          </label>
-          <RecipeInput
-            label={t.promoLoopHookVariantsLabel}
-            value={csvValue(recipe.hookTypeIds)}
-            onChange={(value) => update({ hookTypeIds: csvStrings(value) })}
-          />
-          <RecipeInput
-            label={t.promoLoopCtaVariantsLabel}
-            value={csvValue(recipe.ctaVariantIds)}
-            onChange={(value) => update({ ctaVariantIds: csvStrings(value) })}
-          />
-          <RecipeInput
-            label={t.promoLoopMaxRetries}
-            type="number"
-            min={0}
-            value={recipe.maxRetries}
-            onChange={(value) => update({ maxRetries: Math.max(0, Number(value) || 0) })}
-          />
-        </div>
-        {conflict.length > 0 && (
-          <p
-            className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-14 text-status-danger-fg"
-            role="alert"
-            data-testid="promo-loop-variant-conflict"
-          >
-            {interpolateMessage(t.promoLoopVariantConflict, {
-              axes: conflict
-                .map((axis) => (t as Record<string, string>)[`promoAxis_${axis}`] ?? axis)
-                .join("、"),
-            })}
-          </p>
-        )}
-
-        <div className="grid gap-3 md:grid-cols-3">
-          <RecipeInput
-            label={t.promoLoopProofPoolLabel}
-            value={csvValue(recipe.gameplayProof.poolAssetIds)}
-            onChange={(value) =>
-              update({
-                gameplayProof: { ...recipe.gameplayProof, poolAssetIds: csvStrings(value) },
-              })
-            }
-          />
-          <div className="space-y-2 text-12 text-fg-muted">
-            <span className="block">{t.videoRatio}</span>
+          <fieldset className="space-y-2 text-12 text-fg-muted">
+            <legend>{t.videoRatio}</legend>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
                 type="checkbox"
@@ -518,9 +349,18 @@ function PromoLoopRecipeEditor({
               />
               9:16
             </label>
-          </div>
-          <div className="space-y-2 text-12 text-fg-muted">
-            <span className="block">{t.language}</span>
+          </fieldset>
+          <RecipeInput
+            label={t.promoLoopProofPoolLabel}
+            value={csvValue(recipe.gameplayProof.poolAssetIds)}
+            onChange={(value) =>
+              update({
+                gameplayProof: { ...recipe.gameplayProof, poolAssetIds: csvStrings(value) },
+              })
+            }
+          />
+          <fieldset className="space-y-2 text-12 text-fg-muted">
+            <legend>{t.language}</legend>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
                 type="checkbox"
@@ -537,57 +377,218 @@ function PromoLoopRecipeEditor({
               />
               {t.promoLocale_en}
             </label>
+          </fieldset>
+        </div>
+
+        <details className="promo-recipe-advanced">
+          <summary>{t.advanced}</summary>
+          <div className="promo-recipe-advanced-body">
+            <div className="promo-recipe-grid">
+              <RecipeInput
+                label={t.promoLoopVariantsPerClip}
+                type="number"
+                min={1}
+                value={recipe.variantsPerClip}
+                onChange={(value) => update({ variantsPerClip: Math.max(1, Number(value) || 1) })}
+              />
+              <RecipeInput
+                label={t.promoLoopEngineTier}
+                value={recipe.engineTier}
+                onChange={(value) => update({ engineTier: value })}
+              />
+              <RecipeInput
+                label={t.promoLoopConcurrency}
+                type="number"
+                min={1}
+                value={recipe.concurrency}
+                onChange={(value) => update({ concurrency: Math.max(1, Number(value) || 1) })}
+              />
+              <RecipeInput
+                label={t.promoLoopMaxRetries}
+                type="number"
+                min={0}
+                value={recipe.maxRetries}
+                onChange={(value) => update({ maxRetries: Math.max(0, Number(value) || 0) })}
+              />
+            </div>
+            <div className="promo-recipe-grid">
+              <RecipeInput
+                label={t.promoLoopNarrativeStylesLabel}
+                value={csvValue(recipe.narrativeStyleIds)}
+                onChange={(value) => update({ narrativeStyleIds: csvStrings(value) })}
+              />
+              <RecipeInput
+                label={t.promoLoopSceneStylesLabel}
+                value={csvValue(recipe.sceneStyleIds)}
+                onChange={(value) => update({ sceneStyleIds: csvStrings(value) })}
+              />
+              <RecipeInput
+                label={t.promoLoopFormatsLabel}
+                value={csvValue(recipe.formats)}
+                onChange={(value) => update({ formats: csvStrings(value) })}
+              />
+            </div>
+
+            <fieldset className="promo-recipe-grid rounded-xl border border-line p-3">
+              <legend className="px-1 text-12 text-fg-muted">{t.promoLoopCastingLegend}</legend>
+              <RecipeInput
+                label={t.promoLoopCastingTotal}
+                type="number"
+                min={1}
+                value={recipe.casting.total}
+                onChange={(value) => updateCasting({ total: Math.max(1, Number(value) || 1) })}
+              />
+              <RecipeInput
+                label={t.promoLoopCastingLeads}
+                type="number"
+                min={1}
+                value={recipe.casting.leadCount}
+                onChange={(value) => updateCasting({ leadCount: Math.max(1, Number(value) || 1) })}
+              />
+              <RecipeInput
+                label={t.promoLoopCastingSupports}
+                type="number"
+                min={0}
+                value={recipe.casting.supportCount}
+                onChange={(value) =>
+                  updateCasting({ supportCount: Math.max(0, Number(value) || 0) })
+                }
+              />
+              <RecipeInput
+                label={t.promoLoopCastingPool}
+                value={csvValue(recipe.casting.pool)}
+                onChange={(value) => updateCasting({ pool: csvStrings(value) })}
+              />
+              <RecipeInput
+                label="seed"
+                value={recipe.casting.seed}
+                onChange={(value) => updateCasting({ seed: value || "default" })}
+              />
+              <RecipeInput
+                label={t.promoLoopCastingNoRepeat}
+                type="number"
+                min={0}
+                value={recipe.casting.noRepeatWithinN}
+                onChange={(value) =>
+                  updateCasting({ noRepeatWithinN: Math.max(0, Number(value) || 0) })
+                }
+              />
+              <label className="space-y-1 text-12 text-fg-muted">
+                <span>{t.promoLoopRotation}</span>
+                <select
+                  className="input w-full"
+                  value={recipe.casting.rotation}
+                  onChange={(event) =>
+                    updateCasting({
+                      rotation: event.target.value as PromoLoopRecipeDraft["casting"]["rotation"],
+                    })
+                  }
+                >
+                  <option value="round_robin">round_robin</option>
+                  <option value="random">random</option>
+                  <option value="weighted">weighted</option>
+                </select>
+              </label>
+            </fieldset>
+
+            <div className="promo-recipe-grid">
+              <RecipeInput
+                label={t.promoLoopDurationTiersLabel}
+                value={csvValue(recipe.durationTiers)}
+                onChange={(value) => update({ durationTiers: csvStrings(value) })}
+              />
+              <label className="space-y-1 text-12 text-fg-muted">
+                <span>{t.promoLoopVariantAxisLabel}</span>
+                <select
+                  className="input w-full"
+                  value={recipe.variantAxis}
+                  onChange={(event) =>
+                    update({ variantAxis: event.target.value as PromoLoopVariantAxis })
+                  }
+                  data-testid="promo-loop-variant-axis"
+                >
+                  <option value="hook">{t.promoAxis_hook}</option>
+                  <option value="style">{t.promoAxis_style}</option>
+                  <option value="cast">{t.promoAxis_cast}</option>
+                  <option value="cta">{t.promoAxis_cta}</option>
+                  <option value="duration">{t.promoAxis_duration}</option>
+                </select>
+              </label>
+              <RecipeInput
+                label={t.promoLoopHookVariantsLabel}
+                value={csvValue(recipe.hookTypeIds)}
+                onChange={(value) => update({ hookTypeIds: csvStrings(value) })}
+              />
+              <RecipeInput
+                label={t.promoLoopCtaVariantsLabel}
+                value={csvValue(recipe.ctaVariantIds)}
+                onChange={(value) => update({ ctaVariantIds: csvStrings(value) })}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-12 text-fg-muted">
+              <span>{t.promoLoopAudioNote}</span>
+              <span>{t.promoLoopOverlayNote}</span>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={recipe.gameplayProof.required}
+                  onChange={(event) =>
+                    update({
+                      gameplayProof: { ...recipe.gameplayProof, required: event.target.checked },
+                    })
+                  }
+                />
+                {t.promoLoopRequireProof}
+              </label>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={recipe.overlay.subtitles}
+                  onChange={(event) =>
+                    update({ overlay: { ...recipe.overlay, subtitles: event.target.checked } })
+                  }
+                />
+                {t.promoOverlaySubtitles}
+              </label>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={recipe.overlay.gameName}
+                  onChange={(event) =>
+                    update({ overlay: { ...recipe.overlay, gameName: event.target.checked } })
+                  }
+                />
+                {t.promoOverlayGameName}
+              </label>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={recipe.overlay.cta}
+                  onChange={(event) =>
+                    update({ overlay: { ...recipe.overlay, cta: event.target.checked } })
+                  }
+                />
+                {t.promoOverlayCta}
+              </label>
+            </div>
           </div>
-        </div>
+        </details>
 
-        <div className="flex flex-wrap items-center gap-3 text-12 text-fg-muted">
-          <span>{t.promoLoopAudioNote}</span>
-          <span>{t.promoLoopOverlayNote}</span>
-          <label className="inline-flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={recipe.gameplayProof.required}
-              onChange={(event) =>
-                update({
-                  gameplayProof: { ...recipe.gameplayProof, required: event.target.checked },
-                })
-              }
-            />
-            {t.promoLoopRequireProof}
-          </label>
-          <label className="inline-flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={recipe.overlay.subtitles}
-              onChange={(event) =>
-                update({ overlay: { ...recipe.overlay, subtitles: event.target.checked } })
-              }
-            />
-            {t.promoOverlaySubtitles}
-          </label>
-          <label className="inline-flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={recipe.overlay.gameName}
-              onChange={(event) =>
-                update({ overlay: { ...recipe.overlay, gameName: event.target.checked } })
-              }
-            />
-            {t.promoOverlayGameName}
-          </label>
-          <label className="inline-flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={recipe.overlay.cta}
-              onChange={(event) =>
-                update({ overlay: { ...recipe.overlay, cta: event.target.checked } })
-              }
-            />
-            {t.promoOverlayCta}
-          </label>
-        </div>
+        {conflict.length > 0 && (
+          <p
+            className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-14 text-status-danger-fg"
+            role="alert"
+            data-testid="promo-loop-variant-conflict"
+          >
+            {interpolateMessage(t.promoLoopVariantConflict, {
+              axes: conflict
+                .map((axis) => (t as Record<string, string>)[`promoAxis_${axis}`] ?? axis)
+                .join("、"),
+            })}
+          </p>
+        )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+        <div className="promo-recipe-actions flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             className="btn-ghost"
@@ -595,14 +596,23 @@ function PromoLoopRecipeEditor({
           >
             {t.promoLoopApplyPreset}
           </button>
-          <div className="flex items-center gap-3">
-            {error && <span className="text-14 text-status-danger-fg">{error}</span>}
+          <div className="flex flex-wrap items-center gap-3">
+            {error && (
+              <span className="text-14 text-status-danger-fg" role="alert">
+                {error}
+              </span>
+            )}
             <button
               type="submit"
               className="btn"
               disabled={!validation.ok || isPending}
               data-testid="promo-loop-submit"
             >
+              {isPending ? (
+                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Play size={15} aria-hidden="true" />
+              )}
               {isPending ? t.promoLoopCreating : t.promoLoopSubmit}
             </button>
           </div>
@@ -625,7 +635,7 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
     const label = summary.phase === "phase1" ? t.promoPhase1Label : t.promoPhase2Label;
     return (
       <div
-        className="space-y-2 rounded-lg border border-line p-3"
+        className="promo-phase-card space-y-2 p-3"
         data-testid={`promo-loop-${summary.phase}`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -666,6 +676,8 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
   };
   return (
     <section
+      id="promo-loop-phases"
+      tabIndex={-1}
       className="space-y-3"
       aria-labelledby="promo-loop-phases-heading"
       data-testid="promo-loop-phases"
@@ -676,12 +688,13 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
         </h2>
         <p className="mt-1 text-12 text-fg-subtle">{t.promoPhasesHint}</p>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="promo-phase-grid">
         {phase(progress.phase1)}
         {phase(progress.phase2)}
       </div>
       <div
-        className="panel flex items-center justify-center gap-2 p-3 text-14"
+        className="panel promo-phase-barrier flex flex-wrap items-center gap-2 p-3 text-14"
+        data-barrier={progress.barrier}
         data-testid="promo-loop-barrier"
       >
         <span className="text-fg-muted">{t.promoBarrierLabel}</span>
@@ -717,6 +730,8 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
   const gateLabel = (gate: string) => tLabels[`promoGate_${gate}`] ?? gate;
   return (
     <section
+      id="promo-loop-reconciliation"
+      tabIndex={-1}
       className="space-y-3"
       aria-labelledby="promo-loop-reconciliation-heading"
       data-testid="promo-loop-reconciliation"
@@ -727,7 +742,7 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
         </h2>
         <p className="mt-1 text-12 text-fg-subtle">{t.promoReconciliationHint}</p>
       </div>
-      <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="promo-reconciliation-counts">
         {[
           ["planned", t.promoReconPlanned, report.planned],
           ["succeeded", t.state_succeeded, report.succeeded],
@@ -766,7 +781,12 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
           <span key={reason}>{interpolateMessage(t.promoReconBlockedBy, { reason, count })}</span>
         ))}
       </div>
-      <div className="panel overflow-x-auto">
+      <div
+        className="panel promo-batch-table-scroll"
+        role={report.items.length ? "region" : undefined}
+        aria-labelledby={report.items.length ? "promo-loop-reconciliation-heading" : undefined}
+        tabIndex={report.items.length ? 0 : undefined}
+      >
         {report.items.length === 0 ? (
           <p className="px-3 py-5 text-14 text-fg-subtle">{t.promoReconEmpty}</p>
         ) : (
@@ -899,6 +919,23 @@ type BatchAction = "stop" | "resume" | "retry-failed";
 /** 页面任务行 = 展示字段 + 本页重试判定需要的字段。 */
 type ProjectPromoTaskRow = PromoTaskRow & PromoBatchTaskRow;
 
+/** 工作区沿用旧锚点；隐藏区域保持挂载，切换不会丢失配方和高级设置的展开状态。 */
+const PROMO_WORKSPACE_TARGETS = {
+  batch: "promo-batch-list",
+  recipe: "promo-loop-recipe",
+  matrix: "promo-batch-stage-matrix",
+  tasks: "promo-project-tasks",
+} as const;
+type PromoWorkspace = keyof typeof PROMO_WORKSPACE_TARGETS;
+const PROMO_WORKSPACES = Object.keys(PROMO_WORKSPACE_TARGETS) as PromoWorkspace[];
+
+function workspaceForAnchor(anchor: string): PromoWorkspace | null {
+  if (anchor.startsWith("promo-loop-phases") || anchor.startsWith("promo-loop-reconciliation")) {
+    return "batch";
+  }
+  return PROMO_WORKSPACES.find((key) => anchor.startsWith(PROMO_WORKSPACE_TARGETS[key])) ?? null;
+}
+
 /**
  * 判断任务是否属于该批次且值得重试。
  *
@@ -960,14 +997,19 @@ async function loadPromoBatchDetail(
 /**
  * 批次控制台页面：持有 `promo-batches`、`promo-batch-detail`、`tasks` 三份 query。
  *
- * `activeBatchId` 只取列表第一条；没有批次时不请求详情（`enabled` 关掉）。页面状态由任务行、加载
- * 标记与错误一起折算，五个状态里只有 ready 渲染正文。四个写操作成功后统一失效批次与任务缓存，
- * 页面不改本地行数据，等轮询或失效后的重新请求回来。
+ * 项目切换时重置本地配方和选择；批次切换只更新详情查询，列表与工作区仍可操作。
  */
 function PromoBatchPage() {
-  const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  return <PromoBatchWorkspace key={projectId} projectId={projectId} />;
+}
+
+function PromoBatchWorkspace({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
+  const [selectedBatchId, setSelectedBatchId] = React.useState<string | null>(null);
+  const [workspace, setWorkspace] = React.useState<PromoWorkspace | null>(null);
+  const [anchorToFocus, setAnchorToFocus] = React.useState<string | null>(null);
   const [recipe, setRecipe] = React.useState<PromoLoopRecipeDraft>(() => ({
     ...DEFAULT_PROMO_LOOP_RECIPE,
     name: t.promoLoopNameDefault,
@@ -975,8 +1017,39 @@ function PromoBatchPage() {
   const batches = useQuery({
     queryKey: ["promo-batches", projectId],
     queryFn: () => loadPromoBatches(projectId),
+    refetchInterval: 2500,
   });
-  const activeBatchId = batches.data?.batches?.[0]?.id ?? null;
+  const batchRows = batches.data?.batches ?? [];
+  const activeBatch = batchRows.find((batch) => batch.id === selectedBatchId) ?? batchRows[0];
+  const activeBatchId = activeBatch?.id ?? null;
+  const activeWorkspace = workspace ?? (activeBatchId === null ? "recipe" : "batch");
+
+  React.useEffect(() => {
+    if (selectedBatchId !== activeBatchId) setSelectedBatchId(activeBatchId);
+  }, [activeBatchId, selectedBatchId]);
+
+  const openWorkspace = (next: PromoWorkspace, focusContent = false) => {
+    const anchor = PROMO_WORKSPACE_TARGETS[next];
+    setWorkspace(next);
+    setAnchorToFocus(focusContent ? anchor : null);
+    if (window.location.hash !== `#${anchor}`) {
+      window.history.pushState(window.history.state, "", `#${anchor}`);
+    }
+  };
+
+  React.useEffect(() => {
+    const followAnchor = () => {
+      const anchor = window.location.hash.slice(1);
+      const next = workspaceForAnchor(anchor);
+      if (next || !anchor) {
+        setWorkspace(next);
+        setAnchorToFocus(next ? anchor : null);
+      }
+    };
+    followAnchor();
+    window.addEventListener("hashchange", followAnchor);
+    return () => window.removeEventListener("hashchange", followAnchor);
+  }, []);
   const batchDetail = useQuery({
     queryKey: ["promo-batch-detail", projectId, activeBatchId],
     queryFn: () => loadPromoBatchDetail(projectId, activeBatchId as string),
@@ -1016,7 +1089,7 @@ function PromoBatchPage() {
   });
   const createBatch = useMutation({
     mutationFn: () =>
-      api(`/api/projects/${projectId}/batches`, {
+      api<{ batchId?: string }>(`/api/projects/${projectId}/batches`, {
         method: "POST",
         json: {
           name: recipe.name,
@@ -1031,18 +1104,22 @@ function PromoBatchPage() {
           },
         },
       }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["promo-batches", projectId] });
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["promo-batches", projectId] });
+      setSelectedBatchId(result.batchId ?? null);
+      openWorkspace("batch", true);
       void queryClient.invalidateQueries({ queryKey: ["promo-batch-detail", projectId] });
       invalidateTasksQuery(queryClient, projectId);
     },
   });
 
   const taskRows = visiblePromoTasks(tasks.data?.tasks ?? []);
-  const batchView = batchDetail.data?.view;
-  // 详情还没到时也渲染对账区（全 0 读数），轮询刷新时不至于整块消失又出现。
+  const currentDetail =
+    batchDetail.data?.view?.batch?.id === activeBatchId ? batchDetail.data : undefined;
+  const batchView = currentDetail?.view;
+  // 旧版本没有对账数据时保留零值占位；首次加载由当前工作区显示等待状态。
   const reconciliation =
-    batchDetail.data?.reconciliation ??
+    currentDetail?.reconciliation ??
     ({
       batchId: activeBatchId ?? "",
       planned: 0,
@@ -1057,14 +1134,64 @@ function PromoBatchPage() {
       phaseProgress: EMPTY_LOOP_PHASE_PROGRESS,
       items: [],
     } satisfies LoopReconciliation);
-  const phaseProgress =
-    batchDetail.data?.reconciliation?.phaseProgress ?? EMPTY_LOOP_PHASE_PROGRESS;
+  const phaseProgress = currentDetail?.reconciliation?.phaseProgress ?? EMPTY_LOOP_PHASE_PROGRESS;
   const state = promoBatchPageState({
-    isLoading:
-      tasks.isLoading || batches.isLoading || (activeBatchId !== null && batchDetail.isLoading),
+    isLoading: tasks.isLoading || batches.isLoading,
     tasks: taskRows,
-    error: tasks.error ?? batchDetail.error,
+    error: tasks.error ?? batches.error,
   });
+
+  React.useEffect(() => {
+    if (
+      !anchorToFocus ||
+      state === "loading" ||
+      workspaceForAnchor(anchorToFocus) !== activeWorkspace
+    )
+      return;
+    const needsDetail =
+      activeWorkspace === "matrix" ||
+      anchorToFocus.startsWith("promo-loop-phases") ||
+      anchorToFocus.startsWith("promo-loop-reconciliation");
+    if (needsDetail && batchDetail.isLoading) return;
+    const target = document.getElementById(anchorToFocus);
+    if (!target || target.closest("[hidden]")) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "nearest" });
+    setAnchorToFocus(null);
+  }, [anchorToFocus, activeWorkspace, state, batchDetail.isLoading]);
+
+  const workspaceLabels: Record<PromoWorkspace, string> = {
+    batch: t.promoBatchListTitle,
+    recipe: t.promoLoopRecipeTitle,
+    matrix: t.promoMatrixTitle,
+    tasks: t.tasks,
+  };
+  const canResume = activeBatch?.state === "stopping" || activeBatch?.state === "stopped";
+  const actionPending = (action: BatchAction) =>
+    batchAction.isPending &&
+    batchAction.variables?.batchId === activeBatchId &&
+    batchAction.variables?.action === action;
+  const detailFeedback = batchDetail.isLoading ? (
+    <LoadingPanel label={t.loading} />
+  ) : batchDetail.error ? (
+    <div className="panel promo-batch-feedback space-y-3 p-4" role="alert">
+      <p className="text-14 text-fg-muted">
+        {promoBatchPageState({ isLoading: false, tasks: [], error: batchDetail.error }) ===
+        "permission_denied"
+          ? t.promoBatchDeniedMessage
+          : t.promoBatchErrorMessage}
+      </p>
+      <button type="button" className="btn-ghost" onClick={() => void batchDetail.refetch()}>
+        {t.retry}
+      </button>
+    </div>
+  ) : null;
+  const createEntry = (
+    <button type="button" className="btn" onClick={() => openWorkspace("recipe", true)}>
+      <Plus size={15} aria-hidden="true" />
+      {t.promoBatchCreateNew}
+    </button>
+  );
 
   if (state === "loading") {
     return (
@@ -1092,7 +1219,7 @@ function PromoBatchPage() {
             className="btn"
             onClick={() => {
               void tasks.refetch();
-              void batchDetail.refetch();
+              void batches.refetch();
             }}
           >
             {t.retry}
@@ -1103,131 +1230,246 @@ function PromoBatchPage() {
   }
 
   return (
-    <React.Fragment>
-      <div className="space-y-6">
-        <PageToolbar
-          title={t.promoBatchPageTitle}
-          bleed
-          actions={
-            <Link
-              href={`/p/${projectId}/script#clip-plan`}
-              className="btn btn-secondary inline-flex items-center gap-1.5"
-              data-testid="promo-batch-create"
-            >
-              <Plus size={15} />
-              {t.promoBatchCreateNew}
-            </Link>
-          }
-        />
+    <div className="promo-batch-workbench">
+      <PageToolbar title={t.promoBatchPageTitle} bleed />
+      <div className="promo-batch-intro">
         <p className="text-14 text-fg-subtle">{t.promoBatchPageHint}</p>
-
-        {state === "empty" && (
-          <div
-            className="panel border border-accent/30 p-4 text-14 text-fg-muted"
-            data-testid="promo-batch-empty"
+        <div className="promo-batch-actions">
+          <Link
+            href={`/p/${projectId}/script#clip-plan`}
+            className="btn-ghost"
+            data-testid="promo-batch-create"
           >
-            <strong className="text-fg">{t.promoBatchEmptyTitle}</strong> {t.promoBatchEmptyNext}
+            {t.promoPlanningEyebrowClipPlan}
+          </Link>
+          {activeWorkspace !== "recipe" && createEntry}
+        </div>
+      </div>
+
+      <div className="promo-batch-jump-list" role="tablist" aria-label={t.promoBatchPageTitle}>
+        {PROMO_WORKSPACES.map((key, index) => (
+          <a
+            key={key}
+            id={`promo-tab-${key}`}
+            className="btn-ghost promo-batch-tab"
+            role="tab"
+            href={`#${PROMO_WORKSPACE_TARGETS[key]}`}
+            aria-selected={activeWorkspace === key}
+            aria-controls={`promo-workspace-${key}`}
+            tabIndex={activeWorkspace === key ? 0 : -1}
+            onClick={(event) => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              openWorkspace(key);
+            }}
+            onKeyDown={(event) => {
+              let nextIndex = index;
+              if (event.key === "ArrowRight") nextIndex = (index + 1) % PROMO_WORKSPACES.length;
+              else if (event.key === "ArrowLeft") {
+                nextIndex = (index + PROMO_WORKSPACES.length - 1) % PROMO_WORKSPACES.length;
+              } else if (event.key === "Home") nextIndex = 0;
+              else if (event.key === "End") nextIndex = PROMO_WORKSPACES.length - 1;
+              else if (event.key !== " ") return;
+              event.preventDefault();
+              const next = PROMO_WORKSPACES[nextIndex] ?? key;
+              openWorkspace(next);
+              document.getElementById(`promo-tab-${next}`)?.focus();
+            }}
+          >
+            {workspaceLabels[key]}
+          </a>
+        ))}
+      </div>
+
+      {activeBatch && (
+        <div className="panel promo-batch-selection" data-testid="promo-batch-selection">
+          <label className="promo-batch-picker text-12 text-fg-muted">
+            <span>
+              {t.selectedChoice} · {t.promoBatchListTitle}
+            </span>
+            <select
+              className="input w-full"
+              value={activeBatch.id}
+              onChange={(event) => setSelectedBatchId(event.target.value)}
+              data-testid="promo-batch-select"
+            >
+              {batchRows.map((batch) => (
+                <option key={batch.id} value={batch.id}>
+                  {batch.name ? `${batch.name} · ${batch.id}` : batch.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <StateChip state={activeBatch.state} />
+          <fieldset className="promo-batch-actions" aria-label={activeBatch.name || activeBatch.id}>
+            {(activeBatch.state === "completed_with_failures" ||
+              taskRows.some((task) => isRetryablePromoTaskForBatch(task, activeBatch.id))) && (
+              <button
+                type="button"
+                className={canResume ? "btn-ghost" : "btn"}
+                disabled={batchAction.isPending}
+                onClick={() =>
+                  batchAction.mutate({ batchId: activeBatch.id, action: "retry-failed" })
+                }
+                data-testid={`promo-batch-retry-failed-${activeBatch.id}`}
+              >
+                {actionPending("retry-failed") ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <RotateCcw size={14} aria-hidden="true" />
+                )}
+                {t.promoBatchRetryFailed}
+              </button>
+            )}
+            {(activeBatch.state === "pending" || activeBatch.state === "running") && (
+              <button
+                type="button"
+                className="btn-ghost promo-batch-stop text-status-danger-fg"
+                disabled={batchAction.isPending}
+                onClick={() => batchAction.mutate({ batchId: activeBatch.id, action: "stop" })}
+              >
+                {actionPending("stop") ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Square size={14} aria-hidden="true" />
+                )}
+                {t.stop}
+              </button>
+            )}
+            {canResume && (
+              <button
+                type="button"
+                className="btn"
+                disabled={batchAction.isPending}
+                onClick={() => batchAction.mutate({ batchId: activeBatch.id, action: "resume" })}
+              >
+                {actionPending("resume") ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play size={14} aria-hidden="true" />
+                )}
+                {t.promoBatchResume}
+              </button>
+            )}
+          </fieldset>
+          {batchAction.error && batchAction.variables?.batchId === activeBatch.id && (
+            <p className="promo-batch-action-error text-14 text-status-danger-fg" role="alert">
+              {batchAction.error.message}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div
+        id="promo-workspace-recipe"
+        role="tabpanel"
+        aria-labelledby="promo-tab-recipe"
+        hidden={activeWorkspace !== "recipe"}
+        className="promo-batch-config"
+      >
+        {activeBatchId === null && (
+          <div className="panel promo-batch-empty-guide" data-testid="promo-batch-empty">
+            <p className="text-14 font-medium text-fg">{t.promoBatchEmptyTitle}</p>
+            <p className="mt-1 text-14 text-fg-muted">{t.promoBatchEmptyNext}</p>
           </div>
         )}
-
         <PromoLoopRecipeEditor
           recipe={recipe}
           onChange={setRecipe}
-          onSubmit={() => createBatch.mutate()}
+          onSubmit={() => {
+            if (validatePromoLoopRecipe(recipe).ok && !createBatch.isPending) createBatch.mutate();
+          }}
           isPending={createBatch.isPending}
           error={createBatch.error instanceof Error ? createBatch.error.message : null}
         />
-
-        <PromoLoopPhases progress={phaseProgress} />
-
-        <PromoLoopReconciliation report={reconciliation} />
-
-        <section className="space-y-3" aria-labelledby="promo-batch-list-heading">
-          <div className="flex items-center justify-between gap-3">
+      </div>
+      <div
+        id="promo-workspace-batch"
+        role="tabpanel"
+        aria-labelledby="promo-tab-batch"
+        hidden={activeWorkspace !== "batch"}
+        className="promo-batch-activity"
+      >
+        <section
+          id="promo-batch-list"
+          tabIndex={-1}
+          className="space-y-3"
+          aria-labelledby="promo-batch-list-heading"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h2 id="promo-batch-list-heading" className="text-18 font-medium text-fg-heading">
               {t.promoBatchListTitle}
             </h2>
             <span className="text-12 text-fg-subtle tabular-nums">
               {interpolateMessage(t.promoBatchCount, {
-                count: batches.data?.batches?.length ?? 0,
+                count: batchRows.length,
               })}
             </span>
           </div>
           <div className="panel" data-testid="promo-batch-list">
-            {(batches.data?.batches ?? []).length > 0 ? (
-              <ul className="divide-y divide-line">
-                {batches.data?.batches?.map((batch) => {
-                  // 已完成但带失败的批次直接给整批重试入口；运行中的批次还要看有没有单条可重试的任务。
-                  const hasRetryableFailure =
-                    batch.state === "completed_with_failures" ||
-                    taskRows.some((task) => isRetryablePromoTaskForBatch(task, batch.id));
-                  // 停与续按批次状态互斥，同一行不会同时出现两个按钮。
-                  const canStop = batch.state === "pending" || batch.state === "running";
-                  const canResume = batch.state === "stopping" || batch.state === "stopped";
-                  return (
-                    <li
-                      key={batch.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2.5"
+            {batchRows.length > 0 ? (
+              <ul className="promo-batch-list">
+                {batchRows.map((batch) => (
+                  <li key={batch.id}>
+                    <button
+                      type="button"
+                      className="promo-batch-list-row"
+                      aria-pressed={activeBatchId === batch.id}
+                      onClick={() => setSelectedBatchId(batch.id)}
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-14 text-fg">{batch.name ?? batch.id}</p>
-                        <p className="text-12 text-fg-subtle">{batch.id}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <StateChip state={batch.state} />
-                        {hasRetryableFailure && (
-                          <button
-                            type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
-                            disabled={batchAction.isPending}
-                            onClick={() =>
-                              batchAction.mutate({ batchId: batch.id, action: "retry-failed" })
-                            }
-                            data-testid={`promo-batch-retry-failed-${batch.id}`}
-                          >
-                            <RotateCcw size={11} />
-                            {t.promoBatchRetryFailed}
-                          </button>
-                        )}
-                        {canStop && (
-                          <button
-                            type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
-                            disabled={batchAction.isPending}
-                            onClick={() =>
-                              batchAction.mutate({ batchId: batch.id, action: "stop" })
-                            }
-                          >
-                            <Square size={11} />
-                            {t.stop}
-                          </button>
-                        )}
-                        {canResume && (
-                          <button
-                            type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
-                            disabled={batchAction.isPending}
-                            onClick={() =>
-                              batchAction.mutate({ batchId: batch.id, action: "resume" })
-                            }
-                          >
-                            <RotateCcw size={11} />
-                            {t.promoBatchResume}
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
+                      <span className="min-w-0">
+                        <span className="promo-batch-row-name text-14 font-medium text-fg">
+                          {activeBatchId === batch.id && <Check size={14} aria-hidden="true" />}
+                          {batch.name || batch.id}
+                        </span>
+                        <span className="block text-12 text-fg-subtle">{batch.id}</span>
+                      </span>
+                      <StateChip state={batch.state} />
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : (
-              <div className="px-3 py-5 text-14 text-fg-subtle">{t.promoBatchListEmpty}</div>
+              <div className="space-y-3 px-3 py-5 text-14 text-fg-subtle">
+                <p>{t.promoBatchListEmpty}</p>
+                {createEntry}
+              </div>
             )}
           </div>
         </section>
+        {activeBatchId !== null &&
+          (detailFeedback ?? (
+            <div className="promo-batch-summary">
+              <PromoLoopPhases progress={phaseProgress} />
+              <PromoLoopReconciliation report={reconciliation} />
+            </div>
+          ))}
+      </div>
 
-        <PromoBatchMatrix clips={batchView?.clips ?? []} retry={retry} />
+      <div
+        id="promo-workspace-matrix"
+        role="tabpanel"
+        aria-labelledby="promo-tab-matrix"
+        hidden={activeWorkspace !== "matrix"}
+      >
+        {activeBatchId !== null ? (
+          <div className="promo-batch-detail">
+            {detailFeedback ?? <PromoBatchMatrix clips={batchView?.clips ?? []} retry={retry} />}
+          </div>
+        ) : (
+          <section id="promo-batch-stage-matrix" tabIndex={-1} className="panel space-y-3 p-4">
+            <p className="text-14 text-fg-subtle">{t.promoMatrixEmpty}</p>
+            {createEntry}
+          </section>
+        )}
+      </div>
 
+      <div
+        id="promo-workspace-tasks"
+        role="tabpanel"
+        aria-labelledby="promo-tab-tasks"
+        hidden={activeWorkspace !== "tasks"}
+      >
         <PromoProjectTasks
           tasks={taskRows}
           empty={state === "empty"}
@@ -1235,8 +1477,9 @@ function PromoBatchPage() {
           cancel={cancel}
           title={t.tasks}
         />
+        {state === "empty" && <div className="mt-3">{createEntry}</div>}
       </div>
-    </React.Fragment>
+    </div>
   );
 }
 
@@ -1253,7 +1496,7 @@ export default Object.assign(PromoBatchPage, {
 });
 
 /**
- * 镜头 × 阶段矩阵：列取第一条片段的 `stages` 键序，由服务端决定顺序，前端不排序也不裁剪。
+ * 镜头 × 阶段矩阵：沿服务端键序合并各行阶段，旧行缺失的阶段显示占位，不隐藏其他行的新增阶段。
  *
  * 单元格的重试条件与 `isRetryablePromoTaskForBatch` 同一套，只是字段来自单元格本身；重试按钮只给
  * 正在重试的那一格显示转圈（比较 `retry.variables`）。
@@ -1267,10 +1510,17 @@ function PromoBatchMatrix({
 }) {
   const { t } = useI18n();
   const tLabels = t as Record<string, string>;
-  const stages = (clips[0] ? Object.keys(clips[0].stages) : []) as PromoBatchStage[];
+  const stages = [
+    ...new Set(clips.flatMap((clip) => Object.keys(clip.stages ?? {}))),
+  ] as PromoBatchStage[];
   return (
-    <section className="space-y-3" aria-labelledby="promo-batch-matrix-heading">
-      <div className="flex items-center justify-between gap-3">
+    <section
+      id="promo-batch-stage-matrix"
+      tabIndex={-1}
+      className="space-y-3"
+      aria-labelledby="promo-batch-matrix-heading"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div>
           <h2 id="promo-batch-matrix-heading" className="text-18 font-medium text-fg-heading">
             {t.promoMatrixTitle}
@@ -1281,7 +1531,13 @@ function PromoBatchMatrix({
           {interpolateMessage(t.promoMatrixClipCount, { count: clips.length })}
         </span>
       </div>
-      <div className="panel overflow-x-auto" data-testid="promo-batch-matrix">
+      <div
+        className="panel promo-batch-table-scroll"
+        role={clips.length ? "region" : undefined}
+        aria-labelledby={clips.length ? "promo-batch-matrix-heading" : undefined}
+        tabIndex={clips.length ? 0 : undefined}
+        data-testid="promo-batch-matrix"
+      >
         {clips.length === 0 ? (
           <div className="px-3 py-5 text-14 text-fg-subtle">{t.promoMatrixEmpty}</div>
         ) : (
@@ -1301,7 +1557,18 @@ function PromoBatchMatrix({
                 <tr key={row.clipId} data-testid={`promo-batch-clip-${row.clipId}`}>
                   <th className="px-3 py-2 font-mono font-medium text-fg">{row.clipId}</th>
                   {stages.map((stage) => {
-                    const cell = row.stages[stage];
+                    const cell = row.stages?.[stage];
+                    if (!cell) {
+                      return (
+                        <td
+                          key={stage}
+                          className="px-3 py-2"
+                          data-testid={`promo-batch-cell-${row.clipId}-${stage}`}
+                        >
+                          —
+                        </td>
+                      );
+                    }
                     const retryable = Boolean(
                       cell.taskId &&
                         cell.state === "failed" &&
@@ -1359,9 +1626,9 @@ function PromoBatchStatePanel({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="promo-batch-workbench">
       <PageToolbar title={title} bleed />
-      <div className="panel space-y-3 p-5" data-testid="promo-batch-state">
+      <div className="panel promo-batch-feedback space-y-3 p-5" data-testid="promo-batch-state">
         <p className="text-14 text-fg-muted">{message}</p>
         {action}
       </div>
@@ -1391,11 +1658,13 @@ function PromoProjectTasks({
   const { t } = useI18n();
   return (
     <section
+      id="promo-project-tasks"
+      tabIndex={-1}
       className="space-y-3"
       aria-labelledby="promo-project-tasks-heading"
       data-testid="promo-project-tasks"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div>
           <h2 id="promo-project-tasks-heading" className="text-18 font-medium text-fg-heading">
             {title}
@@ -1406,14 +1675,19 @@ function PromoProjectTasks({
           {interpolateMessage(t.promoProjectTasksCount, { count: tasks.length })}
         </span>
       </div>
-      <div className="panel overflow-x-auto">
+      <div
+        className="panel promo-batch-table-scroll"
+        role={tasks.length ? "region" : undefined}
+        aria-labelledby={tasks.length ? "promo-project-tasks-heading" : undefined}
+        tabIndex={tasks.length ? 0 : undefined}
+      >
         {empty ? (
           <div className="space-y-2 px-3 py-6 text-center text-14 text-fg-subtle">
             <p>{t.promoProjectTasksEmptyTitle}</p>
             <p>{t.promoProjectTasksEmptyNext}</p>
           </div>
         ) : (
-          <table className="w-full min-w-[760px] text-left text-12">
+          <table className="promo-project-task-table w-full text-left text-12">
             <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">{t.taskType}</th>
@@ -1426,24 +1700,26 @@ function PromoProjectTasks({
             <tbody className="divide-y divide-line">
               {tasks.map((task) => (
                 <tr key={task.id} data-task-id={task.id}>
-                  <td className="px-3 py-2 font-mono text-fg-muted">
+                  <td className="px-3 py-2 font-mono text-fg-muted" data-label={t.taskType}>
                     {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                   </td>
-                  <td className="px-3 py-2 text-fg">
+                  <td className="px-3 py-2 text-fg" data-label={t.promoProjectColTask}>
                     {taskDescription(t, task)}
                     {task.failureReason && (
                       <span className="block text-status-danger-fg">{task.failureReason}</span>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-fg-muted">{task.model ?? "—"}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 text-fg-muted" data-label={t.taskModel}>
+                    {task.model ?? "—"}
+                  </td>
+                  <td className="px-3 py-2" data-label={t.taskState}>
                     <StateChip state={task.state} error={task.failureReason} />
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="promo-task-actions px-3 py-2 text-right">
                     {isTaskUnfinished(task) && (
                       <button
                         type="button"
-                        className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5"
+                        className="btn-ghost promo-batch-stop text-status-danger-fg inline-flex items-center gap-1 px-2 py-0.5"
                         disabled={cancel.isPending}
                         onClick={() => cancel.mutate(task.id)}
                       >
@@ -1472,6 +1748,11 @@ function PromoProjectTasks({
           </table>
         )}
       </div>
+      {(retry.error || cancel.error) && (
+        <p className="text-14 text-status-danger-fg" role="alert">
+          {(retry.error || cancel.error)?.message}
+        </p>
+      )}
     </section>
   );
 }

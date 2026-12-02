@@ -39,7 +39,8 @@ describe("cross-project asset import UI", () => {
   it("uses only the existing assets import endpoint and does not copy media in the UI", () => {
     expect(importer).toContain("/api/projects/${projectId}/assets/import");
     expect(importer).toContain("sourceAssetId: assetId");
-    expect(importer).not.toContain("fetch(");
+    // `query.refetch()` reuses the existing query; only forbid raw fetch calls.
+    expect(importer).not.toMatch(/\bfetch\s*\(/);
     expect(importer).not.toContain("FileSystem");
     expect(importer).not.toContain("copyFile");
   });

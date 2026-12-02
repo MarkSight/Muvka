@@ -1,32 +1,7 @@
-/**
- * T-E01-F01-001 先锁首页规范与中央 geometry；T-E05-F03-023 按落地现状收口。
- *
- * 首页 DOM 契约对账测试：把已落地的首页结构与几何契约钉住。
- *
- * 设计文档：docs/designs/2026-09-13-首页规范与owner回归.md
- *
- * 用途：
- *   D-001…D-016 已全部实施（T001–T022 的 owner 测试 + T-E05-F02-022 的四档浏览器
- *   矩阵），本文件因此**不再是失败基线**：每条断言都描述已落地的契约，红灯代表
- *   回归而不是「待实施」。历史遗留的 `[KNOWN-FAILURE]` / `will FAIL until D-003`
- *   标题与落地现状脱节，已按实测行为改写（F-020 收口，2026-09-22）。
- *
- * D-001：中央 composer 在固定 1440px 桌面画布上的位置冻结（golden 见下方 `COMPOSER_GOLDEN`）。
- * D-002：Codex 式左栏：brand → new session → search → history → status → account。
- * D-003：桌面端右上角不放全局控件（设置/用户/状态）。
- * D-012：当前功能必须保持。
- * D-015：验收与视觉比较（历史上用失败基线锁已知分歧，现按落地现状改写为正向契约）。
- *
- * 为什么读源码而不量运行时外框：jsdom 没有 layout 引擎，`renderToStaticMarkup` 之后
- * 拿不到真实几何，所以本文件用 `readFileSync` 读 `creationHome.css`，把 golden 数值与
- * CSS 声明的 rail 轨道宽度、`.creation-workspace-empty-main` 的宽度上限和水平内边距
- * 对账；任一几何 owner 被改动都会在这里红，不需要浏览器。
- *
- * 各浏览器窗口宽度都使用同一个桌面画布 composer bbox；窄窗口只改变可见区域，不重排内容。
- */
+/** 静态首页结构涵盖四个屏幕档位；实际几何和交互由首页浏览器测试核验。 */
 
-import { readFileSync } from "node:fs";
 import { CreationHomeShell } from "@/components/home/CreationHomeShell";
+import { StudioMotionProvider } from "@/components/shell/StudioMotion";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type React from "react";
@@ -73,7 +48,9 @@ function renderShell(tier: Tier = "desktop"): string {
   return renderToStaticMarkup(
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <CreationHomeShell initialTier={tier} />
+        <StudioMotionProvider>
+          <CreationHomeShell initialTier={tier} />
+        </StudioMotionProvider>
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -84,85 +61,8 @@ function topbarMarkup(html: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// D-001 golden bbox：固定桌面画布的 composer 几何，真实浏览器数据见
-// `homeCreation.e2e.test.tsx` 的 `COMPOSER_GOLDEN`。
-//
-// 本文件跑在 jsdom（`renderToStaticMarkup`，无 layout），锁的是
-// `creationHome.css` 固定画布、248px rail、`.creation-workspace-empty-main` 的
-// 1040px 上限与 16px 水平内边距之间的推导契约。
-// ---------------------------------------------------------------------------
-
-type ComposerBox = { x: number; y: number; width: number; height: number };
-
-/** D-001 golden：`.creation-empty-composer-card` 外框（px，视口左上角为原点）。 */
-const COMPOSER_GOLDEN: Record<Tier, ComposerBox> = {
-  desktop: { x: 340, y: 320, width: 1008, height: 256 },
-  laptop: { x: 340, y: 320, width: 1008, height: 256 },
-  tablet: { x: 340, y: 320, width: 1008, height: 256 },
-  mobile: { x: 340, y: 320, width: 1008, height: 256 },
-};
-
-/** D-001 容差（px）：任意视口都按桌面画布几何验收。 */
-const COMPOSER_TOLERANCE: Record<Tier, number> = {
-  desktop: 2,
-  laptop: 2,
-  tablet: 2,
-  mobile: 2,
-};
-
-/** 不同浏览器窗口宽度共享同一 1440px 桌面画布与 248px 常驻侧栏。 */
-const COMPOSER_VIEWPORT: Record<Tier, { width: number; rail: number }> = {
-  desktop: { width: 1440, rail: 248 },
-  laptop: { width: 1440, rail: 248 },
-  tablet: { width: 1440, rail: 248 },
-  mobile: { width: 1440, rail: 248 },
-};
-
-const cssSource = readFileSync(
-  new URL("../components/home/creationHome.css", import.meta.url),
-  "utf8",
-);
-
-/** 读取固定桌面画布的左侧轨道宽度。 */
-function cssShellRailTrack(): number {
-  const block = cssSource.match(/\.creation-shell\s*\{([^}]*)\}/s)?.[1] ?? "";
-  const rail = block.match(/grid-template-columns:\s*(\d+(?:\.\d+)?)px minmax\(/)?.[1];
-  expect(rail, "creationHome.css 缺少固定桌面侧栏轨道").toBeDefined();
-  return Number(rail);
-}
-
-/** `.creation-workspace-empty-main` 的宽度上限与水平内边距（golden 的两个 CSS owner）。 */
-function emptyMainMetrics(): { maxWidth: number; gutter: number } {
-  const block = cssSource.match(/\.creation-workspace-empty-main\s*\{([^}]*)\}/s)?.[1] ?? "";
-  const maxWidth = block.match(/max-width:\s*(\d+(?:\.\d+)?)px/)?.[1];
-  const shorthand = block.match(/padding:\s*([^;]+);/)?.[1]?.trim() ?? "";
-  // `padding: clamp(40px, 12vh, 120px) 16px 48px` → 先抹掉带空格的函数实参
-  // （clamp/calc/var），再按空白切分；`<top> <horizontal> <bottom>` 的第 2 个是水平值。
-  const tokens = shorthand
-    .replace(/[a-z-]+\([^)]*\)/gi, "fn")
-    .split(/\s+/)
-    .filter(Boolean);
-  const horizontal = tokens.length >= 3 ? tokens[1] : tokens[0];
-  const gutter = horizontal?.match(/(\d+(?:\.\d+)?)px/)?.[1];
-  expect(maxWidth, "creationHome.css 缺少 .creation-workspace-empty-main max-width").toBeDefined();
-  expect(gutter, "creationHome.css 缺少 .creation-workspace-empty-main 水平内边距").toBeDefined();
-  return { maxWidth: Number(maxWidth), gutter: Number(gutter) };
-}
-
-/** 由 CSS 几何 owner 推导 golden 的 x/width（高度是内容驱动，不在此推导）。 */
-function deriveComposerFrame(tier: Tier): { x: number; width: number } {
-  const { width: viewport, rail } = COMPOSER_VIEWPORT[tier];
-  const { maxWidth, gutter } = emptyMainMetrics();
-  const center = viewport - rail;
-  const main = Math.min(maxWidth, center);
-  return { x: rail + (center - main) / 2 + gutter, width: main - gutter * 2 };
-}
-
-// ---------------------------------------------------------------------------
-// D-001 / D-012: Central composer geometry — golden bbox 已落地，不再是占位。
-// ---------------------------------------------------------------------------
-
-describe("D-001 / D-012 — frozen central composer & current-function checklist", () => {
+// DOM semantics by tier. The browser suite verifies the rendered geometry.
+describe("D-001 / D-012 — responsive composer and existing actions", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
     // 2026-09-25：输入卡重设计——composer 坐进 Hero 玻璃卡（旧 frame 类已移除），也没有快捷动作。
@@ -171,47 +71,21 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
     expect(html).not.toContain("creation-composer-action");
   });
 
-  it("keeps a 2px geometry tolerance at every viewport width", () => {
-    expect(COMPOSER_TOLERANCE).toEqual({ desktop: 2, laptop: 2, tablet: 2, mobile: 2 });
-  });
-
-  it("keeps the CSS rail tracks equal to the browser-matrix rail widths", () => {
-    for (const tier of ["desktop", "laptop", "tablet"] as const) {
-      expect
-        .soft(cssShellRailTrack(), `D-001 ${tier}: creationHome.css rail 轨道`)
-        .toBe(COMPOSER_VIEWPORT[tier].rail);
-    }
-    // 窄窗口同样保留 248px 左栏，不切换为抽屉。
-    expect(COMPOSER_VIEWPORT.mobile.rail).toBe(248);
-  });
-
-  it("derives the golden composer x/width from the CSS geometry owners", () => {
-    // creationHome.css：empty-main = min(1040, centre)，水平内边距 16px；
-    // x = rail + (centre - empty-main)/2 + gutter，width = empty-main − 2·gutter。
-    for (const tier of TIER_ORDER) {
-      const derived = deriveComposerFrame(tier);
-      const golden = COMPOSER_GOLDEN[tier];
-      const tolerance = COMPOSER_TOLERANCE[tier];
-      expect
-        .soft(
-          Math.abs(derived.x - golden.x),
-          `D-001 ${tier}.x: CSS 推导 ${derived.x} vs golden ${golden.x} (tol ${tolerance}px)`,
-        )
-        .toBeLessThanOrEqual(tolerance);
-      expect
-        .soft(
-          Math.abs(derived.width - golden.width),
-          `D-001 ${tier}.width: CSS 推导 ${derived.width} vs golden ${golden.width} (tol ${tolerance}px)`,
-        )
-        .toBeLessThanOrEqual(tolerance);
-    }
-  });
-
-  it("keeps identical composer geometry at every viewport width", () => {
-    for (const tier of TIER_ORDER) {
-      expect(COMPOSER_GOLDEN[tier]).toEqual(COMPOSER_GOLDEN.desktop);
-    }
-  });
+  it.each(TIER_ORDER)(
+    "keeps a usable workspace and the correct navigation control at %s",
+    (tier) => {
+      const html = renderShell(tier);
+      expect(html).toContain('class="generation-composer"');
+      const backdrop = html.match(/<div class="studio-atmosphere"[^>]*>[\s\S]*?<\/video>/)?.[0];
+      expect(backdrop).toContain('poster="/studio/amber-film.webp?v=orbit"');
+      expect(html.slice(html.indexOf('<div class="creation-shell"'))).not.toContain(
+        "studio-film-frame",
+      );
+      expect(topbarMarkup(html).includes('aria-label="Open session history"')).toBe(
+        tier === "mobile",
+      );
+    },
+  );
 
   it("renders the hero title", () => {
     const html = renderShell();

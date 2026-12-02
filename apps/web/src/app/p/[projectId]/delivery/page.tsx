@@ -1,19 +1,10 @@
 "use client";
 
 /**
- * 交付页的 owner：上半是成片矩阵（每个剧集横竖两画幅各一格），下边是只读的质量生命周期墙
- * （时间线、质量门、画幅档案、变体组）。
- *
- * 数据通道：整个页面只有一个查询，queryFn 先拉 `tracks`，再按 `scriptEpisodeId` 去重后并发拉
- * 每个剧集的详情（剧集数越多请求越多）；质量数据搭同一次响应回来。写操作只有选中候选
- * （采用走 POST `tracks/<trackId>/candidates/<id>/select`，放弃走 PATCH `tracks/<trackId>` 置空），成功后整表重取；编辑项目导出直接 `fetch`（422 是正常结果，见
- * `DeliveryTimelinePanel`）。质量墙是只读适配层，时间线与变体的生命周期变更仍在各自的服务端
- * owner，不在客户端重建。
- * 状态集合：loading、permission_denied（401/403 走单独的文案，不给重试）、error（可重试）、
- * empty（没有任何已落盘的候选视频，只显示一个引导去 Production 的空态，质量墙收起）、筛选后为空、候选选择失败（顶部提示条）。
- * 响应式：筛选栏 `sm` 两列、`xl` 五列；剧集内两画幅 `md` 起并排；质量面板 `xl` 起两列；变体表
- * 横向滚动并保底 620px 宽。断点都用 Tailwind 默认值（sm 640 / md 768 / xl 1280）。
- * 动画：本页没有动画，也没有常驻动画。
+ * 交付工作台聚焦当前影片／分集，质检证据与结果同区；合集及剪辑工程通过深链进入独立的二级工作区。
+ * 页级查询先拉 `tracks`（附质量数据），再按 `scriptEpisodeId` 去重读取剧集详情。装配和合集仍由各自
+ * 组件持有。编辑工程导出直接 `fetch`（422 是正常结果），质检证据只读。
+ * 无落盘视频时引导去制作；如已有画幅档案则仍展示档案，不展示结果区。变体表只在自身区域横滚。
  * 不变量：被 `src/lib/i18n/dictionaries.test.ts`（剥注释后检查字符串字面量里不得有中文文案）与
  * `src/lib/server/promoLiteralBoundaries.test.ts`（不得用中文字面量做相等比较）按源码文本扫描。
  */
@@ -23,7 +14,6 @@ import { AssembleAllBar } from "@/components/delivery/AssembleAllBar";
 import { AssemblyCell } from "@/components/delivery/AssemblyCell";
 import { SeriesCompilationPanel } from "@/components/delivery/SeriesCompilationPanel";
 import { PageToolbar } from "@/components/shell/PageToolbar";
-import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { diagnosticGateStatusText, diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -31,10 +21,10 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { resolveTrackTake } from "@/lib/server/trackArchiveSelection";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Download, Loader2 } from "lucide-react";
 import { useParams } from "next/navigation";
-import React, { type ReactNode, useMemo, useState } from "react";
-
-/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
+import React, { type ReactNode, useEffect, useRef, useState } from "react";
+import "./deliveryWorkbench.css";
 
 /** 交付只支持横竖两种画幅；其它比例（如 1:1、4:3）的 track 不进矩阵。 */
 const DELIVERY_ASPECTS = ["16:9", "9:16"] as const;
@@ -127,6 +117,7 @@ interface DeliveryTimelineView {
   staleReason?: string | null;
   taskId?: string | null;
   errorCode?: string | null;
+  outputCandidateId?: string | null;
   items?: Array<{ id: string; order: number; scriptEpisodeId: string; videoTrackId: string }>;
 }
 
@@ -207,14 +198,26 @@ interface DeliveryFilters {
   duration: string;
 }
 
-/**
- * 交付页：一个查询驱动矩阵与质量墙，筛选与候选选择是本地状态。
- *
- * 矩阵的完整性判定只看两个必需画幅是否都有选中候选；没有任何已落盘候选视频时整页只剩空态，质量墙随之收起。
- */
+const DELIVERY_ANCHORS = [
+  "delivery-films",
+  "delivery-quality",
+  "delivery-compilation",
+  "delivery-exports",
+] as const;
+type DeliveryAnchor = (typeof DELIVERY_ANCHORS)[number];
+
+function deliveryAnchor(hash: string): DeliveryAnchor | null {
+  const id = hash.slice(1);
+  return DELIVERY_ANCHORS.find((anchor) => anchor === id) ?? null;
+}
+
 export default function DeliveryPage() {
-  const { t, locale } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  return <DeliveryWorkbench key={projectId} projectId={projectId} />;
+}
+
+function DeliveryWorkbench({ projectId }: { projectId: string }) {
+  const { t, locale } = useI18n();
   const tracks = useQuery({
     queryKey: ["delivery-tracks", projectId],
     queryFn: () => loadDeliveryData(projectId),
@@ -227,6 +230,33 @@ export default function DeliveryPage() {
   });
   // 草稿装配开关是页面级状态：影响全部格子的预检与装配请求，草稿成片永不进合集与导出。
   const [draft, setDraft] = useState(false);
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState("");
+  const [navigation, setNavigation] = useState<{ anchor: DeliveryAnchor | null }>({ anchor: null });
+  const workbench = useRef<HTMLDivElement>(null);
+  const data = normalizeDeliveryData(tracks.data);
+  const hasWorkbench =
+    !tracks.isLoading &&
+    !tracks.error &&
+    (data.candidates.some((candidate) => candidate.filePath) ||
+      Boolean(data.deliveryQuality?.timelines?.length));
+
+  useEffect(() => {
+    const followHash = () => setNavigation({ anchor: deliveryAnchor(window.location.hash) });
+    followHash();
+    window.addEventListener("hashchange", followHash);
+    return () => window.removeEventListener("hashchange", followHash);
+  }, []);
+
+  useEffect(() => {
+    if (!hasWorkbench) return;
+    for (const video of workbench.current?.querySelectorAll("[hidden] video") ?? []) {
+      if (video instanceof HTMLVideoElement && !video.paused) video.pause();
+    }
+    if (!navigation.anchor) return;
+    const target = workbench.current?.querySelector<HTMLElement>(`#${navigation.anchor}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest" });
+  }, [hasWorkbench, navigation]);
 
   if (tracks.isLoading) {
     return (
@@ -255,117 +285,193 @@ export default function DeliveryPage() {
     );
   }
 
-  const data = normalizeDeliveryData(tracks.data);
-  // 空页判定看有没有任何已落盘的候选视频：没有视频时矩阵与质量墙都无内容可看，
-  // 只给一个说明下一步（先去 Production 生成视频）的空态，不再摆出一排空区块
-  if (!data.candidates.some((candidate) => candidate.filePath)) {
+  if (!hasWorkbench) {
     const profiles = data.deliveryQuality?.profiles ?? [];
-    // 交付档案是配置而不是结果：旧项目没有视频时也要能看到并确认，所以只收起结果区块，
-    // 空态降为顶部一条引导（不带整页说明正文，避免把档案卡挤出首屏）
-    if (profiles.length > 0) {
-      return (
-        <div className="space-y-4">
-          <PageToolbar title={t.delivery} bleed />
-          <div
-            className="panel flex flex-wrap items-center justify-between gap-3 p-4"
+    return (
+      <div className="delivery-workbench">
+        <PageToolbar title={t.delivery} bleed />
+        <div className="delivery-empty-layout" data-has-profiles={profiles.length > 0}>
+          <section
+            className="panel delivery-empty-guide"
+            aria-labelledby="delivery-empty-heading"
             data-testid="delivery-empty-guide"
           >
-            <h2 className="text-14 font-medium text-fg">{t.deliveryEmptyTitle}</h2>
+            <div className="space-y-2">
+              <h2 id="delivery-empty-heading" className="text-18 font-medium text-fg-heading">
+                {t.deliveryEmptyTitle}
+              </h2>
+              <p className="text-14 text-fg-subtle">{t.deliveryEmptyMessage}</p>
+            </div>
             <a className="btn" href={`/p/${projectId}/production`}>
               {t.deliveryEmptyCta}
             </a>
-          </div>
-          <DeliveryProfilePanel profiles={profiles} />
+          </section>
+          {profiles.length > 0 && <DeliveryProfilePanel profiles={profiles} />}
         </div>
-      );
-    }
-    return (
-      <div className="space-y-4">
-        <PageToolbar title={t.delivery} bleed />
-        <EmptyState
-          spec={{
-            variant: "action",
-            iconKey: "action",
-            titleKey: "deliveryEmptyTitle",
-            bodyKey: "deliveryEmptyMessage",
-            primaryCta: {
-              labelKey: "deliveryEmptyCta",
-              href: `/p/${projectId}/production`,
-            },
-          }}
-        />
       </div>
     );
   }
 
   const groups = buildDeliveryGroups(data);
   const visibleGroups = groups.filter((group) => matchesDeliveryFilters(group, filters));
-  const options = deliveryFilterOptions(groups);
+  const group =
+    visibleGroups.find((item) => item.episode.id === selectedEpisodeId) ?? visibleGroups[0];
+  const activeAnchor = navigation.anchor ?? "delivery-films";
+  const reviewing = activeAnchor === "delivery-films" || activeAnchor === "delivery-quality";
+  const anchorLabels = [
+    t.deliveryGridTitle,
+    t.deliveryGateTitle,
+    t.seriesTitle,
+    t.deliveryEditingProjectExportAction,
+  ];
+  const episodeName = (episode: DeliveryEpisode) =>
+    episode.name || interpolateMessage(t.deliveryEpisodeFallbackName, { episode: episode.episode });
 
   return (
-    <div className="space-y-6">
+    <div className="delivery-workbench" ref={workbench}>
       <PageToolbar title={t.delivery} bleed />
-      <p className="text-14 text-fg-subtle">{t.deliveryPageHint}</p>
+      <nav aria-label={t.delivery}>
+        <ul className="delivery-jump-list">
+          {DELIVERY_ANCHORS.map((anchor, index) => (
+            <li key={anchor}>
+              <a
+                className="btn-ghost delivery-jump-key"
+                href={`#${anchor}`}
+                aria-current={anchor === activeAnchor ? "location" : undefined}
+                onClick={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  event.preventDefault();
+                  if (window.location.hash !== `#${anchor}`)
+                    window.history.pushState(null, "", `#${anchor}`);
+                  setNavigation({ anchor });
+                }}
+              >
+                {anchorLabels[index]}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
-      <AssembleAllBar
-        projectId={projectId}
-        locale={locale}
-        draft={draft}
-        onDraftChange={setDraft}
-      />
-
-      <SeriesCompilationPanel
-        projectId={projectId}
-        locale={locale}
-        episodes={groups.map((group) => ({
-          id: group.episode.id,
-          name: group.episode.name,
-          episode: group.episode.episode,
-        }))}
-      />
-
-      <DeliveryFilters
-        filters={filters}
-        options={options}
-        onChange={(key, value) => setFilters((current) => ({ ...current, [key]: value }))}
-      />
-
-      <section className="space-y-3" aria-labelledby="delivery-grid-heading">
-        <div className="flex items-center justify-between gap-3">
-          <h2 id="delivery-grid-heading" className="text-18 font-medium text-fg-heading">
-            {t.deliveryGridTitle}
-          </h2>
-          <span className="text-12 text-fg-subtle tabular-nums">
-            {interpolateMessage(t.deliveryGridCount, {
-              shown: visibleGroups.length,
-              total: groups.length,
-            })}
-          </span>
-        </div>
-        {visibleGroups.length === 0 ? (
-          <div className="panel p-5 text-14 text-fg-muted" data-testid="delivery-filter-empty">
-            {t.deliveryFilterEmpty}
-          </div>
-        ) : (
-          <div className="space-y-4" data-testid="delivery-grid">
-            {visibleGroups.map((group) => (
-              <DeliveryEpisodeGroup
-                key={group.episode.id}
-                group={group}
-                draft={draft}
-                locale={locale}
-                gates={data.deliveryQuality?.gates ?? []}
+      <div hidden={!reviewing}>
+        <section id="delivery-films" tabIndex={-1} aria-labelledby="delivery-grid-heading">
+          <div className="delivery-selection delivery-control-card panel p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="delivery-grid-heading" className="text-18 font-medium text-fg-heading">
+                {t.deliveryGridTitle}
+              </h2>
+              <span className="text-12 text-fg-subtle tabular-nums">
+                {interpolateMessage(t.deliveryGridCount, {
+                  shown: visibleGroups.length,
+                  total: groups.length,
+                })}
+              </span>
+            </div>
+            <label className="delivery-episode-picker text-13 text-fg">
+              <span>{t.selectEpisode}</span>
+              <select
+                className="input w-full"
+                value={group?.episode.id ?? ""}
+                disabled={!group}
+                onChange={(event) => setSelectedEpisodeId(event.target.value)}
+              >
+                {!group && <option value="">{t.deliveryFilterEmpty}</option>}
+                {visibleGroups.map(({ episode }) => (
+                  <option key={episode.id} value={episode.id}>
+                    {episodeName(episode)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <details className="delivery-disclosure">
+              <summary>{t.deliveryFilterAria}</summary>
+              <DeliveryFilters
+                filters={filters}
+                options={deliveryFilterOptions(groups)}
+                onChange={(key, value) => setFilters((current) => ({ ...current, [key]: value }))}
               />
-            ))}
+              {Object.values(filters).some(Boolean) && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() =>
+                    setFilters({ narrativeStyle: "", stylePack: "", character: "", duration: "" })
+                  }
+                >
+                  {t.clearFilter}
+                </button>
+              )}
+            </details>
           </div>
-        )}
-      </section>
 
-      <DeliveryQualityWall
-        quality={data.deliveryQuality}
-        projectId={projectId}
-        gateOrigins={buildGateOrigins(data)}
-      />
+          <div className="delivery-review-layout">
+            <div className="delivery-film-desk space-y-3">
+              <div className="delivery-assembly-controls">
+                <AssembleAllBar
+                  projectId={projectId}
+                  locale={locale}
+                  draft={draft}
+                  onDraftChange={setDraft}
+                />
+              </div>
+              {group ? (
+                <div data-testid="delivery-grid">
+                  <DeliveryEpisodeGroup
+                    key={group.episode.id}
+                    group={group}
+                    draft={draft}
+                    locale={locale}
+                    gates={data.deliveryQuality?.gates ?? []}
+                  />
+                </div>
+              ) : (
+                <div
+                  className="panel p-5 text-14 text-fg-muted"
+                  data-testid="delivery-filter-empty"
+                >
+                  {groups.length === 0 ? (
+                    <>
+                      <p>{t.deliveryEmptyMessage}</p>
+                      <a className="btn mt-2" href={`/p/${projectId}/production`}>
+                        {t.deliveryEmptyCta}
+                      </a>
+                    </>
+                  ) : (
+                    t.deliveryFilterEmpty
+                  )}
+                </div>
+              )}
+            </div>
+            <DeliveryQualityWall
+              quality={data.deliveryQuality}
+              gateOrigins={buildGateOrigins(data)}
+              episodeId={group?.episode.id}
+              episodeName={group && episodeName(group.episode)}
+            />
+          </div>
+        </section>
+      </div>
+
+      <div hidden={activeAnchor !== "delivery-compilation"}>
+        <SeriesCompilationPanel
+          projectId={projectId}
+          locale={locale}
+          episodes={groups.map(({ episode }) => episode)}
+        />
+      </div>
+      <div hidden={activeAnchor !== "delivery-exports"}>
+        <DeliveryTimelinePanel
+          timelines={data.deliveryQuality?.timelines ?? []}
+          projectId={projectId}
+        />
+      </div>
     </div>
   );
 }
@@ -523,8 +629,9 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
 
 /** 一条门禁在界面上的归属：第几集第几条轨（候选序号可得时附上）；映射不到时为 `null`。 */
 interface DeliveryGateOrigin {
+  episodeId: string;
   episode: number;
-  track: number;
+  track: number | null;
   candidate: number | null;
 }
 
@@ -536,13 +643,36 @@ function buildGateOrigins(data: DeliveryData): Map<string, DeliveryGateOrigin | 
   const tracksById = new Map(data.tracks.map((track) => [track.id, track]));
   const episodesById = new Map(data.episodes.map((episode) => [episode.id, episode]));
   const candidatesById = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
+  const outputsByCandidate = new Map<string, DeliveryEpisode>();
+  for (const timeline of data.deliveryQuality?.timelines ?? []) {
+    const episodeId = timeline.items?.[0]?.scriptEpisodeId;
+    const episode = episodeId && episodesById.get(episodeId);
+    if (
+      timeline.outputCandidateId &&
+      episode &&
+      timeline.items?.every((item) => item.scriptEpisodeId === episodeId)
+    ) {
+      outputsByCandidate.set(timeline.outputCandidateId, episode);
+    }
+  }
   const origins = new Map<string, DeliveryGateOrigin | null>();
   for (const gate of data.deliveryQuality?.gates ?? []) {
     const candidate = candidatesById.get(gate.candidateId);
     const track = candidate ? tracksById.get(candidate.trackId) : undefined;
     const episode = track?.scriptEpisodeId ? episodesById.get(track.scriptEpisodeId) : undefined;
     if (!candidate || !track || !episode) {
-      origins.set(gate.id, null);
+      const outputEpisode = outputsByCandidate.get(gate.candidateId);
+      origins.set(
+        gate.id,
+        outputEpisode
+          ? {
+              episodeId: outputEpisode.id,
+              episode: outputEpisode.episode,
+              track: null,
+              candidate: null,
+            }
+          : null,
+      );
       continue;
     }
     const siblings = data.candidates
@@ -552,6 +682,7 @@ function buildGateOrigins(data: DeliveryData): Map<string, DeliveryGateOrigin | 
           (left.createdAt ?? 0) - (right.createdAt ?? 0) || left.id.localeCompare(right.id),
       );
     origins.set(gate.id, {
+      episodeId: episode.id,
       episode: episode.episode,
       track: track.order + 1,
       candidate:
@@ -597,12 +728,9 @@ function DeliveryFilters({
 }) {
   const { t } = useI18n();
   const localizeOption = (value: string) =>
-    value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
+    value === UNLABELED_SENTINEL ? ([value, t.deliveryUnlabeled] as const) : value;
   return (
-    <section
-      className="panel grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4"
-      aria-label={t.deliveryFilterAria}
-    >
+    <section className="delivery-filter-grid gap-3" aria-label={t.deliveryFilterAria}>
       <FilterSelect
         label={t.deliveryFilterNarrativeStyle}
         value={filters.narrativeStyle}
@@ -690,7 +818,7 @@ function DeliveryEpisodeGroup({
   const localizeOption = (value: string) =>
     value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
-    <article className="panel space-y-3 p-4" data-testid={`delivery-episode-${group.episode.id}`}>
+    <article className="panel delivery-control-card space-y-3 p-4" data-testid={`delivery-episode-${group.episode.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-14 font-medium text-fg">
@@ -732,7 +860,7 @@ function DeliveryEpisodeGroup({
           )}
         </div>
       )}
-      <div className="grid gap-3 md:grid-cols-2" data-testid="delivery-aspect-pair">
+      <div className="delivery-aspect-grid gap-3" data-testid="delivery-aspect-pair">
         {DELIVERY_ASPECTS.map((aspect) => (
           <AssemblyCell
             key={aspect}
@@ -749,41 +877,50 @@ function DeliveryEpisodeGroup({
   );
 }
 
-/**
- * 质量生命周期墙：时间线、质量门、画幅档案、变体组四块只读展示。
- *
- * 这一整块是只读适配层，命令仍然走各自的聚合 API owner：短片段选候选还是原来的 track 关系，
- * 时间线与变体的生命周期变更刻意不在客户端重建为表写入。
- */
+/** 质检区只读；按门禁结论、画幅档案、变体证据组织。 */
 function DeliveryQualityWall({
   quality,
-  projectId,
   gateOrigins,
+  episodeId,
+  episodeName,
 }: {
   quality: DeliveryQualityData | undefined;
-  projectId: string;
   gateOrigins: Map<string, DeliveryGateOrigin | null>;
+  episodeId?: string;
+  episodeName?: string;
 }) {
   const { t } = useI18n();
   const gates = quality?.gates ?? [];
-  const timelines = quality?.timelines ?? [];
-  const profiles = quality?.profiles ?? [];
-  const variants = quality?.variants ?? [];
+  const episodeGates = episodeId
+    ? gates.filter((gate) => gateOrigins.get(gate.id)?.episodeId === episodeId)
+    : gates;
   return (
-    <section className="space-y-4" aria-labelledby="delivery-quality-heading">
+    <section
+      id="delivery-quality"
+      tabIndex={-1}
+      className="space-y-3"
+      aria-labelledby="delivery-quality-heading"
+    >
       <div>
-        <p className="text-12 uppercase tracking-wide text-accent-fg">{t.deliveryQualityEyebrow}</p>
-        <h2 id="delivery-quality-heading" className="mt-1 text-18 font-medium text-fg-heading">
+        <h2 id="delivery-quality-heading" className="text-18 font-medium text-fg-heading">
           {t.deliveryQualityTitle}
         </h2>
-        <p className="mt-1 text-14 text-fg-subtle">{t.deliveryQualityHint}</p>
       </div>
-      <DeliveryTimelinePanel timelines={timelines} projectId={projectId} />
-      <div className="grid gap-4 xl:grid-cols-2">
-        <DeliveryGatePanel gates={gates} origins={gateOrigins} />
-        <DeliveryProfilePanel profiles={profiles} />
-      </div>
-      <DeliveryVariantPanel variants={variants} />
+      <DeliveryGatePanel
+        key={episodeId ?? ""}
+        gates={gates}
+        episodeGates={episodeGates}
+        episodeName={episodeName}
+        origins={gateOrigins}
+      />
+      <details className="delivery-disclosure panel">
+        <summary>{t.deliveryProfileTitle}</summary>
+        <DeliveryProfilePanel profiles={quality?.profiles ?? []} />
+      </details>
+      <details className="delivery-disclosure panel">
+        <summary>{t.deliveryVariantTitle}</summary>
+        <DeliveryVariantPanel variants={quality?.variants ?? []} />
+      </details>
     </section>
   );
 }
@@ -855,12 +992,17 @@ function DeliveryTimelinePanel({
   });
 
   return (
-    <section className="panel space-y-3 p-4" aria-labelledby="delivery-timeline-heading">
+    <section
+      id="delivery-exports"
+      tabIndex={-1}
+      className="panel delivery-control-card delivery-export-desk space-y-3 p-4"
+      aria-labelledby="delivery-timeline-heading"
+    >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h3 id="delivery-timeline-heading" className="text-14 font-medium text-fg">
+          <h2 id="delivery-timeline-heading" className="text-18 font-medium text-fg-heading">
             {t.deliveryTimelineTitle}
-          </h3>
+          </h2>
           <p className="mt-1 text-12 text-fg-subtle">{t.deliveryTimelineHintPlain}</p>
         </div>
         <span className="text-12 text-fg-subtle tabular-nums">
@@ -876,7 +1018,7 @@ function DeliveryTimelinePanel({
             return (
               <article
                 key={timeline.id}
-                className="rounded-lg border border-line/70 p-3"
+                className="delivery-evidence-card p-3"
                 data-testid={`delivery-timeline-${timeline.id}`}
                 data-timeline-status={status}
               >
@@ -912,7 +1054,7 @@ function DeliveryTimelinePanel({
                   <div className="mt-2 space-y-1">
                     <button
                       type="button"
-                      className="btn-ghost"
+                      className="btn delivery-execute"
                       disabled={
                         exportEditingProject.isPending &&
                         exportEditingProject.variables === timeline.id
@@ -920,9 +1062,17 @@ function DeliveryTimelinePanel({
                       onClick={() => exportEditingProject.mutate(timeline.id)}
                     >
                       {exportEditingProject.isPending &&
-                      exportEditingProject.variables === timeline.id
-                        ? t.deliveryEditingProjectExportPending
-                        : t.deliveryEditingProjectExportAction}
+                      exportEditingProject.variables === timeline.id ? (
+                        <>
+                          <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                          {t.deliveryEditingProjectExportPending}
+                        </>
+                      ) : (
+                        <>
+                          <Download size={15} aria-hidden="true" />
+                          {t.deliveryEditingProjectExportAction}
+                        </>
+                      )}
                     </button>
                     {outcomes[timeline.id]?.ok &&
                       (outcomes[timeline.id]?.unmapped?.length ?? 0) > 0 && (
@@ -963,42 +1113,66 @@ function DeliveryTimelinePanel({
  * 理由码经 `diagnosticReasonText` 换成白话，没有词条的码也不会原样露出。
  */
 function DeliveryGatePanel({
-  gates,
+  gates: projectGates,
+  episodeGates,
+  episodeName,
   origins,
 }: {
   gates: DeliveryGateView[];
+  episodeGates: DeliveryGateView[];
+  episodeName?: string;
   origins: Map<string, DeliveryGateOrigin | null>;
 }) {
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   // 展开后分页渲染：真实项目有数百条记录，一次渲染会把页面撑到十万字符
   const [visibleCount, setVisibleCount] = useState(GATE_PAGE_SIZE);
-  const count = (predicate: (gate: DeliveryGateView) => boolean) => gates.filter(predicate).length;
-  const gateRowTitle = (origin: DeliveryGateOrigin | null, n: number) =>
-    !origin
-      ? // 门禁只记候选 id，而页面数据里只有视频候选；映射不到的是关键帧 / 图片类检查
-        interpolateMessage(t.deliveryGateRowImage, { n })
-      : origin.candidate
-        ? interpolateMessage(t.deliveryGateRowTitleCandidate, {
-            episode: origin.episode,
-            track: origin.track,
-            candidate: origin.candidate,
-          })
-        : interpolateMessage(t.deliveryGateRowTitle, {
-            episode: origin.episode,
-            track: origin.track,
-          });
+  const gates = showAll ? projectGates : episodeGates;
+  const effectiveStatus = (gate: DeliveryGateView) =>
+    gate.applicability === "stale" ? "stale" : gate.status;
+  const count = (...statuses: DeliveryGateStatus[]) =>
+    gates.filter((gate) => statuses.includes(effectiveStatus(gate))).length;
+  const gateRowTitle = (origin: DeliveryGateOrigin | null, n: number) => {
+    if (!origin) return interpolateMessage(t.deliveryGateRowImage, { n });
+    if (origin.track === null) {
+      return `${interpolateMessage(t.deliveryEpisodeFallbackName, { episode: origin.episode })} · ${t.assemblyReleaseCheck}`;
+    }
+    const params = { episode: origin.episode, track: origin.track };
+    return origin.candidate
+      ? interpolateMessage(t.deliveryGateRowTitleCandidate, {
+          ...params,
+          candidate: origin.candidate,
+        })
+      : interpolateMessage(t.deliveryGateRowTitle, params);
+  };
   const reasonText = (reason: string) => (
     <GateReason reason={reason} text={diagnosticReasonText(reason, t, { locale })} />
   );
   return (
-    <section className="panel space-y-3 p-4" aria-labelledby="delivery-gate-heading">
+    <section className="panel delivery-control-card space-y-3 p-4" aria-labelledby="delivery-gate-heading">
       <div>
         <h3 id="delivery-gate-heading" className="text-14 font-medium text-fg">
           {t.deliveryGateTitle}
         </h3>
         <p className="mt-1 text-12 text-fg-subtle">{t.deliveryGateHintPlain}</p>
       </div>
+      {episodeName && projectGates.length > episodeGates.length && (
+        <label className="delivery-episode-picker text-12 text-fg-muted">
+          <span>{t.selectEpisode}</span>
+          <select
+            className="input w-full"
+            value={showAll ? "all" : "selected"}
+            onChange={(event) => {
+              setShowAll(event.target.value === "all");
+              setVisibleCount(GATE_PAGE_SIZE);
+            }}
+          >
+            <option value="selected">{episodeName}</option>
+            <option value="all">{t.deliveryFilterAll}</option>
+          </select>
+        </label>
+      )}
       {gates.length === 0 ? (
         <QualityEmpty label={t.deliveryGateEmpty} />
       ) : (
@@ -1006,12 +1180,10 @@ function DeliveryGatePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-12 text-fg-muted tabular-nums" data-testid="delivery-gate-summary">
               {interpolateMessage(t.deliveryGateSummary, {
-                passed: count((gate) => gate.status === "pass"),
-                manual: count((gate) => gate.status === "manual"),
-                unchecked: count(
-                  (gate) => gate.status === "unchecked" || gate.status === "pending",
-                ),
-                issues: count((gate) => gate.status === "fail" || gate.status === "stale"),
+                passed: count("pass"),
+                manual: count("manual"),
+                unchecked: count("unchecked", "pending"),
+                issues: count("fail", "stale"),
               })}
             </p>
             <button
@@ -1029,7 +1201,8 @@ function DeliveryGatePanel({
               {gates.slice(0, visibleCount).map((gate, index) => (
                 <article
                   key={gate.id}
-                  className="rounded-lg border border-line/70 p-3"
+                  className="delivery-evidence-card p-3"
+                  data-gate-status={effectiveStatus(gate)}
                   data-testid={`delivery-gate-${index + 1}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1037,11 +1210,8 @@ function DeliveryGatePanel({
                       {gateRowTitle(origins.get(gate.id) ?? null, index + 1)}
                     </p>
                     <QualityBadge
-                      status={gate.applicability === "stale" ? "stale" : gate.status}
-                      label={diagnosticGateStatusText(
-                        gate.applicability === "stale" ? "stale" : gate.status,
-                        t,
-                      )}
+                      status={effectiveStatus(gate)}
+                      label={diagnosticGateStatusText(effectiveStatus(gate), t)}
                     />
                   </div>
                   <p className="mt-1 text-12 text-fg-subtle">
@@ -1133,7 +1303,7 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
       {profiles.length === 0 ? (
         <QualityEmpty label={t.deliveryProfileEmpty} />
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2" data-testid="delivery-profile-list">
+        <div className="delivery-profile-grid gap-2" data-testid="delivery-profile-list">
           {profiles.map((profile) => (
             <article
               key={profile.id}
@@ -1194,14 +1364,21 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-14 text-fg">{variant.groupKey}</p>
+                  <p id={`delivery-variant-label-${variant.id}`} className="text-14 text-fg">
+                    {variant.groupKey}
+                  </p>
                   <p className="mt-1 text-12 text-fg-subtle">
                     {interpolateMessage(t.deliveryVariantAxis, { axis: variant.axis })}
                   </p>
                 </div>
                 <QualityBadge status={variant.status} />
               </div>
-              <div className="mt-3 overflow-x-auto">
+              <section
+                className="delivery-table-scroll mt-3"
+                aria-labelledby={`delivery-variant-heading delivery-variant-label-${variant.id}`}
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the wide table.
+                tabIndex={0}
+              >
                 <table className="w-full min-w-[620px] text-left text-12 text-fg-muted tabular-nums">
                   <thead className="text-fg-subtle">
                     <tr>
@@ -1243,7 +1420,7 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </section>
               {variant.winnerMemberId ? (
                 <p className="mt-2 text-12 text-status-success-fg">
                   {interpolateMessage(t.deliveryVariantWinner, {
@@ -1265,7 +1442,7 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
 /** 质量墙里的空态：虚线框中性提示，不用插图（这几块是技术信息区，不是创作引导）。 */
 function QualityEmpty({ label }: { label: string }) {
   return (
-    <p className="rounded-lg border border-dashed border-line p-3 text-12 text-fg-subtle">
+    <p className="delivery-evidence-empty p-3 text-12">
       {label}
     </p>
   );
@@ -1395,7 +1572,7 @@ function DeliveryStatePanel({
   action?: ReactNode;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="delivery-workbench">
       <PageToolbar title={title} bleed />
       <div className="panel space-y-3 p-5" data-testid="delivery-state">
         {children}

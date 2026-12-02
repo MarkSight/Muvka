@@ -29,7 +29,7 @@ import type { RunView } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
-import { CREATIVE_PLAN_OPERATION_KINDS } from "./ProductionWorkspace";
+import { CREATIVE_PLAN_OPERATION_KINDS, CREATIVE_PLAN_STAGES } from "./ProductionWorkspace";
 
 /** 把 client helper 的 `ClientResponse` 拆成值或抛错；错误消息优先取 `message`，退回稳定 `error` code。 */
 function unwrap<T>(
@@ -223,7 +223,7 @@ export function ProductionRunWorkspace(props: {
     return <p className="text-14 text-fg-muted">{t.production_plan_missing}</p>;
 
   return (
-    <div className="space-y-4" data-testid="production-run-workspace">
+    <div className="production-run-desk" data-testid="production-run-workspace">
       {activePlan ? (
         <PlanHeader
           plan={activePlan.summary}
@@ -269,12 +269,12 @@ function PlanHeader(props: {
   const planKind = "kind" in props.plan ? (props.plan as { kind?: string }).kind : undefined;
   const planTitle = planKind === "creative_plan" ? t.creativePlanTitle : t.production_plan_title;
   return (
-    <section className="panel space-y-2 p-4" aria-label={planTitle}>
+    <section className="production-plan-overview stage-card" aria-label={planTitle}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium text-fg-heading">{planTitle}</h2>
-          <p className="text-12 text-fg-subtle">
-            {props.planId} · {t.production_plan_revision} {props.plan.revision}
+          <h2 className="text-18 font-medium text-fg-heading">{planTitle}</h2>
+          <p className="text-12 text-fg-muted">
+            {t.production_plan_revision} {props.plan.revision}
           </p>
         </div>
         <button
@@ -286,10 +286,22 @@ function PlanHeader(props: {
           {props.startPending ? t.production_start_pending : t.production_start}
         </button>
       </div>
-      <p className="text-14 text-fg-muted">
-        {t.production_plan_counts}: {props.plan.counts.scenes} / {props.plan.counts.shots} /{" "}
-        {props.plan.counts.deliverables}
-      </p>
+      <dl className="production-plan-counts" aria-label={t.production_plan_counts}>
+        {[
+          [t.scenes, props.plan.counts.scenes],
+          [t.breakdown_shotCount, props.plan.counts.shots],
+          [t.production_progress_deliverables, props.plan.counts.deliverables],
+        ].map(([label, count]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{count}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="production-plan-id">
+        <summary>{t.uiTechnicalDetails}</summary>
+        <code>{props.planId}</code>
+      </details>
       {props.plan.gaps.length > 0 ? (
         <p className="text-14 text-status-warning-fg">{t.production_plan_gaps}</p>
       ) : null}
@@ -305,7 +317,7 @@ function PlanHeader(props: {
             if (count === 0) return null;
             return (
               <span key={opKind} className="chip bg-chip px-1.5 py-0 text-10 text-fg-muted">
-                {opKind}: {count}
+                {t[CREATIVE_PLAN_STAGES[opKind] as keyof typeof t]} · {count}
               </span>
             );
           })}

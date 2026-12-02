@@ -29,4 +29,17 @@ describe("script page planning scope", () => {
   it("不再保留只渲染片段计划段的窄视图开关", () => {
     expect(source).not.toContain("clipPlanOnly");
   });
+
+  it("分集正文只有一个编辑面板实例，由路由局部布局适配宽窄屏", () => {
+    expect(source.match(/<EpisodeScriptsPanel\b/g)).toHaveLength(1);
+    expect(source).toMatch(/<section className="script-episode-desk"[^>]+>\s*<EpisodeScriptsPanel/);
+    expect(source).toContain('import "./scriptWorkbench.css"');
+    const css = readFileSync(
+      fileURLToPath(new URL("./scriptWorkbench.css", import.meta.url)),
+      "utf8",
+    );
+    expect(source.indexOf("<EpisodeScriptsPanel")).toBeLessThan(source.indexOf("<WorkspaceTabs"));
+    expect(css).toMatch(/\.script-writing-surface\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.script-episode-picker\s*\{[^}]*flex-wrap: wrap/);
+  });
 });

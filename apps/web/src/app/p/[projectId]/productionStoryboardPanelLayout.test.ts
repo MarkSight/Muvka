@@ -27,12 +27,13 @@ function productionSource(): string {
   return readFileSync(fileURLToPath(new URL("./production/page.tsx", import.meta.url)), "utf8");
 }
 
-describe("merged storyboard table", () => {
-  it("renders the structured shot table layout", () => {
+describe("production storyboard cards", () => {
+  it("scopes the compact layout to the storyboard card list", () => {
     const table = storyboardTableSource();
-    expect(table).toContain("<table");
-    expect(table).toContain("{t.visualPrompt}");
-    expect(table).toContain("{t.shotSize}");
+    // 直属卡区和披露行为由 productionStoryboardGenerate 的 DOM 用例守护。
+    expect(table).toContain('className="production-media-card production-shot-card"');
+    expect(table).not.toContain("production-card-body");
+    expect(table).not.toContain("<table");
   });
 
   it("owns the continuity confirmation in an explicit mutateAsync path (F-055)", () => {
@@ -49,25 +50,25 @@ describe("merged storyboard table", () => {
     expect(table).not.toContain("selectedImageIds.slice(");
   });
 
-  it("keeps the table readable and puts continuity diagnostics after it, collapsed (F-054 / F-048)", () => {
+  it("keeps the cards readable and puts continuity diagnostics after them, collapsed (F-054 / F-048)", () => {
     const table = storyboardTableSource();
     const source = productionSource();
     // 提示词默认 3 行并可展开；缩略图保持 §7.3 F1 的 72px 档（由 productionSurface.tokens.test 锁定）；前两列吸左。
     expect(table).toContain("<ClampedPrompt");
     expect(source).toContain('"line-clamp-3"');
-    expect(table).toContain('className="w-[4.5rem]"');
-    expect(table).toContain("sticky left-0 z-content");
-    expect(table).toContain("sticky left-9 z-content");
+    expect(table).toContain('className="production-card-preview"');
+    expect(table).toContain("<StoryboardShotEditor");
+    expect(table).toContain("<ProductionPagination");
     // 诊断面板在表格之后，并包在默认折叠的容器里（首屏是分镜表）。
     const panel = table.indexOf('kind="storyboard"');
-    expect(panel).toBeGreaterThan(table.indexOf("</table>"));
+    expect(panel).toBeGreaterThan(table.indexOf("</ol>"));
     expect(table.lastIndexOf("<CollapsibleDiagnostics", panel)).toBeGreaterThan(
-      table.indexOf("</table>"),
+      table.indexOf("</ol>"),
     );
     expect(source).toContain("const [open, setOpen] = useState(false);");
   });
 
-  it("exposes the storyboard panel operations inline on the table rows", () => {
+  it("exposes the storyboard panel operations inline on the shot cards", () => {
     const table = storyboardTableSource();
     // 批量工具栏带两套互不相干的「选中未生成」集合：图片与音频。
     expect(table).toContain("<StoryboardBatchToolbar");
@@ -79,8 +80,8 @@ describe("merged storyboard table", () => {
     expect(table).toContain("aria-label={t.selectAllRows}");
     expect(table).not.toContain("aria-label={t.selectAllUngenerated}");
     // 每一行的图片与音频生成都走覆盖确认门槛。
-    expect(table).toContain("runImages([row.id])");
-    expect(table).toContain("runAudio([row.id])");
+    expect(table).toContain("runImages([row.id], false)");
+    expect(table).toContain("runAudio([row.id], false)");
     // 选中某一版生成结果的媒体候选选择器。
     expect(table).toContain("<MediaCandidateStrip");
     expect(table).toContain("selectCandidate.mutate");
@@ -93,7 +94,7 @@ describe("merged storyboard table", () => {
     expect(table).toContain("onClick={");
     expect(table).toContain("setPreview({");
     expect(table).toContain("<MediaLightbox");
-    expect(table).toContain('viewport="square"');
+    expect(table).toContain('viewport="ratio"');
   });
 
   it("surfaces live storyboard row writes before the table refetches", () => {
@@ -111,14 +112,10 @@ describe("merged storyboard table", () => {
 
   it("regression: 分镜表列空白挤压按钮且底部未贴合（20260622-分镜表布局与资产高亮.md）", () => {
     const table = storyboardTableSource();
-    expect(table).toContain("min-w-[1380px] table-fixed");
-    expect(table).toContain("min-h-0 flex-1 overflow-hidden");
-    expect(table).toContain('className="h-full overflow-auto"');
-    expect(table).not.toContain("max-h-[calc(100vh-260px)]");
-    // 2026-10-14 起操作行改 flex-wrap（固定列宽下按钮放不下时在列内折行，
-    // 不再 nowrap 硬挤到相邻状态列）。
-    expect(table).toContain("flex flex-wrap items-center gap-1.5");
-    expect(table).toContain("btn-ghost whitespace-nowrap");
+    expect(table).not.toContain("min-w-[1380px]");
+    expect(table).not.toContain("overflow-auto");
+    expect(table).toContain("production-card-actions");
+    expect(table).toContain("shotPage.items.map");
   });
 
   it("regression: 分镜资产未复用蓝色引用高亮（20260622-分镜表布局与资产高亮.md）", () => {

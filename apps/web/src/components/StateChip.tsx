@@ -101,6 +101,7 @@ export function StateChip({
   const spinning = showSpinner && SPINNING_STATES.has(state);
   return (
     <span
+      data-status-group={group}
       className={`chip inline-flex items-center gap-1 ${GROUP_CLASSES[group]}`}
       title={state === "failed" && error ? error : undefined}
     >

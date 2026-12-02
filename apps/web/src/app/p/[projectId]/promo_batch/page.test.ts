@@ -169,6 +169,39 @@ describe("promo_batch page skeleton", () => {
     expect(pageSource).toContain("failed");
   });
 
+  it("keeps the recipe and task flow available when there is no batch", () => {
+    mocks.tasks = [task({ id: "ordinary-task" })];
+    const doc = new DOMParser().parseFromString(renderPage(), "text/html");
+    expect(
+      doc.querySelector('.promo-batch-config [data-testid="promo-batch-empty"]'),
+    ).not.toBeNull();
+    const form = doc.querySelector(".promo-recipe-form");
+    const advanced = form?.querySelector("details");
+    expect(advanced?.hasAttribute("open")).toBe(false);
+    expect(advanced?.querySelector('[data-testid="promo-loop-variant-axis"]')).not.toBeNull();
+    expect(form?.querySelector('[data-testid="promo-loop-count"]')?.closest("details")).toBeNull();
+    expect(form?.querySelector('[data-testid="promo-loop-submit"]')?.closest("details")).toBeNull();
+    expect(
+      doc.querySelector('.promo-batch-activity [data-testid="promo-batch-list"]'),
+    ).not.toBeNull();
+    expect(doc.querySelector(".promo-batch-detail")).toBeNull();
+    expect(doc.querySelector('[data-testid="promo-project-tasks"] table')).not.toBeNull();
+  });
+
+  it("separates batch progress from its scrollable stage matrix, even before project tasks exist", () => {
+    serverBatchDetail([serverClip("clip-1")]);
+    const doc = new DOMParser().parseFromString(renderPage(), "text/html");
+    expect(doc.querySelector('[data-testid="promo-batch-empty"]')).toBeNull();
+    expect(
+      doc.querySelector('.promo-batch-activity [data-testid="promo-loop-phases"]'),
+    ).not.toBeNull();
+    const region = doc.querySelector('.promo-batch-detail [data-testid="promo-batch-matrix"]');
+    expect(region?.classList.contains("promo-batch-table-scroll")).toBe(true);
+    expect(region?.getAttribute("aria-labelledby")).toBe("promo-batch-matrix-heading");
+    expect(region?.getAttribute("tabindex")).toBe("0");
+    expect(region?.querySelector("table")).not.toBeNull();
+  });
+
   it("shows a deterministic failure as a blocked cell with its reason", () => {
     mocks.tasks = [
       task({

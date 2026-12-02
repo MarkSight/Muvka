@@ -155,6 +155,7 @@ export function QueueTaskCard({
       // flex-wrap：窄屏下动作列落到内容下方，而不是把内容列挤成一字宽。
       className="flex flex-wrap gap-3 rounded-xl border border-line bg-surface/70 p-3"
       data-task-id={task.id}
+      data-task-state={task.state}
     >
       <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-panel text-fg-muted">
         {showThumbnail ? (

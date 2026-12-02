@@ -248,7 +248,7 @@ export function CommandPalette({
       />
       <dialog
         open
-        className="panel relative z-10 w-full max-w-2xl overflow-hidden border border-line shadow-modal"
+        className="project-command-palette panel relative z-10 w-full max-w-2xl overflow-hidden border border-line shadow-modal"
         aria-label={text("workflowCommandOpen", "Command palette")}
       >
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
@@ -381,6 +381,7 @@ function SearchResultButton({
   return (
     <button
       type="button"
+      data-highlighted={selected}
       className={`flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left ${selected ? "bg-hover-on-panel" : "hover:bg-hover"}`}
       onClick={onClick}
       onMouseEnter={onMouseEnter}

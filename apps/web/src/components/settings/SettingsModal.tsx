@@ -148,6 +148,16 @@ export function SettingsModal({
   // 角色或上下文变化后，之前选中的页签可能已经不在这份列表里（非管理员点过管理页签、
   // 从项目内打开再切到无项目上下文）；回落到「API 连接」而不是渲染空白。
   const activeSection = sections.some((item) => item.id === section) ? section : "connections";
+  const groups = [
+    { label: t.studioPreferences, ids: ["general", "connections", "account", "automation"] },
+    { label: t.projectSettings, ids: ["project", "persona", "memory", "usage"] },
+    {
+      label: t.studioAdministration,
+      ids: ["services", "scenarios", "skillRoutes", "storage", "commerce"],
+    },
+  ]
+    .map(({ label, ids }) => ({ label, entries: sections.filter(({ id }) => ids.includes(id)) }))
+    .filter(({ entries }) => entries.length > 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -160,41 +170,51 @@ export function SettingsModal({
       />
       <dialog
         ref={dialogRef}
-        // 设置工作台宽度上限 1040px；窄屏把导航横置，内容独立滚动。
-        // 高度只设上限（max-h），内容少的页签随内容收缩，不再一律撑满；内容列用 scrollbar-gutter 预留
-        // 滚动条槽位，切页签时宽度不因滚动条出现 / 消失而跳动。这些值被 SettingsVisualContract.test.tsx 锁定。
-        className="panel relative z-10 flex max-h-[85dvh] w-[min(1040px,100vw-32px)] overflow-hidden shadow-modal max-md:max-h-[92dvh] max-md:flex-col"
+        className="studio-settings settings-workbench panel shadow-modal"
         aria-label={t.settings}
       >
-        <nav className="w-[200px] shrink-0 space-y-1 border-r border-line bg-surface/50 p-4 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
-          <div className="mb-2 flex items-center justify-between px-2 max-md:mb-0 max-md:hidden">
-            <span className="text-14 font-medium text-fg-heading">{t.settings}</span>
-          </div>
-          {sections.map(({ id, label, icon: Icon }) => (
-            <button
-              type="button"
-              key={id}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-13 max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap ${
-                activeSection === id
-                  ? "bg-accent-soft text-accent-fg"
-                  : "text-fg-muted hover:text-fg"
-              }`}
-              onClick={() => setSection(id)}
-            >
-              <Icon size={14} />
-              {label}
-            </button>
+        <header className="settings-workbench-head">
+          <h2>{t.settings}</h2>
+          <select
+            className="input settings-mobile-select"
+            aria-label={t.settings}
+            value={activeSection}
+            onChange={(event) => setSection(event.target.value as Section)}
+          >
+            {groups.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.entries.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <button type="button" className="settings-close" onClick={onClose} aria-label={t.close}>
+            <X size={19} aria-hidden="true" />
+          </button>
+        </header>
+        <nav className="settings-workbench-nav" aria-label={t.settings}>
+          {groups.map((group) => (
+            <section key={group.label}>
+              <h3 className="studio-nav-label">{group.label}</h3>
+              {group.entries.map(({ id, label, icon: Icon }) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-current={activeSection === id ? "true" : undefined}
+                  className="stage-filter-choice"
+                  onClick={() => setSection(id)}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </section>
           ))}
         </nav>
-        <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto p-7 [scrollbar-gutter:stable] max-sm:p-4">
-          <button
-            type="button"
-            className="absolute right-3 top-3 rounded-full p-1.5 text-fg-subtle hover:bg-hover hover:text-fg-heading"
-            onClick={onClose}
-            aria-label={t.close}
-          >
-            <X size={22} />
-          </button>
+        <div className="settings-workbench-content">
           {activeSection === "general" && <GeneralSection serverNetwork={canManageServerNetwork} />}
           {activeSection === "automation" && <AutomationSection />}
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}

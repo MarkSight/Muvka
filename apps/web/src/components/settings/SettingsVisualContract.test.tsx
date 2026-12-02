@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +51,9 @@ vi.mock("@tanstack/react-query", async () => {
     useQuery: (options: { queryKey?: unknown[]; queryFn?: () => unknown }) => {
       if (options.queryKey?.[0] === "me") {
         return { data: mocks.userData, isLoading: false, isError: false };
+      }
+      if (options.queryKey?.[0] === "settings-network") {
+        return { data: undefined, isLoading: true, isError: false };
       }
       return {
         data: mocks.queryState.data,
@@ -326,32 +330,35 @@ describe("connection status uses registered status tokens (§2.4, D-006)", () =>
 });
 
 describe("settings dialog width contract (§5.6)", () => {
-  it("设置工作台使用 min(1040px, 100vw - 32px) 并保留移动端纵向布局", () => {
+  const styles = readFileSync(new URL("../../app/stageWorkspaces.css", import.meta.url), "utf8");
+
+  it("sizes the dialog for wide and narrow viewports and provides a mobile section picker", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
-    const dialog = container.querySelector("dialog");
-    expect(dialog).not.toBeNull();
-    const cls = dialog?.className ?? "";
-    expect(cls).toContain("min(1040px,100vw-32px)");
-    expect(cls).toContain("max-md:flex-col");
-    // 迁移前固定 860px 的外框必须已经消失。
-    expect(cls).not.toContain("860px");
+    expect(container.querySelector("dialog.settings-workbench")).not.toBeNull();
+    expect(styles).toContain("width: min(1040px, calc(100vw - 32px))");
+    expect(styles).toContain("width: calc(100vw - 16px)");
+    const picker = container.querySelector("select.settings-mobile-select") as HTMLSelectElement;
+    expect(picker.options).toHaveLength(container.querySelectorAll("nav button").length);
+    fireEvent.change(picker, { target: { value: "general" } });
+    expect(container.querySelector('nav button[aria-current="true"]')?.textContent).toContain(
+      "通用",
+    );
   });
 
-  it("高度随内容收缩（max-h 上限）且内容列预留滚动条槽位避免切页签时宽度跳动", () => {
+  it("bounds the dialog and allows the content column to scroll independently", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
-    const cls = container.querySelector("dialog")?.className ?? "";
-    // 固定 h-[85dvh] 会让内容少的页签也撑满；改为只设上限。
-    expect(cls).not.toMatch(/(^|\s)h-\[85dvh\]/);
-    expect(cls).toContain("max-h-[85dvh]");
-    expect(cls).toContain("max-md:max-h-[92dvh]");
-    const column = container.querySelector(".overflow-y-auto");
-    expect(column?.className ?? "").toContain("[scrollbar-gutter:stable]");
+    expect(container.querySelector(".settings-workbench-content")).not.toBeNull();
+    expect(styles).toContain("max-height: 85dvh");
+    expect(styles).toContain("max-height: 92dvh");
+    expect(styles).toMatch(
+      /\.settings-workbench-content\s*\{[^}]*overflow: auto;[^}]*scrollbar-gutter: stable;/,
+    );
   });
 
   it("keeps the settings shell scrollable so a 13-section panel is not clipped", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
     // §5.6「主体可滚动」：滚动容器是分区列。
-    expect(container.querySelector(".overflow-y-auto")).not.toBeNull();
+    expect(container.querySelector(".settings-workbench-content")).not.toBeNull();
     // 宽度收窄后所有管理分区仍要可达——不能悄悄丢导航项。没有 projectId 时管理导航共 9 项：
     // general、automation、connections、account、commerce、services、scenarios、skillRoutes、storage 各一项。
     const nav = container.querySelector("nav");

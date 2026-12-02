@@ -29,6 +29,7 @@ vi.mock("@/lib/i18n/provider", () => ({
     t: {
       novel: "Novel",
       novelSetup: "Setup",
+      settings: "Settings",
       storyBible: "Story Bible",
       chapters: "Chapters",
       events: "Events",
@@ -185,6 +186,8 @@ beforeEach(() => {
       return {} as never;
     }
     if (path.includes("/chapters?")) return { chapters: browser.chapters } as never;
+    const chapterId = path.match(/\/chapters\/([^/?]+)$/)?.[1];
+    if (chapterId && method === "GET") return { chapter: browser.chapters.find((row) => row.id === chapterId) } as never;
     if (path.endsWith("/tasks")) return { tasks: browser.tasks } as never;
     if (path.endsWith("/events")) {
       return { events: browser.events.map((e) => ({ ...e })) } as never;
@@ -233,6 +236,7 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
 
     cleanup();
     renderPage();
+    fireEvent.click(screen.getByText("Settings", { selector: "summary" }));
     fireEvent.click(screen.getByRole("button", { name: "Setup" }));
     await waitFor(() => expect(field("Title").value).toBe("用户标题"));
     expect(field("Story idea").value).toBe("");
@@ -270,6 +274,7 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
       },
     };
     renderPage();
+    fireEvent.click(screen.getByText("Settings", { selector: "summary" }));
     fireEvent.click(screen.getByRole("button", { name: "Setup" }));
 
     await waitFor(() => expect(field("Title").value).toBe("已保存标题"));
@@ -294,6 +299,7 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
       setup: { chapterTargetWords: 2000, targetChapters: 12 },
     };
     renderPage();
+    fireEvent.click(screen.getByText("Settings", { selector: "summary" }));
     fireEvent.click(screen.getByRole("button", { name: "Setup" }));
 
     await waitFor(() => expect(field("Title").value).toBe("山海录"));
@@ -316,6 +322,26 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
   });
 });
 
+it("opens existing prose and switches the single reader from the compact directory", async () => {
+  browser.novels.prj_a = authoredNovel;
+  browser.chapters = [
+    chapterRow("c1", 0, { wordCount: 0, writeState: "idle" }),
+    chapterRow("c2", 1, { content: "The lantern was already lit." }),
+    chapterRow("c3", 2, { content: "She crossed the bridge." }),
+  ];
+  renderPage();
+  const prose = await screen.findByText("The lantern was already lit.");
+  expect(prose.closest("article")).not.toBeNull();
+  expect(screen.queryByText("She crossed the bridge.")).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: "Chapters" }), { target: { value: "c3" } });
+  await screen.findByText("She crossed the bridge.");
+  expect(screen.queryByText("The lantern was already lit.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Events" }));
+  expect(screen.queryByText("She crossed the bridge.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+  await screen.findByText("She crossed the bridge.");
+});
+
 describe("E2E 修复：Setup 默认章节数与自适应高度（F-009 / F-010）", () => {
   it("F-009: 已有小说但 setup 缺省 targetChapters 时取项目总集数", async () => {
     browser.novels.prj_a = {
@@ -329,6 +355,7 @@ describe("E2E 修复：Setup 默认章节数与自适应高度（F-009 / F-010�
       setup: { projectPrefillVersion: 1 },
     };
     renderPage();
+    fireEvent.click(screen.getByText("Settings", { selector: "summary" }));
     fireEvent.click(screen.getByRole("button", { name: "Setup" }));
     await waitFor(() => expect(field("Title").value).toBe("标题"));
     expect(screen.getByLabelText("Total chapters")).toHaveProperty("value", "60");
@@ -428,6 +455,7 @@ describe("E2E 修复：章节列表任务后刷新与全选提取（F-014 / F-01
     browser.chapters = [chapterRow("c1", 0), chapterRow("c2", 1), chapterRow("c3", 2)];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    fireEvent.click(await screen.findByText("More actions", { selector: "summary" }));
     const extractBtn = await screen.findByRole("button", { name: "Extract events (0)" });
     expect((extractBtn as HTMLButtonElement).disabled).toBe(true);
 
@@ -449,6 +477,7 @@ describe("E2E 修复：章节列表任务后刷新与全选提取（F-014 / F-01
     ];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    fireEvent.click(await screen.findByText("More actions", { selector: "summary" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Extract all unextracted/ }));
     await waitFor(() =>
       expect(browser.calls.some((c) => c.path.endsWith("/chapters/extract"))).toBe(true),
@@ -469,6 +498,7 @@ describe("E2E 修复：章节一键顺写排队反馈（2026-10-10）", () => {
     ];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    fireEvent.click(await screen.findByText("More actions", { selector: "summary" }));
     const writeAll = await screen.findByRole("button", { name: /Write all remaining \(3\)/ });
     expect((writeAll as HTMLButtonElement).disabled).toBe(false);
 

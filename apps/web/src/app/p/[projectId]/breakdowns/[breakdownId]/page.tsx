@@ -89,7 +89,7 @@ export default function BreakdownDetailPage() {
 
   if (breakdownQ.isError || !breakdownQ.data) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6">
+      <div className="stage-card breakdown-library-empty" role="alert">
         <p className="text-14 text-fg-muted">
           {(breakdownQ.error as Error)?.message ?? t.operationFailed}
         </p>
@@ -107,7 +107,7 @@ export default function BreakdownDetailPage() {
   const { breakdown, shots } = breakdownQ.data;
 
   return (
-    <div className="flex h-full flex-col gap-4 p-6">
+    <div className="stage-screen breakdown-detail">
       {/* 顶部返回面包屑 */}
       <div className="flex items-center gap-2">
         <Link

@@ -14,6 +14,7 @@
 import { type DbTransaction, type MuvkaDb, modelBindings } from "@muvka/db";
 import { BUILTIN_PROVIDERS } from "@muvka/providers";
 import {
+  type ModelDef,
   type ModelKind,
   type ProviderConfig,
   type ProviderDef,
@@ -56,15 +57,13 @@ export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): stri
   const binding = input.bindings.find((row) => row.kind === input.kind);
   if (binding) return encodeModelRef(binding.providerId, binding.modelName);
 
-  const enabled = new Set(
-    input.configs.filter((config) => config.enabled).map((config) => config.providerId),
-  );
-  for (const def of input.defs) {
-    if (!enabled.has(def.id)) continue;
-    const model = def.models.find((candidate) => candidate.kind === input.kind);
-    if (model) return encodeModelRef(def.id, model.modelName);
-  }
-  return null;
+  const fallback = firstEnabledModelForKind(input.kind, input.configs, input.defs);
+  return fallback ? encodeModelRef(fallback.providerId, fallback.modelName) : null;
+}
+
+/** 选装语音模型可以显式绑定，不随共享连接抢占自动回退。 */
+export function allowsImplicitModelDefault(model: ModelDef | undefined): boolean {
+  return model !== undefined && (model.kind !== "tts" || !model.requiresExplicitSelection);
 }
 
 /**
@@ -82,7 +81,9 @@ function firstEnabledModelForKind(
   );
   for (const def of defs) {
     if (!enabled.has(def.id)) continue;
-    const model = def.models.find((candidate) => candidate.kind === kind);
+    const model = def.models.find(
+      (candidate) => candidate.kind === kind && allowsImplicitModelDefault(candidate),
+    );
     if (model) return { providerId: def.id, modelName: model.modelName };
   }
   return null;

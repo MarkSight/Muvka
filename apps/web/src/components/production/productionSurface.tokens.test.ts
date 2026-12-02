@@ -49,20 +49,18 @@ const OWNER_FILES: Array<[string, string]> = [
 ];
 
 describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", () => {
-  describe("§7.3 F1 对比格：分镜表缩略图", () => {
-    it("分镜表缩略图使用 F1 档：72px 方形 + contain + letterbox + 8px 内圆角", () => {
-      // 分镜格是 F1 档：1:1 视口、72px（4.5rem）、`compact` 画框（内圆角 8 + 精简叠加层），
-      // 并用 MediaPreview 自带的 `contain` 默认值，真实比例不同时留边而不是裁切。
-      const start = PRODUCTION_PAGE.indexOf('viewport="square"');
+  describe("Production media frames", () => {
+    it("uses a ratio-aware shared stage preview without cropping the shot", () => {
+      const start = PRODUCTION_PAGE.indexOf('viewport="ratio"');
       expect(start).toBeGreaterThan(-1);
       // 往回走到拥有这个 viewport prop 的开始标签。
       const cell = PRODUCTION_PAGE.slice(
         PRODUCTION_PAGE.lastIndexOf("<MediaPreview", start),
         start + 900,
       );
-      expect(cell).toContain('viewport="square"');
-      expect(cell).toContain('frame="compact"');
-      expect(cell).toContain('className="w-[4.5rem]"');
+      expect(cell).toContain('viewport="ratio"');
+      expect(cell).toContain('frame="stage"');
+      expect(cell).toContain('className="production-card-preview"');
       // F1 不裁切：对比格上不得出现 `fit="cover"`。
       expect(cell).not.toContain('fit="cover"');
     });

@@ -128,7 +128,10 @@ describe("SidebarDrawer (narrow viewport host)", () => {
     window.innerWidth = 600;
     renderDrawer();
     fireEvent.click(screen.getByTestId("sidebar-drawer-toggle"));
-    fireEvent.keyDown(document, { key: "Escape" });
+    // jsdom does not synthesize a native dialog close from Escape.
+    const dialog = screen.getByRole("dialog") as HTMLDialogElement;
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByTestId("sidebar-drawer-toggle"));
     fireEvent.click(screen.getByTestId("sidebar-drawer-scrim"));

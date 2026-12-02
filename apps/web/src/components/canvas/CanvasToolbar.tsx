@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 画布工具栏：视图切换、场景/种类筛选、关键字搜索、密度、整理与适应视图，末尾留调用方按钮槽。
+ * 画布顶栏提供视图切换、筛选、搜索与新建操作。下方视口工具提供密度、整理和适应视图。
  *
  * 数据通道：完全受控——筛选状态与全部动作都在调用方 `InfiniteCanvas.tsx`；本组件不持有筛选
  *   状态、不发请求、不调 mutation（D-030）。
@@ -16,7 +16,7 @@
  */
 import { useI18n } from "@/lib/i18n/provider";
 import { LayoutGrid, Maximize, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CanvasSearchResults } from "./CanvasSearchResults";
 import type { CanvasNodeKind } from "./canvasGraph";
 import type { CanvasSearchResult } from "./canvasNodeSearch";
@@ -171,145 +171,143 @@ export function CanvasToolbar({
   const fitLabel = t.fitView;
 
   return (
-    <div
-      data-testid="canvas-toolbar"
-      className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-2 py-1.5"
-    >
-      {/* biome-ignore lint/a11y/useSemanticElements: a pill segmented track of view toggles; a <fieldset> would impose form semantics on non-form buttons. */}
-      <div className="flex items-center gap-1 rounded-full bg-chip p-0.5" role="group">
-        <button
-          type="button"
-          data-testid="canvas-view-waterfall"
-          aria-pressed={viewMode === "waterfall"}
-          className={`rounded-full px-2 py-1 text-12 ${viewMode === "waterfall" ? "btn" : "btn-ghost"}`}
-          onClick={() => onViewModeChange("waterfall")}
-        >
-          {t.canvasViewWaterfall}
-        </button>
-        <button
-          type="button"
-          data-testid="canvas-view-graph"
-          aria-pressed={viewMode === "graph"}
-          className={`rounded-full px-2 py-1 text-12 ${viewMode === "graph" ? "btn" : "btn-ghost"}`}
-          onClick={() => onViewModeChange("graph")}
-        >
-          {t.canvasViewGraph}
-        </button>
-      </div>
-
-      <MultiSelectFilter
-        label={t.canvasFilterScene}
-        options={sceneOptions.map((option) => ({
-          value: option.key,
-          label: `${option.label} (${option.count})`,
-        }))}
-        selected={selectedScenes}
-        onToggle={(value) => onScenesChange(toggleInList(selectedScenes, value))}
-        onClear={() => onScenesChange(null)}
-      />
-
-      <MultiSelectFilter
-        label={t.canvasFilterKind}
-        options={kindOptions.map((option) => ({ value: option.kind, label: option.label }))}
-        selected={selectedKinds}
-        onToggle={(value) => onKindsChange(toggleInList(selectedKinds, value))}
-        onClear={() => onKindsChange(null)}
-      />
-
-      <div className="relative">
-        <Search
-          size={12}
-          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle"
-        />
-        <input
-          data-testid="canvas-search-input"
-          className="input py-1 pl-6 text-12"
-          placeholder={
-            viewMode === "graph"
-              ? (t.canvasSearchNodesPlaceholder ?? t.canvasSearchPlaceholder)
-              : t.canvasSearchPlaceholder
-          }
-          value={keyword}
-          onChange={(event) => onKeywordChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (viewMode !== "graph") return;
-            const count = searchResults?.length ?? 0;
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              if (count > 0) {
-                setSearchSelectedIndex((prev) => (prev + 1) % count);
-              }
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              if (count > 0) {
-                setSearchSelectedIndex((prev) => (prev - 1 + count) % count);
-              }
-            } else if (event.key === "Enter") {
-              event.preventDefault();
-              if (count > 0 && searchResults?.[searchSelectedIndex]) {
-                onSelectSearchResult?.(searchResults[searchSelectedIndex]);
-              }
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              onKeywordChange("");
-            }
-          }}
-        />
-        {viewMode === "graph" && keyword.trim().length > 0 && (
-          <CanvasSearchResults
-            results={searchResults ?? []}
-            selectedIndex={searchSelectedIndex}
-            onSelect={(item) => {
-              onSelectSearchResult?.(item);
-            }}
-            onClose={() => onKeywordChange("")}
-          />
-        )}
-      </div>
-
-      <div
-        className="flex items-center gap-1 rounded-full bg-chip p-0.5"
-        title={t.canvasDensityLabel}
-      >
-        {(["compact", "comfortable", "spacious"] as const).map((tier) => (
+    <>
+      <div data-testid="canvas-toolbar" className="canvas-tool-deck">
+        {/* biome-ignore lint/a11y/useSemanticElements: a pill segmented track of view toggles; a <fieldset> would impose form semantics on non-form buttons. */}
+        <div className="canvas-view-selector" role="group">
           <button
-            key={tier}
             type="button"
-            aria-pressed={density === tier}
-            className={`rounded-full px-2 py-1 text-12 ${density === tier ? "btn" : "btn-ghost"}`}
-            onClick={() => onDensityChange(tier)}
+            data-testid="canvas-view-waterfall"
+            aria-pressed={viewMode === "waterfall"}
+            className={`rounded-full px-2 py-1 text-12 ${viewMode === "waterfall" ? "btn" : "btn-ghost"}`}
+            onClick={() => onViewModeChange("waterfall")}
           >
-            {tier === "compact"
-              ? t.canvasDensityCompact
-              : tier === "comfortable"
-                ? t.canvasDensityComfortable
-                : t.canvasDensitySpacious}
+            {t.canvasViewWaterfall}
           </button>
-        ))}
+          <button
+            type="button"
+            data-testid="canvas-view-graph"
+            aria-pressed={viewMode === "graph"}
+            className={`rounded-full px-2 py-1 text-12 ${viewMode === "graph" ? "btn" : "btn-ghost"}`}
+            onClick={() => onViewModeChange("graph")}
+          >
+            {t.canvasViewGraph}
+          </button>
+        </div>
+
+        <div className="canvas-filter-pair">
+          <MultiSelectFilter
+            label={t.canvasFilterScene}
+            options={sceneOptions.map((option) => ({
+              value: option.key,
+              label: `${option.label} (${option.count})`,
+            }))}
+            selected={selectedScenes}
+            onToggle={(value) => onScenesChange(toggleInList(selectedScenes, value))}
+            onClear={() => onScenesChange(null)}
+          />
+
+          <MultiSelectFilter
+            label={t.canvasFilterKind}
+            options={kindOptions.map((option) => ({ value: option.kind, label: option.label }))}
+            selected={selectedKinds}
+            onToggle={(value) => onKindsChange(toggleInList(selectedKinds, value))}
+            onClear={() => onKindsChange(null)}
+          />
+        </div>
+        <div className="canvas-search-box relative">
+          <Search
+            size={12}
+            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle"
+          />
+          <input
+            data-testid="canvas-search-input"
+            className="input py-1 pl-6 text-12"
+            placeholder={
+              viewMode === "graph"
+                ? (t.canvasSearchNodesPlaceholder ?? t.canvasSearchPlaceholder)
+                : t.canvasSearchPlaceholder
+            }
+            value={keyword}
+            onChange={(event) => onKeywordChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (viewMode !== "graph") return;
+              const count = searchResults?.length ?? 0;
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                if (count > 0) {
+                  setSearchSelectedIndex((prev) => (prev + 1) % count);
+                }
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                if (count > 0) {
+                  setSearchSelectedIndex((prev) => (prev - 1 + count) % count);
+                }
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                if (count > 0 && searchResults?.[searchSelectedIndex]) {
+                  onSelectSearchResult?.(searchResults[searchSelectedIndex]);
+                }
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                onKeywordChange("");
+              }
+            }}
+          />
+          {viewMode === "graph" && keyword.trim().length > 0 && (
+            <CanvasSearchResults
+              results={searchResults ?? []}
+              selectedIndex={searchSelectedIndex}
+              onSelect={(item) => {
+                onSelectSearchResult?.(item);
+              }}
+              onClose={() => onKeywordChange("")}
+            />
+          )}
+        </div>
+
+        {trailingActions && <div className="canvas-create-actions">{trailingActions}</div>}
       </div>
+      <div className="canvas-layout-tools">
+        <div className="canvas-density-selector" title={t.canvasDensityLabel}>
+          {(["compact", "comfortable", "spacious"] as const).map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              aria-pressed={density === tier}
+              className={`rounded-full px-2 py-1 text-12 ${density === tier ? "btn" : "btn-ghost"}`}
+              onClick={() => onDensityChange(tier)}
+            >
+              {tier === "compact"
+                ? t.canvasDensityCompact
+                : tier === "comfortable"
+                  ? t.canvasDensityComfortable
+                  : t.canvasDensitySpacious}
+            </button>
+          ))}
+        </div>
 
-      <button
-        type="button"
-        className="btn-ghost btn-sm"
-        title={tidyLabel}
-        aria-label={tidyLabel}
-        onClick={onTidyLayout}
-      >
-        <LayoutGrid size={14} />
-        {tidyLabel}
-      </button>
-      {/* §5.2 图标按钮：本地化 aria-label + 可见 tooltip（下一步会发生什么） */}
-      <button
-        type="button"
-        className="btn-ghost btn-sm"
-        title={fitLabel}
-        aria-label={fitLabel}
-        onClick={onFitView}
-      >
-        <Maximize size={14} />
-      </button>
-
-      {trailingActions}
-    </div>
+        <button
+          type="button"
+          className="btn-ghost btn-sm"
+          title={tidyLabel}
+          aria-label={tidyLabel}
+          onClick={onTidyLayout}
+        >
+          <LayoutGrid size={14} />
+          {tidyLabel}
+        </button>
+        {/* §5.2 图标按钮：本地化 aria-label + 可见 tooltip（下一步会发生什么） */}
+        <button
+          type="button"
+          className="btn-ghost btn-sm"
+          title={fitLabel}
+          aria-label={fitLabel}
+          onClick={onFitView}
+        >
+          <Maximize size={14} />
+        </button>
+      </div>
+    </>
   );
 }

@@ -65,7 +65,12 @@ export function SeriesCompilationPanel({
   const { t } = useI18n();
   const list = useCompilationList(projectId);
   return (
-    <section className="panel space-y-3 p-4" aria-labelledby="series-heading">
+    <section
+      id="delivery-compilation"
+      tabIndex={-1}
+      className="panel delivery-compilation-desk space-y-3 p-4"
+      aria-labelledby="series-heading"
+    >
       <div>
         <h2 id="series-heading" className="text-18 font-medium text-fg-heading">
           {t.seriesTitle}
@@ -76,7 +81,7 @@ export function SeriesCompilationPanel({
       {list.isLoading ? (
         <p className="text-13 text-fg-subtle">{t.loading}</p>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="delivery-aspect-grid gap-3">
           {ASSEMBLY_ASPECTS.map((aspect) => (
             <AspectCompilation
               key={aspect}

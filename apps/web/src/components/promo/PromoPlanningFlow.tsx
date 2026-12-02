@@ -28,7 +28,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { type ClipBrief, ClipBriefSchema } from "@muvka/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 /** 三段策划文档的工作区标识。 */
 type PlanningKind = "skeleton" | "strategy" | "clip_plan";
@@ -91,12 +91,49 @@ function optionList(values: string[]): ClipPlanOption[] {
 
 /** 渲染三段策划卡片：世界圣经 → 叙事策略 → 片段计划。买量（`game_promo`）剧本页的整页内容。 */
 export function PromoPlanningFlow({ projectId }: { projectId: string }) {
-  // 骨架 / 策略生成任务结束后失效文档查询，页面不再停在 v0。
+  const { t } = useI18n();
+  const [active, setActive] = useState<PlanningKind>("skeleton");
   useWorkspaceTaskRefresh(projectId);
+  useEffect(() => {
+    const readHash = () => {
+      const match = kinds.find(({ kind }) => "#" + kind.replace("_", "-") === window.location.hash);
+      setActive(match?.kind ?? "skeleton");
+    };
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    window.addEventListener("popstate", readHash);
+    return () => {
+      window.removeEventListener("hashchange", readHash);
+      window.removeEventListener("popstate", readHash);
+    };
+  }, []);
   return (
-    <div className="space-y-4" data-testid="promo-planning-flow">
+    <div className="promo-planning-desk" data-testid="promo-planning-flow">
+      <nav className="promo-planning-index" aria-label={t.script}>
+        {kinds.map((spec) => {
+          const href = "#" + spec.kind.replace("_", "-");
+          return (
+            <a
+              key={spec.kind}
+              href={href}
+              className="stage-filter-choice"
+              aria-current={active === spec.kind ? "location" : undefined}
+              onClick={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                if (window.location.hash !== href) window.history.pushState(null, "", href);
+                setActive(spec.kind);
+              }}
+            >
+              {t[spec.eyebrowKey]}
+            </a>
+          );
+        })}
+      </nav>
       {kinds.map((spec) => (
-        <PromoPlanningCard key={spec.kind} projectId={projectId} spec={spec} />
+        <div key={spec.kind} hidden={active !== spec.kind} id={spec.kind.replace("_", "-")}>
+          <PromoPlanningCard projectId={projectId} spec={spec} />
+        </div>
       ))}
     </div>
   );
@@ -180,7 +217,6 @@ function PromoPlanningCard({
     <section className="panel result-surface space-y-3 p-4" data-state={state}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-12 uppercase tracking-wide text-fg-subtle">{t[spec.eyebrowKey]}</p>
           <h2 className="text-18 font-medium text-fg-heading">{t[spec.titleKey]}</h2>
           {state === "empty" && <p className="mt-1 text-12 text-fg-subtle">{t[spec.nextKey]}</p>}
         </div>

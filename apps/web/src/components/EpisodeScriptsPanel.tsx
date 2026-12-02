@@ -1,29 +1,12 @@
 "use client";
 
-/**
- * 多集剧本账本（项目 1:N 剧集）：列出全部剧集，并为选中那集提供「先读后改」的 markdown 编辑器。
- *
- * 数据通道：`episodes` 列表查询（有活动任务时 5s 轮询，空闲停）、按选中 id 打开的 `episode` 详情查询，
- * 以及 PUT/POST/DELETE 同一路由的写请求；剧集正文通常由 Agent 的 `<scriptItem>` 输出写入，手工新建与
- * 编辑是给修稿和导入用的。
- * 边界：任务派发归 `CreativeDocumentGenerateButton`，正文渲染与保存 UI 归 `MarkdownEditor`，删除确认归
- * `ConfirmDialog`（走组件内 `useConfirm`，不用浏览器原生确认框）。
- * 状态集合：列表 loading、列表空（含 Agent 正在写的「incoming」流卡片）、详情 loading、详情错误（不额外
- * 渲染）、保存中（编辑器禁用）、删除中。空列表且有 incoming 流时不显示空态，先让流内容占位。
- * 刷新与进度：任务查询（`tasksQueryKey`）里分集剧本任务离开活动态时失效 episodes 查询（新集在列表里还没
- * 有行，列表自己的轮询不会触发）；生成中显示已用时与「取消」（`tasks/{id}/cancel`）；已有集数达到项目总集数
- * （项目摘要的 `episodeCount`）时禁用「生成下一集」并提示。
- * 响应式：窄屏单列纵向堆叠，`lg` 起选中某集后列表在左、编辑器在右（不必滚过整张列表）；行内元素 `truncate`。动画：仅加载面板与按钮的既有动画。
- * 不变量：写回带 `expectedVersion`（选中的版本号），并发改动会被服务端拒绝而不是覆盖；删除必须先过确认。
- * 被 `EpisodeScriptsPanel.test.ts`、`progressiveLoading.test.ts`、`EmptyState.test.tsx` 按源码文本扫描：
- * 不得出现浏览器原生确认框调用，必须保留 `episodes.isLoading`、`selected.isLoading` 与 `EmptyState`。
- */
-
+/** 分集剧本写作桌：正文按需加载，草稿留在原集直至保存或确认丢弃。 */
 import { useConfirm } from "@/components/ConfirmDialog";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingTextView } from "@/components/StreamingOutput";
+import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import {
@@ -44,7 +27,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   activeEpisodeScriptTask,
   diffEpisodeScriptTasks,
-  episodeEditorKey,
   formatElapsed,
   isEpisodeLimitReached,
 } from "./EpisodeScriptsPanel.logic";
@@ -70,22 +52,18 @@ export interface EpisodeFull extends EpisodeSummary {
   content: string;
 }
 
-/**
- * 剧集列表 + 选中集的编辑器。
- *
- * `selectedId` 是组件内 state（点已选中的行会取消选中）；正文来自详情查询，编辑草稿留在 `MarkdownEditor`
- * 内部，保存成功才以服务端内容为准。`onFocusEpisode` 让宿主页面同步它自己的选中态（例如工作区 tab）。
- */
 export function EpisodeScriptsPanel({
   projectId,
   onFocusEpisode,
+  requestedEpisodeId,
 }: {
   projectId: string;
+  requestedEpisodeId?: string | null;
   onFocusEpisode?: (episodeId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chosenId, setSelectedId] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
   const episodes = useQuery({
@@ -96,6 +74,61 @@ export function EpisodeScriptsPanel({
       (data) => data?.episodes,
     ),
   });
+
+  const rows = episodes.data?.episodes ?? [];
+  const requested = rows.find((row) => row.id === requestedEpisodeId)?.id ?? null;
+  const selectedId = chosenId ?? requested ?? rows[0]?.id ?? null;
+  const appliedRequest = useRef<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [baseVersion, setBaseVersion] = useState<number | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const discardMessage = locale === "zh"
+    ? "切换分集会丢弃当前未保存的更改。"
+    : locale === "ja"
+      ? "エピソードを切り替えると、未保存の変更が破棄されます。"
+      : "Switching episodes will discard unsaved changes.";
+  const overwriteMessage = locale === "zh"
+    ? "保存此草稿将覆盖当前已保存的版本。是否继续？"
+    : locale === "ja"
+      ? "この下書きを保存すると、現在の保存済みバージョンが上書きされます。続行しますか？"
+      : "Saving this draft will replace the current saved version. Continue?";
+  const closeEditor = () => {
+    setEditing(false);
+    setDraft("");
+    setConflict(false);
+    setBaseVersion(null);
+  };
+  const switchEpisode = async (id: string) => {
+    if (id === selectedId) return;
+    if (editing && !(await confirm({ message: discardMessage, confirmLabel: t.rewriteDiscard, destructive: true }))) return;
+    closeEditor();
+    setSelectedId(id);
+    setHistoryOpen(false);
+    onFocusEpisode?.(id);
+  };
+
+  // 外部深链在编辑结束后再应用，不能抢走原集的编辑器。
+  useEffect(() => {
+    if (!requested) appliedRequest.current = null;
+    if (!requested || editing || appliedRequest.current === requested) return;
+    appliedRequest.current = requested;
+    if (requested !== selectedId) {
+      setSelectedId(requested);
+      setHistoryOpen(false);
+    }
+  }, [editing, requested, selectedId]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editing]);
 
   const selected = useQuery({
     queryKey: ["episode", projectId, selectedId],
@@ -126,6 +159,7 @@ export function EpisodeScriptsPanel({
     activeTaskIds.current = diff.activeIds;
     if (diff.finished) {
       void queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["episode", projectId] });
     }
   }, [tasks.data, queryClient, projectId]);
 
@@ -163,7 +197,10 @@ export function EpisodeScriptsPanel({
         json: {},
       }),
     onSuccess: (data) => {
+      queryClient.setQueryData(["episode", projectId, data.episode.id], data);
       setSelectedId(data.episode.id);
+      setHistoryOpen(false);
+      onFocusEpisode?.(data.episode.id);
       invalidate();
     },
     onError: (error) => {
@@ -173,19 +210,19 @@ export function EpisodeScriptsPanel({
   });
 
   const save = useMutation({
-    // 带 expectedVersion 的乐观并发写：版本落后时服务端拒绝，避免覆盖 Agent 或别处的更新；
-    // 失败只在反馈条提示，编辑器里的草稿不丢，用户可以再存一次。
-    mutationFn: (next: { name: string; content: string }) =>
-      api(`/api/projects/${projectId}/episodes/${selectedId}`, {
+    mutationFn: (next: { name: string; content: string; expectedVersion: number }) =>
+      api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes/${selectedId}`, {
         method: "PUT",
-        json: { ...next, expectedVersion: selected.data?.episode?.version ?? 0 },
+        json: next,
       }),
-    onSuccess: invalidate,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["episode", projectId, data.episode.id], data);
+      void queryClient.invalidateQueries({ queryKey: ["episode-revisions", projectId, data.episode.id] });
+      invalidate();
+    },
     onError: (error) => {
       if (error instanceof Error && error.message === "version_conflict") {
-        // 409 = 这一集在别的窗口/Agent 已被更新。失效列表与详情拿回最新版本，否则 staleTime 内
-        // 重试永远带着旧 expectedVersion 再撞 409；草稿不自动覆盖，按编辑器版本 key 的既有语义
-        // 交给用户核对后再保存。
+        setConflict(true);
         invalidate();
         useFeedbackStore
           .getState()
@@ -201,7 +238,12 @@ export function EpisodeScriptsPanel({
     // 删除不检查版本；成功后清空选中，避免详情查询继续指向已删除的 id。
     mutationFn: (id: string) =>
       api(`/api/projects/${projectId}/episodes/${id}`, { method: "DELETE" }),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      closeEditor();
+      setHistoryOpen(false);
+      queryClient.setQueryData<{ episodes: EpisodeSummary[] }>(["episodes", projectId], (data) =>
+        data && { episodes: data.episodes.filter((row) => row.id !== id) },
+      );
       setSelectedId(null);
       invalidate();
     },
@@ -226,7 +268,6 @@ export function EpisodeScriptsPanel({
     remove.mutate(selectedId);
   };
 
-  const rows = episodes.data?.episodes ?? [];
   const episode = selected.data?.episode;
 
   // Agent 写剧本时用的流键有两种：页面已选中时按真实 id，未选中时按推断出的集号；两个都订阅，谁能用用谁。
@@ -234,20 +275,150 @@ export function EpisodeScriptsPanel({
   const streamByNum = useGenerationStream(episode ? `episode_script:ep#${episode.episode}` : null);
   const stream = pickActiveStream(streamById, streamByNum);
 
-  // Agent 还在写的新集还没有行，选不中，所以把这类活动流收成只读的「incoming」卡片显示；
-  // 已有对应剧集行的流由列表行自身体现，不再重复渲染。
   const incoming = useGenerationStreamsByPrefix("episode_script:").filter(
-    (s) => isStreaming(s) && !rows.some((ep) => s.key === `episode_script:${ep.id}`),
+    (slice) => isStreaming(slice) && !rows.some((row) =>
+      slice.key === `episode_script:${row.id}` || slice.key === `episode_script:ep#${row.episode}`,
+    ),
   );
+
+  // 历史组件只刷新修订查询；修订头变动后同步正文（恢复）和列表。
+  useEffect(() => {
+    if (!historyOpen || !selectedId) return;
+    const prefix = ["episode-revisions", projectId, selectedId];
+    const cache = queryClient.getQueryCache();
+    let version = Math.max(-1, ...queryClient.getQueriesData<{ version: number }>({ queryKey: prefix })
+      .map(([, data]) => data?.version ?? -1));
+    return cache.subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "success" ||
+        !prefix.every((part, index) => event.query.queryKey[index] === part)) return;
+      const next = (event.query.state.data as { version?: number } | undefined)?.version;
+      if (next === undefined || next <= version) return;
+      version = next;
+      void queryClient.invalidateQueries({ queryKey: ["episode", projectId, selectedId] });
+      void queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
+    });
+  }, [historyOpen, projectId, queryClient, selectedId]);
 
   const limitReached = isEpisodeLimitReached(rows.length, totalEpisodes);
   const elapsedFrom = activeTask?.startTime ?? activeTask?.createdAt ?? now;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-14 font-medium text-fg-heading">{t.episodeScripts}</h2>
-        <div className="flex items-start gap-2">
+    <div className="script-writing-surface">
+      <div className="script-reader-layout">
+        {selectedId && (
+          <div className="script-reader-bar">
+            <label className="script-episode-picker text-13 text-fg-muted">
+              {t.selectEpisode}
+              <select
+                className="input"
+                value={selectedId}
+                disabled={save.isPending || remove.isPending || create.isPending}
+                onChange={(event) => void switchEpisode(event.target.value)}
+              >
+                {!rows.some((row) => row.id === selectedId) && (
+                  <option value={selectedId}>{episode?.name ?? t.loading}</option>
+                )}
+                {rows.map((row) => (
+                  <option key={row.id} value={row.id}>#{row.episode} · {row.name || t.empty}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <div className="script-reader-slot">
+          {episodes.isLoading || (selectedId && selected.isLoading) ? (
+            <LoadingPanel label={t.loading} className="min-h-32" />
+          ) : (episodes.isError && !episodes.data) || (selectedId && selected.isError && !episode) ? (
+            <div role="alert" className="panel space-y-2 p-4">
+              <p>{t.failedToLoadWorkspace}</p>
+              <button type="button" className="btn-ghost" onClick={() => void (selectedId ? selected.refetch() : episodes.refetch())}>
+                {t.retry}
+              </button>
+            </div>
+          ) : episode ? (
+            <article className="script-reader">
+              {editing && (conflict || baseVersion !== episode.version) && (
+                <div className="panel space-y-2 p-3" role="alert">
+                  <p>{t.versionConflict}</p>
+                  <details className="text-13">
+                    <summary className="cursor-pointer">v{episode.version} · {episode.name}</summary>
+                    <p className="whitespace-pre-wrap">{episode.content}</p>
+                  </details>
+                </div>
+              )}
+              <MarkdownEditor
+                key={episode.id}
+                content={episode.content}
+                title={episode.name}
+                titlePlaceholder={t.episodeTitle}
+                saving={save.isPending}
+                draftState={{
+                  value: draft,
+                  editing,
+                  onChange: setDraft,
+                  onEditingChange: (next) => {
+                    if (next) {
+                      if (create.isPending || remove.isPending) return;
+                      setSelectedId(episode.id);
+                      setHistoryOpen(false);
+                      setBaseVersion(episode.version);
+                      setEditing(true);
+                    } else closeEditor();
+                  },
+                }}
+                onSave={async ({ content, title }) => {
+                  let expectedVersion = baseVersion ?? episode.version;
+                  if (conflict) {
+                    if (selected.isFetching || !(await confirm({
+                      message: overwriteMessage,
+                      confirmLabel: t.save,
+                      destructive: true,
+                    }))) throw new Error("save_not_confirmed");
+                    expectedVersion = episode.version;
+                  }
+                  await save.mutateAsync({ name: title ?? episode.name, content, expectedVersion });
+                }}
+                heightClass="min-h-48"
+                streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
+              />
+            </article>
+          ) : incoming.length === 0 && (
+            <EmptyState spec={{ variant: "action", iconKey: "action", titleKey: "workflowGuideEmptyActionTitle", bodyKey: "noEpisodes" }} />
+          )}
+        </div>
+      </div>
+
+      {(activeTask || incoming.length > 0) && (
+        <section aria-label={t.generating} className="panel script-progress space-y-2">
+          {activeTask && (
+            <div role="status" className="script-progress-line text-12 text-fg-muted">
+              <span className="tabular-nums">
+                {interpolateMessage(t.episodeScriptsElapsed, {
+                  time: formatElapsed(now - elapsedFrom),
+                })}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={cancelTask.isPending}
+                onClick={() => cancelTask.mutate(activeTask.id)}
+              >
+                {t.cancel}
+              </button>
+            </div>
+          )}
+
+          {incoming.map((s) => (
+            <div key={s.key} className="panel result-surface p-3">
+              <StreamingTextView text={s.text} className="text-14" plain />
+            </div>
+          ))}
+        </section>
+      )}
+
+      <details className="panel script-secondary" open={episode ? undefined : true}>
+        <summary>{t.uiActions}</summary>
+        <div className="script-action-row">
           {/* Agent 正在写新集时先收起派发入口，避免同一时间再派一集。 */}
           {incoming.length === 0 &&
             (limitReached ? (
@@ -269,109 +440,55 @@ export function EpisodeScriptsPanel({
           <button
             type="button"
             className="btn-ghost"
-            disabled={create.isPending}
+            disabled={create.isPending || editing}
             onClick={() => create.mutate()}
           >
             {t.newEpisode}
           </button>
+          {episode && (
+            <button
+              type="button"
+              className="btn-ghost text-status-danger-fg"
+              disabled={editing || remove.isPending}
+              onClick={removeSelectedEpisode}
+            >
+              {t.delete}
+            </button>
+          )}
         </div>
-      </div>
+      </details>
 
-      {activeTask && (
-        <div className="flex items-center gap-3 text-12 text-fg-muted">
-          <span className="tabular-nums">
-            {interpolateMessage(t.episodeScriptsElapsed, {
-              time: formatElapsed(now - elapsedFrom),
-            })}
-          </span>
-          <button
-            type="button"
-            className="btn-ghost"
-            disabled={cancelTask.isPending}
-            onClick={() => cancelTask.mutate(activeTask.id)}
-          >
-            {t.cancel}
-          </button>
-        </div>
+      {episode && !editing && (
+        <details key={episode.id} className="panel script-secondary" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <summary>{t.episodeRevisionHistory}</summary>
+          {historyOpen && (
+            <EpisodeRevisionHistory
+              projectId={projectId}
+              episodeId={episode.id}
+              labels={{
+                title: t.episodeRevisionHistory,
+                retention: (limit) => t.episodeRevisionRetention.replace("{limit}", String(limit)),
+                savePointName: t.episodeRevisionSavePointName,
+                createSavePoint: t.episodeRevisionCreateSavePoint,
+                loading: t.loading,
+                loadFailed: t.episodeRevisionLoadFailed,
+                automaticSnapshot: (version) => t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
+                restore: t.restore,
+                diffSummary: (changed, opaque) => t.episodeRevisionDiffSummary.replace("{changed}", String(changed)).replace("{opaque}", String(opaque)),
+                restoreFailed: t.episodeRevisionRestoreFailed,
+                nextPage: t.nextPage,
+                previousPage: t.previousPage,
+              }}
+              onConfirmRestore={() => confirm({
+                title: t.episodeRevisionRestoreTitle,
+                message: t.episodeRevisionRestoreConfirm,
+                confirmLabel: t.restore,
+                destructive: true,
+              })}
+            />
+          )}
+        </details>
       )}
-
-      {incoming.map((s) => (
-        <div key={s.key} className="panel result-surface p-3">
-          <StreamingTextView text={s.text} className="text-14" plain />
-        </div>
-      ))}
-
-      <div className={selectedId ? "grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}>
-        {episodes.isLoading ? (
-          <LoadingPanel label={t.loading} className="min-h-32" />
-        ) : rows.length === 0 && incoming.length === 0 ? (
-          <EmptyState
-            spec={{
-              variant: "action",
-              iconKey: "action",
-              titleKey: "workflowGuideEmptyActionTitle",
-              bodyKey: "noEpisodes",
-              primaryCta: { labelKey: "newEpisode", onClick: () => create.mutate() },
-            }}
-          />
-        ) : (
-          <div className="panel divide-y divide-line self-start">
-            {rows.map((ep) => (
-              <button
-                type="button"
-                key={ep.id}
-                className={`flex w-full items-center gap-3 px-3 py-2 text-left text-13 hover:bg-hover ${
-                  selectedId === ep.id ? "bg-chip" : ""
-                }`}
-                onClick={() => {
-                  // 点已选中的行取消选中；同时把选中变化告诉宿主页面。
-                  onFocusEpisode?.(ep.id);
-                  setSelectedId(selectedId === ep.id ? null : ep.id);
-                }}
-              >
-                <span className="chip w-12 shrink-0 justify-center bg-chip tabular-nums text-fg-muted">
-                  EP{ep.episode}
-                </span>
-                <span className="flex-1 truncate text-fg">{ep.name || t.empty}</span>
-                <span className="text-12 text-fg-subtle">v{ep.version}</span>
-                <span className="text-12 text-fg-subtle">
-                  {new Date(ep.updatedAt).toLocaleString()}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        {selectedId &&
-          (selected.isLoading ? (
-            <LoadingPanel label={t.loading} className="min-h-[50vh]" />
-          ) : (
-            episode && (
-              <MarkdownEditor
-                // key 随版本变化重建编辑器（草稿随后端版本走），见 `episodeEditorKey`。
-                key={episodeEditorKey(episode)}
-                content={episode.content}
-                title={episode.name}
-                titlePlaceholder={t.episodeTitle}
-                saving={save.isPending}
-                onSave={({ content, title }) =>
-                  save.mutateAsync({ name: title ?? episode.name, content })
-                }
-                heightClass="min-h-[50vh]"
-                streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
-                toolbar={
-                  <button
-                    type="button"
-                    className="btn-ghost text-status-danger-fg"
-                    disabled={remove.isPending}
-                    onClick={removeSelectedEpisode}
-                  >
-                    {t.delete}
-                  </button>
-                }
-              />
-            )
-          ))}
-      </div>
       {dialog}
     </div>
   );

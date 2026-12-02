@@ -73,6 +73,10 @@ describe("production track row wiring (source tripwire)", () => {
     expect(productionSource).toContain("kind={previewMedia.kind}");
     expect(productionSource).toContain("state={previewMedia.state}");
     // 点开放大的入口跟着同一个 src：失败轨没有可打开的误导性图片。
-    expect(productionSource).toContain("previewMedia.src\n                    ? () =>");
+    const sourceProp = productionSource.indexOf("src={previewMedia.src}");
+    const trackPreview = productionSource.slice(sourceProp, productionSource.indexOf("/>", sourceProp));
+    expect(trackPreview).toMatch(/onClick=\{\s*previewMedia\.src\s*\?\s*\(\) =>\s*setPreview\(/);
+    expect(trackPreview).toContain("src: previewMedia.src");
+    expect(trackPreview).toMatch(/\}\)\s*:\s*undefined/);
   });
 });

@@ -84,10 +84,9 @@ describe("video tracks panel batch controls", () => {
     );
     const panel = functionSlice(source, "function EpisodeTracksPanel");
 
-    // 标题行保留，但手动「建轨」动作已删除：分镜一写库就由服务端投影成轨道。
-    expect(panel).toContain(
-      '<h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>',
-    );
+    // 当前步骤给出制作目标，每张轨道卡都能按轨道名称和序号辨识。
+    expect(panel).toContain("t.productionMakeClips");
+    expect(panel).toContain("aria-label={`${t.videoTracks} #${track.order + 1}`}");
     expect(panel).not.toContain("t.buildTracks");
     expect(panel).not.toContain("build.mutate()");
     expect(panel).not.toContain('method: "POST",\n        json: { scriptEpisodeId: episodeId }');
@@ -113,7 +112,7 @@ describe("video tracks panel batch controls", () => {
     );
     const panel = functionSlice(source, "function EpisodeTracksPanel");
 
-    const tracksAt = panel.indexOf("tracks.map((track) => {");
+    const tracksAt = panel.indexOf("trackPage.items.map((track) => {");
     const collapsedAt = panel.indexOf(
       "<CollapsibleDiagnostics label={t.productionContinuityDetails}>",
     );

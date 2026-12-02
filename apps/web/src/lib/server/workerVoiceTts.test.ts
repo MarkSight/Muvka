@@ -28,6 +28,8 @@ import {
   storyboards,
   voiceProfiles,
 } from "@muvka/db";
+import { BUILTIN_PROVIDERS } from "@muvka/providers";
+import { connectionKindsForDefinition } from "@muvka/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,12 +39,25 @@ import {
   voiceTask,
 } from "./__fixtures__/voiceWorkerKit";
 import { balance } from "./commerce";
+import { defaultModelRefForKind } from "./defaultModels";
 import { encodeModelRef } from "./llm";
 import { loadShotDialogueLines } from "./shotDialogueTimeline";
 
 const fakeProvider = vi.hoisted(() => ({
   speech: [] as Record<string, unknown>[],
   failInput: null as string | null,
+  comfyCalls: [] as string[],
+  comfyGraph: null as Record<string, unknown> | null,
+  comfyFailure: null as "execution" | "receipt" | null,
+}));
+
+vi.mock("./ffmpeg", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ffmpeg")>()),
+  runFfmpeg: async (args: string[]) => {
+    const output = args.at(-1);
+    if (!output) throw new Error("missing ffmpeg output");
+    writeFileSync(output, "RIFF....WAVE");
+  },
 }));
 
 vi.mock("./outboundPolicy", () => {
@@ -59,12 +74,56 @@ vi.mock("./outboundPolicy", () => {
   };
   return {
     providerPolicyFetch: (url: string, init?: RequestInit) => fake(String(url), init),
-    fetchWithOutboundPolicy: (url: string, init?: RequestInit) => fake(String(url), init),
+    fetchWithOutboundPolicy: async (url: string, options?: { init?: RequestInit }) => {
+      const path = new URL(url).pathname;
+      fakeProvider.comfyCalls.push(path);
+      if (path === "/system_stats") {
+        return Response.json({ system: { argv: ["main.py", "--input-directory", "/gpu/input"] } });
+      }
+      if (path === "/upload/image") {
+        const file = (options?.init?.body as FormData).get("image");
+        if (!(file instanceof File) || file.type !== "audio/wav")
+          return new Response(null, { status: 400 });
+        return Response.json({ name: file.name, type: "input", subfolder: "" });
+      }
+      if (path === "/prompt") {
+        fakeProvider.comfyGraph = JSON.parse(String(options?.init?.body)).prompt;
+        if (fakeProvider.comfyFailure === "receipt") return new Response(null, { status: 503 });
+        return Response.json({ prompt_id: "speech-123" });
+      }
+      if (path === "/history/speech-123") {
+        if (fakeProvider.comfyFailure === "execution") {
+          return Response.json({
+            "speech-123": {
+              status: {
+                status_str: "error",
+                messages: [
+                  [
+                    "execution_error",
+                    { node_type: "Drama3TTS", exception_message: "Connection refused" },
+                  ],
+                ],
+              },
+            },
+          });
+        }
+        return Response.json({
+          "speech-123": {
+            status: { status_str: "success" },
+            outputs: { "2": { audio: [{ filename: "speech.flac", type: "temp", subfolder: "" }] } },
+          },
+        });
+      }
+      if (path === "/view" && new URL(url).searchParams.get("filename") === "speech.flac") {
+        return new Response("fLaC", { headers: { "content-type": "audio/flac" } });
+      }
+      return fake(String(url), options?.init);
+    },
   };
 });
 
 // 故意写在 mock 声明之后：worker 依赖上面替换掉的出站入口。
-import { runTtsGeneration, runVoiceBinding } from "./workers";
+import { resolveJobProvider, runTtsGeneration, runVoiceBinding } from "./workers";
 
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-voice-tts-"));
 const previousDataRoot = process.env.MUVKA_DATA_DIR;
@@ -73,6 +132,7 @@ const PRESET_MODEL = encodeModelRef(
   "Qwen3-TTS-12Hz-1.7B-CustomVoice",
 );
 const CLONE_MODEL = encodeModelRef("qwen3-tts-base-local", "Qwen3-TTS-12Hz-1.7B-Base");
+const DRAMA3_MODEL = encodeModelRef("comfyui", "comfyui-drama3-tts");
 
 beforeAll(() => {
   process.env.MUVKA_DATA_DIR = dataRoot;
@@ -89,6 +149,9 @@ afterAll(() => {
 beforeEach(() => {
   fakeProvider.speech = [];
   fakeProvider.failInput = null;
+  fakeProvider.comfyCalls = [];
+  fakeProvider.comfyGraph = null;
+  fakeProvider.comfyFailure = null;
 });
 
 const makeDb = () =>
@@ -268,6 +331,22 @@ const line = (
 const ttsTask = (model = CLONE_MODEL) =>
   voiceTask("tts_generation", { kind: "storyboard", id: "sb_1" }, model, {}, "task_tts");
 
+function seedDrama3Shot() {
+  const db = makeVoiceDb([
+    { id: "comfyui", models: ["comfyui-drama3-tts"] },
+    { id: "qwen3-tts-base-local", models: ["Qwen3-TTS-12Hz-1.7B-Base"] },
+  ]);
+  const profile = seedReadyProfile(db, dataRoot, {
+    name: "林晚音色",
+    gender: "female",
+    transcript: "林晚的锚点",
+    assetId: "ast_lin",
+  });
+  writeFileSync(join(dataRoot, "audio", `${profile.id}.wav`), "RIFF....WAVE");
+  seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+  return { db, profile };
+}
+
 describe("runTtsGeneration（按句克隆合成）", () => {
   it("每句一次 reference_clone：同角色同锚点、不同角色不同锚点，旁白用项目旁白音色", async () => {
     const db = makeDb();
@@ -354,6 +433,66 @@ describe("runTtsGeneration（按句克隆合成）", () => {
       .where(eq(mediaCandidates.selected, true))
       .all();
     expect(selected).toHaveLength(1);
+  });
+
+  it("选择 Drama3 时用角色已有音色生成并保存分镜配音", async () => {
+    const { db, profile } = seedDrama3Shot();
+
+    await runTtsGeneration(db, ttsTask(DRAMA3_MODEL), undefined, fakeDeps());
+
+    expect(fakeProvider.comfyCalls).toEqual([
+      "/system_stats",
+      "/upload/image",
+      "/prompt",
+      "/history/speech-123",
+      "/view",
+    ]);
+    expect(fakeProvider.comfyGraph).toEqual({
+      "1": {
+        class_type: "Drama3TTS",
+        inputs: {
+          text: "你来了",
+          reference_audio_path: expect.stringMatching(
+            /^\/gpu\/input\/muvka-drama3-[a-f0-9]+\.wav$/,
+          ),
+          reference_text: "林晚的锚点",
+          language: "auto",
+          seed: 0,
+        },
+      },
+      "2": { class_type: "PreviewAudio", inputs: { audio: ["1", 0] } },
+    });
+    expect(db.select().from(storyboards).get()).toMatchObject({
+      audioState: "succeeded",
+      audioPath: expect.stringMatching(/\.wav$/),
+    });
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toMatchObject([
+      { text: "你来了", model: "comfyui-drama3-tts", voiceProfileId: profile.id },
+    ]);
+  });
+
+  it("已启用的 ComfyUI 提供 Drama3，原语音回退仍选择已有模型", () => {
+    const { db } = seedDrama3Shot();
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "comfyui");
+    if (!def) throw new Error("missing ComfyUI definition");
+    expect(connectionKindsForDefinition(def)).toContain("tts");
+    expect(defaultModelRefForKind(db, "prj_1", "tts")).toBe(CLONE_MODEL);
+    expect(resolveJobProvider(db, "prj_1", "tts").modelName).toBe("Qwen3-TTS-12Hz-1.7B-Base");
+  });
+
+  it.each(["execution", "receipt"] as const)("Drama3 %s 失败时不重复提交", async (failure) => {
+    const { db } = seedDrama3Shot();
+    fakeProvider.comfyFailure = failure;
+
+    await expect(
+      runTtsGeneration(db, ttsTask(DRAMA3_MODEL), undefined, fakeDeps()),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining(failure === "execution" ? "Connection refused" : "503"),
+      retry: { retry: false },
+    });
+    expect(fakeProvider.comfyCalls.filter((path) => path === "/prompt")).toHaveLength(1);
+    expect(fakeProvider.comfyCalls).not.toContain("/view");
+    expect(db.select().from(storyboards).get()?.audioState).toBe("failed");
   });
 
   it("旁白句没有项目旁白音色：failed，错误带码 narrator_voice_missing，一句都不合成", async () => {

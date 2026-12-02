@@ -4,26 +4,7 @@ import { deflateSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
 
-/**
- * T-E05-F02-022 多种浏览器窗口宽度下的视觉、位置与无障碍浏览器验收。
- *
- * 使用独立 Data Root + 真实浏览器（系统 Chrome channel）；不调用任何真实 provider。
- * 截图是人工视觉审查的固定输入，axe、DOM 几何与溢出/遮挡断言负责可重复的机械裁决。
- *
- * 覆盖：
- * - D-001 固定桌面画布 composer 坐标 golden（任意视口宽度均 ≤2px）；
- * - D-002/D-003 桌面 Codex 式左栏（品牌→新会话→搜索/历史→状态→账户）、右上清空、
- *   设置/账户/预览只在左栏底部账户区；
- * - 固定桌面画布在多种窗口宽度下保持几何不变，窄窗口可横向滚动画布；
- * - D-014 两主题 × 三语言、document.lang、长姓名/长会话/长项目、内部无意外溢出/遮挡；
- * - D-013 账户菜单不被遮挡（z-index 六级）；
- * - 身份：匿名重定向、user（无预览入口）、admin（预览入口）、admin preview 态；
- * - 活动生成：timeline + sticky composer dock 在运行中请求下的几何与无障碍。
- *
- * 局限（任务块）：截图不是身份/数据正确性的唯一证据；不得用更新 baseline 掩盖
- * composer 位移——本文件的 golden 值来自壳层迁移前的六张基线图（见下），断言只在
- * D-001 容差内成立。
- */
+/** 首页的真实浏览器验收使用独立数据目录，涵盖响应式布局、主题、身份、生成会话与键盘操作。 */
 
 const SCREENSHOT_DIR = join(process.cwd(), "test-results/homeCreation/screenshots");
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
@@ -44,51 +25,16 @@ interface Box {
   height: number;
 }
 
-/**
- * D-011/D-013 固定桌面画布的窗口尺寸矩阵：只改变浏览器可视宽度，画布始终 1440px，
- * 左侧完整会话栏始终占 248px。
- */
+/** 侧栏在手机上收为抽屉。 */
 const TIERS: Record<Tier, { width: number; height: number; railWidth: number }> = {
   desktop: { width: 1440, height: 900, railWidth: 248 },
-  laptop: { width: 1024, height: 900, railWidth: 248 },
-  tablet: { width: 768, height: 900, railWidth: 248 },
-  mobile: { width: 375, height: 900, railWidth: 248 },
+  laptop: { width: 1024, height: 900, railWidth: 232 },
+  tablet: { width: 768, height: 900, railWidth: 200 },
+  mobile: { width: 375, height: 900, railWidth: 0 },
 };
 
 const TIER_ORDER: readonly Tier[] = ["desktop", "laptop", "tablet", "mobile"];
 const THEME_ORDER: readonly Theme[] = ["dark", "light"];
-
-/**
- * D-001 golden：`.creation-empty-composer-card` 外框（固定桌面画布坐标，单位 px）。
- *
- * 固定桌面画布 1440px，左栏 248px，中央列 1192px。空态主区上限 1040px、水平留白 16px，
- * 因此卡片 x = 248 + (1192-1040)/2 + 16 = 340，宽度 = 1040 - 32 = 1008。
- * 不同窗口宽度只改变视口可见范围，不改变这组画布坐标；所有档位共用这一组 golden。
- */
-const COMPOSER_GOLDEN: Record<Tier, Box> = {
-  desktop: { x: 340, y: 320, width: 1008, height: 256 },
-  laptop: { x: 340, y: 320, width: 1008, height: 256 },
-  tablet: { x: 340, y: 320, width: 1008, height: 256 },
-  mobile: { x: 340, y: 320, width: 1008, height: 256 },
-};
-
-/** D-001 容差（px）：任意视口宽度沿用同一桌面画布坐标。 */
-const D001_TOLERANCE: Record<Tier, number> = {
-  desktop: 2,
-  laptop: 2,
-  tablet: 2,
-  mobile: 2,
-};
-
-/** 基线语言：六张基线图都以 en 渲染，四边 golden 只在该语言下逐边可比。 */
-const EN_LOCALE = "en" as const;
-
-/**
- * D-001 空态“副标题底 → 生成卡顶”间距（px）。
- *
- * 三语言在固定画布上只改变副标题自身的内容度量，不改变卡片与副标题的固定间距。
- */
-const HERO_TAGLINE_TO_CARD_GAP = 20;
 
 /** 三语言长提示词验收文本（换行压力样本）。 */
 const LONG_PROMPT =
@@ -106,6 +52,7 @@ async function login(page: Page): Promise<void> {
   // 首次登录会顺带建出 Mark 账号；跳转要等壳层自己那趟 /api/auth/me 回来。
   await page.waitForURL("**/", { timeout: 45_000 });
   await expect(page.locator(".creation-shell")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".creation-center-inner")).toHaveAttribute("aria-busy", "false");
 }
 
 async function setTheme(page: Page, theme: Theme): Promise<void> {
@@ -230,67 +177,34 @@ async function assertNoSeriousAxeViolations(page: Page): Promise<void> {
   ).toEqual([]);
 }
 
-/** 窄窗口允许整页横向滚动，内部区域仍不得意外产生二级横向溢出。 */
-async function assertFixedCanvasScrollable(page: Page, label: string): Promise<void> {
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const measured = await withHmrRetry(page, `fixed canvas ${label}`, () =>
+async function assertResponsiveCanvas(page: Page, label: string): Promise<void> {
+  const measured = await withHmrRetry(page, label, () =>
     page.evaluate(() => {
-      const doc = document.documentElement;
-      const rect = (selector: string) => {
-        const node = document.querySelector(selector);
-        if (!(node instanceof HTMLElement)) return null;
-        const bounds = node.getBoundingClientRect();
-        return {
-          x: bounds.x,
-          width: bounds.width,
-          scrollWidth: node.scrollWidth,
-          clientWidth: node.clientWidth,
-        };
-      };
+      const center = document.querySelector<HTMLElement>(".creation-center")!;
+      const card = document.querySelector(
+        ".creation-empty-composer-card, .creation-composer-dock-card",
+      )!;
+      const bounds = center.getBoundingClientRect();
+      const composer = card.getBoundingClientRect();
       return {
-        documentScrollWidth: doc.scrollWidth,
-        documentClientWidth: doc.clientWidth,
-        documentScrollLeft: doc.scrollLeft,
-        shell: rect(".creation-shell"),
-        rail: rect(".creation-rail"),
-        center: rect(".creation-center"),
-        card: rect(".creation-empty-composer-card, .creation-composer-dock-card"),
-        workspaceView:
-          document.querySelector<HTMLElement>(".creation-workspace")?.dataset.workspaceView,
+        viewport: document.documentElement.clientWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        shell: document.querySelector(".creation-shell")!.getBoundingClientRect().width,
+        centerLeft: bounds.left,
+        centerRight: bounds.right,
+        centerOverflow: center.scrollWidth - center.clientWidth,
+        cardLeft: composer.left,
+        cardRight: composer.right,
       };
     }),
   );
-  expect(measured.shell, `${label}: shell missing`).not.toBeNull();
-  expect(measured.rail, `${label}: rail missing`).not.toBeNull();
-  expect(measured.center, `${label}: center missing`).not.toBeNull();
-  expect(measured.card, `${label}: composer missing`).not.toBeNull();
-  expect(measured.shell?.width, `${label}: canvas width`).toBe(1440);
-  expect(measured.rail?.width, `${label}: rail width`).toBe(248);
-  expect(measured.center?.x, `${label}: center start`).toBe(248);
-  // 两种已有工作区模板分别受 1040/920px 上限和两侧 16px 内边距约束。
-  const expectedCard =
-    measured.workspaceView === "timeline" ? { x: 400, width: 888 } : { x: 340, width: 1008 };
-  expect(measured.card?.x, `${label}: composer canvas x`).toBeCloseTo(expectedCard.x, 0);
-  expect(measured.card?.width, `${label}: composer width`).toBeCloseTo(expectedCard.width, 0);
-  expect(measured.documentScrollWidth, `${label}: document width`).toBeGreaterThanOrEqual(1440);
-  if (measured.documentClientWidth < 1440) {
-    expect(measured.documentScrollWidth, `${label}: horizontal scroll range`).toBeGreaterThan(
-      measured.documentClientWidth,
-    );
-    await page.evaluate(() => window.scrollTo({ left: document.documentElement.scrollWidth }));
-    const scrollLeft = await page.evaluate(() => document.documentElement.scrollLeft);
-    expect(scrollLeft, `${label}: page can scroll to the canvas right`).toBeGreaterThan(0);
-    await page.evaluate(() => window.scrollTo({ left: 0 }));
-  }
-  for (const [selector, region] of [
-    [".creation-center", measured.center],
-    [".creation-rail", measured.rail],
-  ] as const) {
-    if (!region) continue;
-    expect(region.scrollWidth, `${label}: ${selector} internal overflow`).toBeLessThanOrEqual(
-      region.clientWidth + 1,
-    );
-  }
+  const railWidth = TIER_ORDER.find((tier) => measured.viewport >= TIERS[tier].width);
+  expect(measured.centerLeft, label).toBe(railWidth ? TIERS[railWidth].railWidth : 0);
+  expect(measured.shell, label).toBe(measured.viewport);
+  expect(measured.documentWidth, label).toBeLessThanOrEqual(measured.viewport + 1);
+  expect(measured.centerOverflow, label).toBeLessThanOrEqual(1);
+  expect(measured.cardLeft, label).toBeGreaterThanOrEqual(measured.centerLeft);
+  expect(measured.cardRight, label).toBeLessThanOrEqual(measured.centerRight);
 }
 
 /** 读取元素外框（缺失时抛出，避免 null 进入断言）。 */
@@ -302,102 +216,34 @@ async function boundingBox(page: Page, selector: string): Promise<Box> {
   return { x: box.x, y: box.y, width: box.width, height: box.height };
 }
 
-/** D-001：中央生成卡坐标对比 golden，逐边容差。 */
-async function assertComposerGolden(page: Page, tier: Tier, screenshot: string): Promise<Box> {
-  const measured = await boundingBox(page, ".creation-empty-composer-card");
-  const golden = COMPOSER_GOLDEN[tier];
-  const tolerance = D001_TOLERANCE[tier];
-  // eslint-disable-next-line no-console
-  console.log(
-    `D-001 ${tier} (${screenshot}): ${JSON.stringify(measured)} golden=${JSON.stringify(golden)}`,
-  );
-  for (const edge of ["x", "y", "width", "height"] as const) {
-    expect
-      .soft(
-        Math.abs(measured[edge] - golden[edge]),
-        `D-001 ${tier}.${edge}: ${measured[edge]} vs golden ${golden[edge]} (tol ${tolerance}px)`,
-      )
-      .toBeLessThanOrEqual(tolerance);
-  }
-  return measured;
-}
-
-/**
- * D-001 / D-014：长提示词下的水平卡框不变量。
- *
- * golden 记录的是空输入态：卡片在中央列里垂直居中，提示词换行后 textarea 变高，
- * 卡片上边界必然上移（实测 zh/ja 长提示词下 desktop y 从 320 → 297.5，height 变高），
- * 这是内容撑高而不是“被挤压”。D-014 要求“三语言长文本不得挤压中央输入框”，
- * 对应的是水平方向不变量：x/width 仍须等于 D-001 golden，画布外溢由页面横向滚动承接，
- * 画布内部不额外产生横向滚动。空输入态的完整四边 golden 在清空提示词后单独断言。
- */
-async function assertComposerHorizontalFrame(page: Page, tier: Tier, label: string): Promise<void> {
-  const measured = await boundingBox(page, ".creation-empty-composer-card");
-  const golden = COMPOSER_GOLDEN[tier];
-  const tolerance = D001_TOLERANCE[tier];
-  // eslint-disable-next-line no-console
-  console.log(
-    `D-001 ${tier}.x/width (${label}, 长提示词): x=${measured.x} width=${measured.width} golden=${golden.x}/${golden.width}`,
-  );
-  expect
-    .soft(Math.abs(measured.x - golden.x), `D-001 ${tier}.x 长提示词: ${measured.x} vs ${golden.x}`)
-    .toBeLessThanOrEqual(tolerance);
-  expect
-    .soft(
-      Math.abs(measured.width - golden.width),
-      `D-001 ${tier}.width 长提示词: ${measured.width} vs ${golden.width}`,
-    )
-    .toBeLessThanOrEqual(tolerance);
-}
-
-/**
- * D-001 / D-014：非基线语言下的结构与水平不变量。
- *
- * 本地化文案可能改变标题/副标题的内容高度，但不会改变固定画布的水平几何；
- * D-001 的四边 golden 记录于 en，其余语言断言 x/width 与“副标题底 → 生成卡顶”固定间距。
- * 长提示词只撑高 textarea，不改变生成卡的固定宽度。
- */
-async function assertComposerLanguageInvariants(
-  page: Page,
-  tier: Tier,
-  label: string,
-): Promise<void> {
+/** 标题与生成卡共享左右边缘，文字可以随语言和视口自然换行。 */
+async function assertComposerLayout(page: Page, tier: Tier, label: string): Promise<void> {
+  const hero = await boundingBox(page, ".creation-hero");
   const card = await boundingBox(page, ".creation-empty-composer-card");
-  const tagline = await boundingBox(page, ".creation-hero-tagline");
-  const golden = COMPOSER_GOLDEN[tier];
-  const tolerance = D001_TOLERANCE[tier];
-  const gap = card.y - (tagline.y + tagline.height);
-  // eslint-disable-next-line no-console
-  console.log(
-    `D-001 ${tier} 语言不变量 (${label}): x=${card.x} width=${card.width} y=${card.y} height=${card.height} tagline→card=${gap}`,
-  );
-  expect
-    .soft(Math.abs(card.x - golden.x), `D-001 ${tier}.x (${label}): ${card.x} vs ${golden.x}`)
-    .toBeLessThanOrEqual(tolerance);
-  expect
-    .soft(
-      Math.abs(card.width - golden.width),
-      `D-001 ${tier}.width (${label}): ${card.width} vs ${golden.width}`,
-    )
-    .toBeLessThanOrEqual(tolerance);
-  expect
-    .soft(
-      Math.abs(gap - HERO_TAGLINE_TO_CARD_GAP),
-      `D-001 ${tier} 副标题→生成卡间距 (${label}): ${gap} vs ${HERO_TAGLINE_TO_CARD_GAP}`,
-    )
-    .toBeLessThanOrEqual(tolerance);
+  const submit = await boundingBox(page, ".generation-composer-submit");
+  expect(card.x, label).toBeCloseTo(hero.x, 0);
+  expect(card.width, label).toBeCloseTo(hero.width, 0);
+  expect(card.y - hero.y - hero.height, label).toBeCloseTo(tier === "mobile" ? 14 : 20, 0);
+  expect(Math.min(submit.width, submit.height), label).toBeGreaterThanOrEqual(44);
+  expect(submit.x + submit.width, label).toBeLessThanOrEqual(card.x + card.width);
 }
 
 /** D-002/D-003：桌面端左栏顺序、右上清空、状态/账户位置。 */
-async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
+async function assertNavigationChrome(page: Page, tier: Tier): Promise<void> {
   const rail = page.locator(".creation-rail");
+  const mobile = tier === "mobile";
+  const history = page.locator(".creation-topbar > button");
+  if (mobile) {
+    await expect(rail).toBeHidden();
+    await history.click();
+  }
   await expect(rail).toBeVisible();
   await expect(rail).toHaveAttribute("aria-hidden", "false");
 
   const railWidth = await withHmrRetry(page, "rail width", () =>
     rail.evaluate((el: HTMLElement) => el.getBoundingClientRect().width),
   );
-  expect(railWidth).toBe(TIERS[tier].railWidth);
+  expect(railWidth).toBeCloseTo(mobile ? 280 : TIERS[tier].railWidth, 0);
 
   // D-002: 左栏顺序 brand → primary action → search → navigation → status → account。
   const slotOrder = await withHmrRetry(page, "rail slot order", () =>
@@ -430,6 +276,12 @@ async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
     .evaluate((el: HTMLElement) => el.innerText.trim());
   expect(statusText.length).toBeGreaterThan(0);
 
+  if (mobile) {
+    await rail.getByRole("button", { name: "Close session history" }).click();
+    await expect(rail).toBeHidden();
+    await expect(history).toBeFocused();
+  }
+
   // 顶栏承载工作区/空间两 tab 与资产检查器开关；设置/账户/状态入口仍只在左栏。
   const topbar = page.locator(".creation-topbar");
   await expect(
@@ -438,18 +290,16 @@ async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
   await expect(
     topbar.getByRole("button", { name: /open assets|打开资产|アセットを開く/i }),
   ).toHaveCount(1);
-  await expect(topbar.getByRole("button")).toHaveCount(1);
+  await expect(topbar.locator(".studio-film-control")).toBeVisible();
+  await expect(topbar.getByRole("button")).toHaveCount(mobile ? 3 : 2);
   await expect(topbar.getByRole("tab")).toHaveCount(2);
   await expect(topbar.getByRole("tab", { name: "Create", exact: true })).toBeVisible();
   await expect(topbar.getByRole("tab", { name: "My space", exact: true })).toBeVisible();
 
-  // 固定桌面画布在所有视口下都不显示历史抽屉开关。
-  await expect(
-    page.getByRole("button", { name: /open session history|打开会话历史/i }),
-  ).toHaveCount(0);
+  await expect(history).toHaveCount(mobile ? 1 : 0);
 }
 
-/** D-013：固定桌面画布下中央列不被左栏/顶栏遮挡，生成卡完整落在中央列内。 */
+/** D-013：主视图中央列不被左栏/顶栏遮挡，生成卡完整落在中央列内。 */
 async function assertNoOcclusion(page: Page, tier: Tier): Promise<void> {
   const boxes = await withHmrRetry(page, `occlusion ${tier}`, () =>
     page.evaluate(() => {
@@ -469,7 +319,7 @@ async function assertNoOcclusion(page: Page, tier: Tier): Promise<void> {
   );
   const { rail, center, topbar, card } = boxes;
   if (!center || !topbar) throw new Error("central region missing");
-  if (!rail) throw new Error("rail missing from the fixed desktop canvas");
+  if (!rail) throw new Error("navigation rail missing");
   // 固定完整侧栏与中央列不得重叠，顶栏从中央列起点开始。
   expect.soft(rail.right, `${tier}: rail/center 重叠`).toBeLessThanOrEqual(center.x + 0.5);
   expect.soft(topbar.x, `${tier}: topbar 覆盖左栏`).toBeGreaterThanOrEqual(rail.right - 0.5);
@@ -547,6 +397,65 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
 }
 
 test.describe.configure({ mode: "default" });
+
+test("轨道背景铺满窗口，可暂停、记住选择并响应系统减少动态效果", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await login(page);
+  const frame = page.locator(".studio-atmosphere > .studio-film-frame");
+  const film = frame.locator("video");
+  const control = page.locator(".creation-topbar .studio-film-control");
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => frame.boundingBox()).toEqual({ x: 0, y: 0, ...size });
+  }
+  await expect(
+    page.locator(".creation-shell .studio-film-frame, .creation-hero video"),
+  ).toHaveCount(0);
+  await expect(frame).toHaveCSS("pointer-events", "none");
+  const opacity = await frame.evaluate((el) => Number(getComputedStyle(el).opacity));
+  expect(opacity).toBeGreaterThan(0);
+  expect(opacity).toBeLessThanOrEqual(0.2);
+  await page.locator('[data-view-option="space"]').click();
+  await expect(page.locator(".creation-space")).toBeVisible();
+  await expect(film).toHaveCount(1);
+  await page.locator('[data-view-option="workspace"]').click();
+  await expect
+    .poll(() => film.evaluate((node: HTMLVideoElement) => node.currentTime))
+    .toBeGreaterThan(0);
+  await control.click();
+  await expect.poll(() => film.evaluate((node: HTMLVideoElement) => node.paused)).toBe(true);
+  await page.reload();
+  await expect(control).toBeVisible();
+  await expect(film).not.toHaveAttribute("src", /.+/);
+  await control.click();
+  await expect
+    .poll(() => film.evaluate((node: HTMLVideoElement) => node.currentTime))
+    .toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(control).toHaveCount(0);
+  await expect(film).not.toHaveAttribute("src", /.+/);
+  const posterLoaded = await film.evaluate(async (node: HTMLVideoElement) => {
+    const still = new Image();
+    still.src = node.poster;
+    await still.decode();
+    return still.naturalWidth;
+  });
+  expect(posterLoaded).toBeGreaterThanOrEqual(1024);
+  await page.route("**/studio/orbital-station.mp4", (route) => route.abort());
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(film).toHaveCount(0);
+  await expect(control).toHaveCount(0);
+  await expect(page.locator(".studio-atmosphere")).toHaveAttribute("data-motion", "off");
+  await expect(page.locator(".studio-film-frame")).toHaveCSS(
+    "background-image",
+    /amber-film\.webp/,
+  );
+  await expect(page.locator(".generation-composer-prompt-input")).toBeEditable();
+});
 
 /** UI 改版验收复用真实壳层；媒体查询只在读取边界造样本，不调用模型或改用户数据。 */
 test("D-UI: 主界面双主题层次、键盘焦点与既有操作", async ({ page }) => {
@@ -662,9 +571,18 @@ test("D-UI: 主界面双主题层次、键盘焦点与既有操作", async ({ pa
     await expect
       .soft(page.locator(".generation-composer-spec"))
       .toHaveCSS("border-top-width", "1px");
-    await expect
-      .soft(page.locator('.rail-session[data-active="true"]'))
-      .toHaveCSS("background-color", theme === "dark" ? "rgb(44, 44, 44)" : "rgb(229, 229, 229)");
+    const selectedColor = await page.evaluate(() => {
+      const sample = document.createElement("span");
+      sample.style.backgroundColor = "var(--studio-wash)";
+      document.body.append(sample);
+      const color = getComputedStyle(sample).backgroundColor;
+      sample.remove();
+      return color;
+    });
+    await expect(page.locator('.rail-session[data-active="true"]')).toHaveCSS(
+      "background-color",
+      selectedColor,
+    );
     for (const frame of await page.locator('[data-candidate-kind="image"]').all()) {
       expect((await frame.boundingBox())?.width).toBeLessThanOrEqual(176);
     }
@@ -690,14 +608,15 @@ test("D-UI: 主界面双主题层次、键盘焦点与既有操作", async ({ pa
     expect((await cancelled.boundingBox())!.height).toBeLessThanOrEqual(80);
     await expect(page.locator(".creation-center")).toHaveCSS(
       "background-color",
-      theme === "light" ? "rgb(255, 255, 255)" : "rgb(20, 20, 20)",
+      "rgba(0, 0, 0, 0)",
     );
+    await expect(page.locator(".studio-atmosphere")).toHaveCSS("pointer-events", "none");
     await screenshot(page, `ui-polish-${theme}-timeline.png`);
     await assertNoSeriousAxeViolations(page);
     await page.emulateMedia({ reducedMotion: "reduce" });
     expect(
       await page
-        .locator(".creation-center")
+        .locator(".studio-atmosphere")
         .evaluate((el) => getComputedStyle(el, "::before").animationName),
     ).toBe("none");
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -863,22 +782,30 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   page,
 }) => {
   await login(page);
+  const existing = await pageJson<{ items: unknown[] }>(page, "/api/creation/threads", {
+    method: "GET",
+  });
+  expect(existing.ok).toBe(true);
   const threadTitles = ["Mountain lake trailer", "Lantern city concept"] as const;
+  const expectedSessions = existing.body.items.length + threadTitles.length;
   for (const title of threadTitles) {
     const response = await pageJson(page, "/api/creation/threads", {
       data: { scope: { kind: "private" }, title },
     });
     expect(response.status).toBe(200);
+    seedActiveGeneration(title, "queued");
   }
   await page.reload();
   const sessions = page.locator(".creation-session-item");
-  await expect(sessions).toHaveCount(2);
+  await expect(sessions).toHaveCount(expectedSessions);
   const firstSession = page.locator(`button[title="${threadTitles[1]}"]`);
   await firstSession.click();
   await expect(page.getByRole("region", { name: "Requests" })).toBeVisible();
   await expect(firstSession).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".creation-timeline-request").first()).toBeVisible();
 
   await page.reload();
+  await waitForAccountSettled(page);
   await expect(page.getByRole("region", { name: "Requests" })).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(1);
 
@@ -887,7 +814,7 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
     page.getByRole("heading", { name: "Turn stories into moving pictures." }),
   ).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(0);
-  await expect(sessions).toHaveCount(2);
+  await expect(sessions).toHaveCount(expectedSessions);
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Turn stories into moving pictures." }),
@@ -896,8 +823,8 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
 });
 
 // ── 2. 多种窗口宽度 × 两主题的视觉、位置、axe 与几何 ────────────────────────────────────
-// 覆盖 D-001 / D-002 / D-003 / D-013 / D-014：固定画布坐标、完整侧栏、横向滚动、axe 与无遮挡。
-test("D-001/D-002/D-003: 固定桌面画布在多种窗口宽度和两主题下保持几何", async ({ page }) => {
+// 覆盖 D-001 / D-002 / D-003 / D-013 / D-014：标题与生成卡对齐、响应式侧栏、axe 与无遮挡。
+test("D-001/D-002/D-003: 两种主题下的四档响应式布局与导航", async ({ page }) => {
   await login(page);
 
   for (const theme of THEME_ORDER) {
@@ -911,16 +838,16 @@ test("D-001/D-002/D-003: 固定桌面画布在多种窗口宽度和两主题下�
       // 让视口尺寸与 CSS 布局更新后再测量。
       await page.waitForTimeout(200);
 
-      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", "desktop");
+      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", tier);
       await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
 
       const file = theme === "dark" ? `${tier}.png` : `${tier}-light.png`;
       const label = `${tier}/${theme}`;
 
-      await assertDesktopChrome(page, tier);
+      await assertNavigationChrome(page, tier);
       await assertNoOcclusion(page, tier);
-      await assertFixedCanvasScrollable(page, label);
-      await assertComposerGolden(page, tier, file);
+      await assertResponsiveCanvas(page, label);
+      await assertComposerLayout(page, tier, file);
       // 先留档再断言：截图是人工审查的固定输入，不该被后面的 a11y 断言失败吞掉。
       await screenshot(page, file);
       await assertNoSeriousAxeViolations(page);
@@ -950,39 +877,31 @@ test("D-014: 三语言 document lang、长提示词与中央列无溢出", async
     const prompt = page.getByRole("textbox", { name: locale.prompt });
     await expect(prompt).toBeVisible();
 
-    // 空态：水平卡框 + 副标题间距不变量；基线语言 en 另跑四边 D-001 golden。
+    // 空态核对标题与生成卡的对齐和间距。
     await page.waitForTimeout(200);
-    await assertFixedCanvasScrollable(page, `locale ${locale.value} 空态`);
-    if (locale.value === EN_LOCALE) {
-      await assertComposerGolden(page, "desktop", "en 空态");
-    } else {
-      await assertComposerLanguageInvariants(page, "desktop", `${locale.value} 空态`);
-    }
+    await assertResponsiveCanvas(page, `locale ${locale.value} 空态`);
+    await assertComposerLayout(page, "desktop", `${locale.value} 空态`);
 
     // 长提示词态：三语言长文本不得挤压中央输入卡（水平框不变量 + 无溢出），并留档截图。
     await prompt.fill(LONG_PROMPT);
     await page.waitForTimeout(200);
-    await assertFixedCanvasScrollable(page, `locale ${locale.value} 长提示词`);
-    await assertComposerHorizontalFrame(page, "desktop", `locale ${locale.value}`);
+    await assertResponsiveCanvas(page, `locale ${locale.value} 长提示词`);
+    await assertComposerLayout(page, "desktop", `locale ${locale.value}`);
     // 先留档再断言，避免 a11y 失败吞掉人工审查输入。
     await screenshot(page, `lang-${locale.value}.png`);
     await assertNoSeriousAxeViolations(page);
     await prompt.fill("");
     await page.waitForTimeout(200);
 
-    // 三语言都在四种浏览器窗口宽度下核对 document.lang、固定画布几何与滚动范围。
+    // 三语言都在四种浏览器窗口宽度下核对 document.lang、自适应布局与滚动范围。
     // 截图只留宽屏桌面三张（lang-*.png），较窄窗口只做机械裁决。
     for (const tier of TIER_ORDER) {
       await page.setViewportSize({ width: TIERS[tier].width, height: TIERS[tier].height });
       await page.waitForTimeout(200);
       await expect(page.locator("html")).toHaveAttribute("lang", locale.lang);
-      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", "desktop");
-      await assertFixedCanvasScrollable(page, `${tier}/locale ${locale.value}`);
-      if (locale.value === EN_LOCALE) {
-        await assertComposerGolden(page, tier, `${tier}/en 基线语言`);
-      } else {
-        await assertComposerLanguageInvariants(page, tier, `${tier}/${locale.value}`);
-      }
+      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", tier);
+      await assertResponsiveCanvas(page, `${tier}/locale ${locale.value}`);
+      await assertComposerLayout(page, tier, `${tier}/${locale.value}`);
       await assertNoSeriousAxeViolations(page);
     }
     await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
@@ -1037,20 +956,25 @@ test("D-014: 长文本在不同窗口宽度下不破坏固定侧栏，user 身�
 
   // 长项目名进入 scope shelf。
   const projectCard = page.locator('[data-scope-card="project"]').first();
-  await expect(projectCard).toHaveAttribute("title", projectName);
+  await expect(projectCard.locator(".creation-scope-card-select")).toHaveAttribute(
+    "title",
+    projectName,
+  );
   await expect(projectCard).toBeVisible();
 
-  await assertFixedCanvasScrollable(page, "long-name laptop/light");
-  await assertDesktopChrome(page, "laptop");
-  await assertComposerGolden(page, "laptop", "long-name-laptop.png");
+  await assertResponsiveCanvas(page, "long-name laptop/light");
+  await assertNavigationChrome(page, "laptop");
+  await assertComposerLayout(page, "laptop", "long-name-laptop.png");
   await assertNoSeriousAxeViolations(page);
   await screenshot(page, "long-name-laptop.png");
 
-  // 窄窗口中左栏仍保持完整展开；工作区通过文档横向滚动访问。
+  // 窄屏先验证工作区宽度，再打开历史抽屉检查长姓名和账户菜单。
   await page.setViewportSize({ width: TIERS.mobile.width, height: TIERS.mobile.height });
   await page.waitForTimeout(200);
-  await expect(rail).toHaveAttribute("aria-hidden", "false");
-  await assertFixedCanvasScrollable(page, "long-name narrow viewport");
+  await expect(rail).toBeHidden();
+  await assertResponsiveCanvas(page, "long-name narrow viewport");
+  await page.locator(".creation-topbar > button").click();
+  await expect(rail.getByText(LONG_NAME.slice(0, 12))).toBeVisible();
   await assertNoSeriousAxeViolations(page);
   await screenshot(page, "long-name-narrow-viewport.png");
 
@@ -1138,7 +1062,7 @@ test("D-005/D-006: admin preview 身份降级并在账户区展示预览态", as
   expect(meBody.user.canPreview).toBe(true);
   const dock = page.locator('.creation-rail [data-testid="sidebar-account"]');
   await expect(dock.getByText(/preview|预览|プレビュー/i).first()).toBeVisible();
-  await assertFixedCanvasScrollable(page, "preview desktop");
+  await assertResponsiveCanvas(page, "preview desktop");
   await screenshot(page, "preview-mode.png");
   await assertNoSeriousAxeViolations(page);
 });
@@ -1166,11 +1090,10 @@ test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 a
   // 中央列几何不因 timeline 出现而位移：dock 卡仍在同一中心列内居中。
   const dock = await boundingBox(page, ".creation-composer-dock-card");
   const center = await boundingBox(page, ".creation-center");
-  const expectedWidth = Math.min(1040, TIERS.laptop.railWidth + 0 + center.width - 32);
+  const expectedWidth = Math.min(920, center.width) - 32;
   expect(dock.x).toBeGreaterThanOrEqual(center.x);
   expect(dock.x + dock.width).toBeLessThanOrEqual(center.x + center.width + 1);
-  expect(dock.width).toBeLessThanOrEqual(1040);
-  expect(dock.width).toBeLessThanOrEqual(expectedWidth + 1);
+  expect(dock.width).toBeCloseTo(expectedWidth, 0);
 
   // sticky dock 停在滚动容器内容盒底部：卡片底 + dock 内边距（4px）+ 工作区内边距（24px）
   // = 中央列底（D-011 的 `bottom: 0` + `padding: 24px 0 4px`），三档固定常量而非经验值。
@@ -1192,7 +1115,7 @@ test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 a
   );
   expect(Math.abs(dockBottomGap - (paddings.dock + paddings.workspace))).toBeLessThanOrEqual(8);
 
-  await assertFixedCanvasScrollable(page, "active generation");
+  await assertResponsiveCanvas(page, "active generation");
   await screenshot(page, "active-generation.png");
   await assertNoSeriousAxeViolations(page);
 });
@@ -1224,15 +1147,14 @@ test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
   // （选择器默认停在私有 tab）。
   await page.getByRole("button", { name: "Open assets" }).click();
   await expect(page.getByRole("region", { name: "Asset picker" })).toBeVisible();
-  await page.getByRole("button", { name: "Upload", exact: true }).click();
-  await page.getByRole("textbox", { name: "Prompt" }).waitFor();
-  await page.getByLabel("Choose files to upload").setInputFiles({
+  await page.locator(".studio-inspector-head button").click();
+  await expect(page.locator(".creation-inspector")).toBeHidden();
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".generation-composer-upload-box").click();
+  await (await chooser).setFiles({
     name: "one-pixel.png",
     mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
-      "base64",
-    ),
+    buffer: solidPng(24, 18, [100, 175, 215]),
   });
   // 20260925：F-015 的带 scope 上传不再弹成功提示——文件直接落进 composer 的参考图
   // 托盘；所以这里断言托盘，而不是那句早已无人渲染的「Uploaded N file(s)」老提示。
@@ -1351,17 +1273,20 @@ test("参考图牌堆: 逐张添加参考图不移动提示词框与生成卡（
 test("身份矩阵: 管理员预览、失效会话与普通用户", async ({ page }) => {
   await login(page);
   await page.locator(".creation-rail").getByRole("button", { name: "Account" }).click();
-  const reloaded = page.waitForEvent("load");
+  const updated = page.waitForResponse(
+    (res) => res.url().endsWith("/api/auth/preview") && res.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Preview as user" }).click();
-  await reloaded;
-  await page.waitForLoadState("networkidle");
+  expect((await updated).ok()).toBe(true);
   const previewIdentity = await page.evaluate(async () => {
     const response = await fetch("/api/auth/me");
     return (await response.json()) as { user: { preview?: boolean } | null };
   });
   expect(previewIdentity.user?.preview).toBe(true);
   await expect(page.locator(".creation-shell")).toBeVisible();
-  await expect(page.locator(".creation-rail").getByText("PREVIEW")).toBeVisible();
+  await expect(
+    page.locator(".creation-rail").getByText("Preview", { exact: true }).first(),
+  ).toBeVisible();
   await assertNoSeriousAxeViolations(page);
   await page.screenshot({ path: `${SCREENSHOT_DIR}/admin-preview.png` });
 

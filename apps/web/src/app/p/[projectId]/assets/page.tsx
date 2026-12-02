@@ -9,11 +9,9 @@
  * POST `assets/generate`、PATCH 候选选中、三个派生模板端点、PATCH 资产与派生资产的标签。
  * 本页不消费 SSE，进度靠上面的轮询。
  * 状态集合：loading（首次加载铺 `LoadingPanel`）、empty（筛选后为空时给 EmptyState）、
- * error（mutation 失败显示在顶部 `role="alert"` 条里；查询失败交给路由级 `error.tsx`）；
+ * error（查询或 mutation 失败就地回显）；
  * 没有 permission_denied 分支。
- * 响应式：网格最小列宽只由 `mediaGridMinColumn(ratio, viewportTier)` 决定——desktop/laptop/tablet
- * 三档读桌面列宽，mobile 读自己的列宽且 16:9、21:9 收成单列；断点来源是
- * `components/home/viewportModel.ts`（768/1024/1440）与 Tailwind 默认 `md`（768，仅用于导入面板）。
+ * 响应式：目录用固定缩略图构成紧凑条目，当前资产独立展示详情；窄屏在目录与详情之间切换。
  * 动画：`Loader2` 的 `animate-spin` 与 `transition-colors`，都是 HTML 元素上的变换，无常驻动画。
  */
 
@@ -47,11 +45,9 @@ import {
   AssetReferencePanel,
   useAssetReferenceResult,
 } from "@/components/assets/AssetReferencePanel";
-import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
+import { AssetTagPanel, matchesAssetTags } from "@/components/assets/AssetTagPanel";
 import { CharacterSheetConfirmation } from "@/components/assets/CharacterSheetConfirmation";
 import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
-import { useViewportTier } from "@/components/home/viewportModel";
-import { mediaGridMinColumn, previewAspect } from "@/components/mediaPreviewLayout";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { CharacterVoiceCard } from "@/components/voice/CharacterVoiceCard";
 import { EmptyState } from "@/components/workflow/EmptyState";
@@ -82,9 +78,24 @@ import {
 import { useI18n } from "@/lib/i18n/provider";
 import { isActiveGenerationState } from "@muvka/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Loader2, Plus, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Download,
+  Film,
+  Image,
+  Loader2,
+  Monitor,
+  Mountain,
+  Music2,
+  Package,
+  Plus,
+  Search,
+  UserRound,
+  X,
+} from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type EpisodeAssetLink,
   selectAllUngeneratedDisabledReason,
@@ -92,6 +103,7 @@ import {
   splitEpisodeAssetIds,
   ungeneratedCountsByType,
 } from "./assetDefaultVisibilityModel";
+import "./assetLibrary.css";
 
 interface Asset {
   id: string;
@@ -184,9 +196,6 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem
   };
 }
 
-/** 卡片网格的最小列宽（px）：§7.4 的比例表对竖幅最低只有 168，读不了卡片里的名称与简介，页面再抬一档。 */
-const ASSET_GRID_MIN_PX = 260;
-
 /**
  * 资产类型全集，顺序就是标签条顺序。
  *
@@ -203,6 +212,17 @@ const TYPES = [
   "ui_capture",
 ] as const;
 type AssetType = (typeof TYPES)[number];
+
+const ASSET_TYPE_ICONS = {
+  character: UserRound,
+  scene: Mountain,
+  prop: Package,
+  clip: Film,
+  audio: Music2,
+  gameplay_clip: Film,
+  card_art: Image,
+  ui_capture: Monitor,
+} satisfies Record<AssetType, typeof Film>;
 
 /**
  * 资产库页：标签条决定 `typeFilter`，筛选栏决定剧集、关键字与标签，网格按剧集分组渲染。
@@ -222,16 +242,6 @@ export default function AssetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
-  // §7.4：网格最小列宽按集合画幅与视口档位由 `mediaGridMinColumn` 解析（唯一数值 owner），
-  // 页面不写死 §7.4 的函数表。这里集合画幅就是项目画幅，因为卡片已经按它预览
-  // （`assetPreviewRatio`），符合 §7.3「一个集合一个视口画幅」。
-  const viewportTier = useViewportTier();
-  const baseGridColumn = mediaGridMinColumn(ratio, viewportTier);
-  // 页面在 §7.4 表值之上再抬一档下限；`singleColumn` 原样保留。
-  const gridColumn = {
-    ...baseGridColumn,
-    minPx: Math.max(baseGridColumn.minPx, ASSET_GRID_MIN_PX),
-  };
   const [typeFilter, setTypeFilter] = useState<AssetType>("character");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [keyword, setKeyword] = useState("");
@@ -239,6 +249,13 @@ export default function AssetsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [mobileDetail, setMobileDetail] = useState(false);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const catalogHeading = useRef<HTMLHeadingElement>(null);
+  const pendingFocus = useRef<"detail" | "catalog" | null>(null);
+  const restoreAfterDelete = useRef<string | null>(null);
+  const detailId = useId();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
   const project = useQuery({
@@ -437,72 +454,31 @@ export default function AssetsPage() {
     return [...set].sort();
   }, [data.data?.assets, data.data?.derivedAssets]);
 
+  const derivedByBase = useMemo(() => {
+    const map = new Map<string, DerivedAsset[]>();
+    for (const derived of data.data?.derivedAssets ?? []) {
+      map.set(derived.baseAssetId, [...(map.get(derived.baseAssetId) ?? []), derived]);
+    }
+    return map;
+  }, [data.data?.derivedAssets]);
+
   // 标签与关键字筛选后的全部类别资产：跨类别选择与批量生成读它，当前标签页的网格再按类型裁一次。
   const filteredAllTypes = useMemo(() => {
     const pool = data.data?.assets ?? [];
-    const tagSet = new Set(tagFilter);
     const kw = keyword.trim().toLowerCase();
     return pool.filter(
       (a) =>
-        // 多选标签取交集（资产必须同时具备全部选中标签），对齐设计定案
-        // docs/designs/2026-08-12-资产柜与引用反查.md（2026-09-26 审查修正，原为并集）。
-        (tagSet.size === 0 || (a.tags ?? []).every((tag) => tagSet.has(tag))) &&
+        // 标签取交集；派生资产匹配时仍展示它所属的主卡，方便找到实际匹配的素材。
+        matchesAssetTags(tagFilter, a, derivedByBase.get(a.id)) &&
         (kw === "" ||
           a.name.toLowerCase().includes(kw) ||
           a.description.toLowerCase().includes(kw)),
     );
-  }, [data.data?.assets, tagFilter, keyword]);
+  }, [data.data?.assets, derivedByBase, tagFilter, keyword]);
   const filtered = useMemo(
     () => filteredAllTypes.filter((a) => a.type === typeFilter),
     [filteredAllTypes, typeFilter],
   );
-  const searchParams = useSearchParams();
-  const requestedId = searchParams.get("objectId");
-  const requestedKind = searchParams.get("objectKind");
-  const appliedTarget = useRef<string | null>(null);
-  const scrolledTarget = useRef<string | null>(null);
-  // 深链：从画布或任务带 `objectId` 进来时，先把它所属的类型标签切过去，再清掉剧集、关键字与
-  // 标签筛选——否则目标资产会被筛掉看不见。同一个目标只应用一次（`appliedTarget` 去重），
-  // 之后的用户操作不再被覆盖。派生资产要换成它的 base 资产再找类型。
-  useEffect(() => {
-    if (!requestedId || !data.data || appliedTarget.current === `${requestedKind}:${requestedId}`)
-      return;
-    const baseId =
-      requestedKind === "derived_asset"
-        ? data.data.derivedAssets?.find((item) => item.id === requestedId)?.baseAssetId
-        : requestedId;
-    const asset = data.data.assets.find((item) => item.id === baseId);
-    if (!asset) return;
-    appliedTarget.current = `${requestedKind}:${requestedId}`;
-    const nextType = TYPES.find((type) => type === asset.type);
-    if (nextType) setTypeFilter(nextType);
-    setEpisodeFilter("");
-    setKeyword("");
-    setTagFilter([]);
-  }, [requestedId, requestedKind, data.data]);
-  // 滚动同样只做一次（`scrolledTarget`）：必须等数据到达、并且类型标签已经切到目标所属类型
-  // （上一个副作用的产物）再滚，否则元素还没渲染出来。
-  useEffect(() => {
-    const target = `${requestedKind}:${requestedId}`;
-    if (!requestedId || scrolledTarget.current === target) return;
-    const baseId =
-      requestedKind === "derived_asset"
-        ? data.data?.derivedAssets?.find((item) => item.id === requestedId)?.baseAssetId
-        : requestedId;
-    if (data.data?.assets.find((asset) => asset.id === baseId)?.type !== typeFilter) return;
-    const element = document.getElementById(`asset-${baseId}`);
-    if (element) {
-      element.scrollIntoView({ block: "nearest" });
-      scrolledTarget.current = target;
-    }
-  }, [requestedId, requestedKind, typeFilter, data.data]);
-  const derivedByBase = useMemo(() => {
-    const map = new Map<string, DerivedAsset[]>();
-    for (const d of data.data?.derivedAssets ?? []) {
-      map.set(d.baseAssetId, [...(map.get(d.baseAssetId) ?? []), d]);
-    }
-    return map;
-  }, [data.data?.derivedAssets]);
   const candidatesByTarget = useMemo(
     () => groupMediaCandidates(data.data?.mediaCandidates ?? []),
     [data.data?.mediaCandidates],
@@ -543,6 +519,114 @@ export default function AssetsPage() {
       sections.push({ key: "library", label: t.projectLibrary, assets: library });
     return sections;
   }, [episodeFilter, filtered, data.data?.assets, data.data?.derivedAssets, data.data?.links, t]);
+
+  const visibleAssets = useMemo(
+    () => gridSections.flatMap((section) => section.assets),
+    [gridSections],
+  );
+  const inspected = visibleAssets.find((asset) => asset.id === inspectedId) ?? visibleAssets[0];
+  const searchParams = useSearchParams();
+  const requestedId = searchParams.get("objectId");
+  const requestedKind = searchParams.get("objectKind");
+  const appliedTarget = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!data.data) return; // Keep the previous selection while a new episode query is loading.
+    setInspectedId(inspected?.id ?? null);
+    if (!inspected) setMobileDetail(false);
+  }, [data.data, inspected?.id]);
+
+  // Deep links select the base asset once, opening its detail even on a narrow screen.
+  useEffect(() => {
+    const target = `${requestedKind}:${requestedId}`;
+    if (!requestedId || !data.data || appliedTarget.current === target) return;
+    const baseId =
+      requestedKind === "derived_asset"
+        ? data.data.derivedAssets?.find((item) => item.id === requestedId)?.baseAssetId
+        : requestedId;
+    const asset = data.data.assets.find((item) => item.id === baseId);
+    const nextType = TYPES.find((type) => type === asset?.type);
+    if (!asset || !nextType) return;
+    appliedTarget.current = target;
+    setTypeFilter(nextType);
+    setEpisodeFilter(null);
+    setKeyword("");
+    setTagFilter([]);
+    setInspectedId(asset.id);
+    setMobileDetail(true);
+    pendingFocus.current = "detail";
+  }, [requestedId, requestedKind, data.data]);
+
+  useEffect(() => {
+    if (pendingFocus.current === "detail" && mobileDetail && inspected?.id === inspectedId) {
+      detailHeading.current?.focus();
+      pendingFocus.current = null;
+    } else if (pendingFocus.current === "catalog" && !mobileDetail) {
+      const item = inspectedId ? document.getElementById(`asset-${inspectedId}`) : null;
+      (item ?? catalogHeading.current)?.focus();
+      pendingFocus.current = null;
+    }
+  }, [inspected?.id, inspectedId, mobileDetail]);
+
+  useEffect(() => {
+    if (
+      !restoreAfterDelete.current ||
+      !data.data ||
+      inspected?.id === restoreAfterDelete.current ||
+      (!inspected && mobileDetail)
+    )
+      return;
+    restoreAfterDelete.current = null;
+    if (document.activeElement === document.body) {
+      (detailHeading.current ?? catalogHeading.current)?.focus();
+    }
+  }, [data.data, inspected, mobileDetail]);
+
+  function inspect(assetId: string) {
+    if (mobileDetail && inspectedId === assetId) {
+      detailHeading.current?.focus();
+      return;
+    }
+    pendingFocus.current = "detail";
+    setInspectedId(assetId);
+    setMobileDetail(true);
+  }
+
+  const removeAsset = useMutation({
+    mutationFn: (assetId: string) =>
+      api<{ ok: boolean; count: number }>(`/api/projects/${projectId}/assets/${assetId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async (result, assetId) => {
+      const removed = result.ok && result.count > 0;
+      setOperationMessage(removed ? null : t.operationFailed);
+      if (removed) {
+        setSelected((current) =>
+          current.has(assetId) ? toggleSelection(current, assetId) : current,
+        );
+        restoreAfterDelete.current = assetId;
+      }
+      invalidateTaskSubmissionQueries(queryClient, projectId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId] }),
+      ]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
+  async function confirmRemove(asset: Asset) {
+    if (
+      await confirm({
+        title: asset.name,
+        message: t.deleteConfirm,
+        confirmLabel: t.delete,
+        destructive: true,
+      })
+    ) {
+      removeAsset.mutate(asset.id);
+    }
+  }
 
   function toggle(id: string) {
     setSelected((prev) => toggleSelection(prev, id));
@@ -613,6 +697,7 @@ export default function AssetsPage() {
       : selectAllDisabledReason === "none_ungenerated"
         ? t.assetsSelectAllUngeneratedNone
         : null;
+  const hasQueryFilters = Boolean(keyword.trim() || tagFilter.length || episodeFilter);
   const selectedReadyCount = [...selected].filter((id) => !activeAssetImageTaskIds.has(id)).length;
   const batchState = taskButtonState({
     label: `${t.generateSelected}${selected.size > 0 ? ` (${selected.size})` : ""}`,
@@ -624,16 +709,22 @@ export default function AssetsPage() {
   });
 
   return (
-    <div className="space-y-4">
+    <div className="asset-library-page" data-mobile-detail={mobileDetail && Boolean(inspected)}>
       <PageToolbar
         title={t.assets}
-        className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
+        bleed
+        className="asset-library-toolbar"
         actions={
           <>
             <button
               type="button"
               className={`btn-ghost btn-sm ${showImport ? "bg-chip text-fg-heading" : ""}`}
-              onClick={() => setShowImport((prev) => !prev)}
+              aria-expanded={showImport}
+              aria-controls={showImport ? "asset-library-import" : undefined}
+              onClick={() => {
+                setMobileDetail(false);
+                setShowImport((prev) => !prev);
+              }}
             >
               <Download size={14} />
               {t.importFromProject}
@@ -642,7 +733,7 @@ export default function AssetsPage() {
                 工具行的「New asset」降为 secondary；列表非空时恢复为 CTA。 */}
             <button
               type="button"
-              className={`btn btn-sm ${!data.isLoading && filtered.length === 0 ? "btn-secondary" : ""}`}
+              className={`btn btn-sm ${data.data && filtered.length === 0 && !hasQueryFilters ? "btn-secondary" : ""}`}
               onClick={() => setCreateOpen(true)}
             >
               <Plus size={14} />
@@ -652,43 +743,58 @@ export default function AssetsPage() {
         }
       />
 
-      {/* 资产类型分类：分段控件，选中态由 aria-selected 驱动。 */}
-      <div className="segmented" role="tablist">
-        {visibleTypes.map((type) => (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={typeFilter === type}
-            key={type}
-            className="segmented-option"
-            onClick={() => setTypeFilter(type)}
-          >
-            {typeLabels[type]}
-            {(ungeneratedCounts[type] ?? 0) > 0 && (
-              // 未生成数量徽标：其他类别还有未生成时不必逐个切标签才发现（D-044）。
-              <span
-                className="chip ml-1.5 bg-chip text-fg-muted tabular-nums"
-                title={`${ungeneratedCounts[type]} ${t.assetsUngeneratedAria}`}
-              >
-                {ungeneratedCounts[type]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
       {showImport && (
-        <ImportRow projectId={projectId} ratio={ratio} onClose={() => setShowImport(false)} />
+        <ImportRow
+          projectId={projectId}
+          ratio={ratio}
+          typeLabels={typeLabels}
+          onClose={() => setShowImport(false)}
+        />
       )}
 
-      {/* 筛选与批量操作合成一条工具栏：左侧是剧集、关键字、标签，右侧是全选与生成 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <section className="panel asset-library-filters" aria-label={t.searchAssets}>
+        <div className="asset-library-types" role="group" aria-label={t.assetType}>
+          {visibleTypes.map((type) => {
+            const Icon = ASSET_TYPE_ICONS[type];
+            return (
+              <button
+                type="button"
+                aria-pressed={typeFilter === type}
+                key={type}
+                className="btn btn-secondary asset-library-type"
+                onClick={() => setTypeFilter(type)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{typeLabels[type]}</span>
+                {(ungeneratedCounts[type] ?? 0) > 0 && (
+                  <span className="chip bg-chip text-fg-muted tabular-nums">
+                    <span aria-hidden="true">{ungeneratedCounts[type]}</span>
+                    <span className="sr-only">
+                      {ungeneratedCounts[type]} {t.assetsUngeneratedAria}
+                    </span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="asset-library-query">
+          <div className="asset-library-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              className="input"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder={t.searchAssets}
+              aria-label={t.searchAssets}
+            />
+          </div>
           <select
-            className="input h-8 w-auto"
+            className="input"
             value={episodeFilter ?? ""}
             onChange={(event) => setEpisodeFilter(event.target.value || null)}
-            aria-label={t.allEpisodes}
+            aria-label={t.selectEpisode}
           >
             <option value="">{t.allEpisodes}</option>
             {(episodes.data?.episodes ?? []).map((ep) => (
@@ -697,17 +803,15 @@ export default function AssetsPage() {
               </option>
             ))}
           </select>
-          <input
-            className="input h-8 w-52"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder={t.searchAssets}
-            aria-label={t.searchAssets}
-          />
-          {availableTags.length > 0 && (
+        </div>
+        {(availableTags.length > 0 || tagFilter.length > 0) && (
+          <div className="asset-library-tags" role="group" aria-label={t.tagFilter}>
+            <span className="text-12 text-fg-muted" aria-hidden="true">
+              {t.tags}
+            </span>
             <AssetTagPanel
               mode="filter"
-              tags={availableTags}
+              tags={[...new Set([...availableTags, ...tagFilter])]}
               selected={tagFilter}
               onToggle={(tag) =>
                 setTagFilter((prev) =>
@@ -716,54 +820,14 @@ export default function AssetsPage() {
               }
               onClear={() => setTagFilter([])}
             />
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="btn-ghost btn-sm"
-            disabled={selectableUngeneratedCount === 0}
-            title={selectAllReasonText ?? undefined}
-            onClick={selectAllUngenerated}
-          >
-            {t.selectAllUngenerated}
-            {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
-          </button>
-          {selectAllReasonText && (
-            // 禁用原因直接写在按钮旁，不只靠 title（触屏看不到）。
-            <span className="text-12 text-fg-subtle">{selectAllReasonText}</span>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={batchState.disabled}
-            onClick={() => void generateSelected()}
-          >
-            {batchState.busy && <Loader2 size={12} className="animate-spin" />}
-            {batchState.label}
-          </button>
-          {selected.size > 0 && (
-            <>
-              <span className="text-12 text-fg-subtle">
-                {selected.size} {t.selectedCount}
-              </span>
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                onClick={() => setSelected(clearSelection())}
-              >
-                {t.clearSelection}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </section>
 
       {operationMessage && (
         <div
           role="alert"
-          className="rounded-xl border border-status-danger-border bg-status-danger-soft p-3 text-14 text-status-danger-fg"
+          className="whitespace-pre-line rounded-xl border border-status-danger-border bg-status-danger-soft p-3 text-14 text-status-danger-fg"
         >
           {operationMessage}
         </div>
@@ -772,92 +836,220 @@ export default function AssetsPage() {
       {/* 连贯性确认弹框：`useConfirm` 的 dialog 必须在组件树里渲染一次才会出现。 */}
       {dialog}
 
-      {data.isLoading ? (
-        <LoadingPanel label={t.loading} />
-      ) : (
-        <div className="space-y-4">
-          {gridSections.map((section) => (
-            <div key={section.key} className="space-y-2">
-              {section.label && (
-                <h2 className="text-14 font-medium text-fg-muted">{section.label}</h2>
+      <div className="asset-library-workbench">
+        <section className="asset-library-catalog" aria-labelledby="asset-library-catalog-heading">
+          <div className="asset-library-results-heading">
+            <h2
+              id="asset-library-catalog-heading"
+              ref={catalogHeading}
+              tabIndex={-1}
+              className="asset-library-heading text-fg-heading"
+            >
+              {t.assetList}{" "}
+              {data.data && (
+                <span className="chip bg-chip text-fg-muted tabular-nums">
+                  {visibleAssets.length}
+                </span>
               )}
-              <div
-                className="grid gap-4"
-                style={{
-                  // §7.4: 最小列宽只有一个 owner —— `mediaGridMinColumn(ratio, tier)`。
-                  // 页面不写死表值；`--asset-grid-min` 由该函数按集合比例与视口档位解析，
-                  // 16:9 / 21:9 在 mobile 档返回 singleColumn（表值「100%（单列）」）。
-                  ["--asset-grid-min" as string]: `${gridColumn.minPx}px`,
-                  gridTemplateColumns: gridColumn.singleColumn
-                    ? "minmax(0, 1fr)"
-                    : "repeat(auto-fill, minmax(var(--asset-grid-min), 1fr))",
-                }}
+            </h2>
+            <div className="asset-library-batch">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={selectableUngeneratedCount === 0}
+                aria-describedby={selectAllReasonText ? "asset-library-batch-hint" : undefined}
+                onClick={selectAllUngenerated}
               >
-                {section.assets.map((asset) => (
-                  <AssetCard
-                    key={asset.id}
-                    projectId={projectId}
-                    asset={asset}
-                    ratio={ratio}
-                    derived={derivedByBase.get(asset.id) ?? []}
-                    assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
-                    derivedCandidatesById={candidatesByTarget}
-                    selected={selected.has(asset.id)}
-                    onToggle={() => toggle(asset.id)}
-                    onSelectCandidate={(candidateId) =>
-                      selectCandidate.mutate({ candidateId, assetId: asset.id })
-                    }
-                    candidatePending={
-                      selectCandidate.isPending && selectCandidate.variables?.assetId === asset.id
-                    }
-                    onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
-                    active={activeAssetImageTaskIds.has(asset.id)}
-                    onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: asset.id, kind })}
-                    derivePendingKind={
-                      deriveTemplate.isPending && deriveTemplate.variables?.assetId === asset.id
-                        ? deriveTemplate.variables.kind
-                        : null
-                    }
-                    onAddView={() => setAddViewFor(asset)}
-                    lightingPending={
-                      saveLighting.isPending && saveLighting.variables?.assetId === asset.id
-                    }
-                    lightingError={
-                      saveLighting.isError && saveLighting.variables?.assetId === asset.id
-                        ? taskSubmissionErrorMessage(saveLighting.error, t)
-                        : null
-                    }
-                    onSaveLighting={(lighting) =>
-                      saveLighting.mutate({ assetId: asset.id, lighting })
-                    }
-                    onOpenReference={() => setReference({ assetId: asset.id, assetKind: "asset" })}
-                    onUpdateTags={(tags) => updateAssetTags.mutate({ assetId: asset.id, tags })}
-                    onUpdateDerivedTags={(derivedId, tags) =>
-                      updateDerivedTags.mutate({ derivedId, tags })
-                    }
-                  />
-                ))}
-              </div>
+                {t.selectAllUngenerated}
+                {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
+              </button>
+              {selectAllReasonText && (
+                // 禁用原因直接写在按钮旁，不只靠 title（触屏看不到）。
+                <span
+                  id="asset-library-batch-hint"
+                  className="asset-library-batch-hint text-12 text-fg-muted"
+                >
+                  {selectAllReasonText}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={batchState.disabled}
+                onClick={() => void generateSelected()}
+              >
+                {batchState.busy && <Loader2 size={12} className="animate-spin" />}
+                {batchState.label}
+              </button>
+              {selected.size > 0 && (
+                <>
+                  <span className="text-12 text-fg-subtle">
+                    {selected.size} {t.selectedCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => setSelected(clearSelection())}
+                  >
+                    {t.clearSelection}
+                  </button>
+                </>
+              )}
             </div>
-          ))}
-          {filtered.length === 0 && (
-            <div className="col-span-2">
-              <EmptyState
-                spec={{
-                  variant: "template_gallery",
-                  iconKey: "plus",
-                  titleKey: "workflowEmptyAssetsTitle",
-                  bodyKey: "workflowEmptyAssetsBody",
-                  primaryCta: {
-                    labelKey: "workflowEmptyAssetsCta",
-                    onClick: () => setCreateOpen(true),
-                  },
-                }}
-              />
+          </div>
+
+          {data.isError && (
+            <div className="panel asset-library-feedback">
+              <p role="alert" className="text-14 text-status-danger-fg">
+                {t.creationSpaceLoadFailed}
+              </p>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={data.isFetching}
+                onClick={() => void data.refetch()}
+              >
+                {t.retry}
+              </button>
             </div>
           )}
-        </div>
-      )}
+          {data.isLoading ? (
+            <LoadingPanel label={t.loading} />
+          ) : data.data ? (
+            <div className="space-y-4">
+              {gridSections.map((section) => (
+                <div key={section.key} className="space-y-2">
+                  {section.label && (
+                    <h3 className="text-14 font-medium text-fg-muted">{section.label}</h3>
+                  )}
+                  <ul className="asset-library-grid">
+                    {section.assets.map((asset) => (
+                      <AssetCatalogTile
+                        key={asset.id}
+                        projectId={projectId}
+                        asset={asset}
+                        current={inspected?.id === asset.id}
+                        detailId={detailId}
+                        checked={selected.has(asset.id)}
+                        onInspect={() => inspect(asset.id)}
+                        onToggle={() => toggle(asset.id)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {visibleAssets.length === 0 && (
+                <div className="panel asset-library-empty">
+                  {hasQueryFilters ? (
+                    <div className="asset-library-feedback">
+                      <p role="status" className="text-14 text-fg-muted">
+                        {keyword.trim() ? t.workflowSearchEmpty : t.empty}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => {
+                          setKeyword("");
+                          setTagFilter([]);
+                          setEpisodeFilter(null);
+                        }}
+                      >
+                        {t.clearFilter}
+                      </button>
+                    </div>
+                  ) : (
+                    <EmptyState
+                      spec={{
+                        variant: "template_gallery",
+                        iconKey: "plus",
+                        titleKey: "workflowEmptyAssetsTitle",
+                        bodyKey: "workflowEmptyAssetsBody",
+                        primaryCta: {
+                          labelKey: "workflowEmptyAssetsCta",
+                          onClick: () => setCreateOpen(true),
+                        },
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </section>
+        {inspected && (
+          <section
+            id={detailId}
+            className="asset-library-detail"
+            aria-labelledby={`${detailId}-heading`}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm asset-library-back"
+              onClick={() => {
+                if (!mobileDetail) {
+                  document.getElementById(`asset-${inspected.id}`)?.focus();
+                  return;
+                }
+                pendingFocus.current = "catalog";
+                setMobileDetail(false);
+              }}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              {t.assetList}
+            </button>
+            <h2
+              id={`${detailId}-heading`}
+              ref={detailHeading}
+              tabIndex={-1}
+              className="asset-library-detail-title text-fg-heading"
+            >
+              {inspected.name}
+            </h2>
+            <AssetCard
+              key={inspected.id}
+              onRemove={() => void confirmRemove(inspected)}
+              removePending={removeAsset.isPending}
+              projectId={projectId}
+              asset={inspected}
+              ratio={ratio}
+              derived={derivedByBase.get(inspected.id) ?? []}
+              assetCandidates={candidatesByTarget.get(`asset:${inspected.id}:image`) ?? []}
+              derivedCandidatesById={candidatesByTarget}
+              onSelectCandidate={(candidateId) =>
+                selectCandidate.mutate({ candidateId, assetId: inspected.id })
+              }
+              candidatePending={
+                selectCandidate.isPending && selectCandidate.variables?.assetId === inspected.id
+              }
+              onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(inspected, ratio))}
+              active={activeAssetImageTaskIds.has(inspected.id)}
+              onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: inspected.id, kind })}
+              derivePendingKind={
+                deriveTemplate.isPending && deriveTemplate.variables?.assetId === inspected.id
+                  ? deriveTemplate.variables.kind
+                  : null
+              }
+              onAddView={() => setAddViewFor(inspected)}
+              lightingPending={
+                saveLighting.isPending && saveLighting.variables?.assetId === inspected.id
+              }
+              lightingError={
+                saveLighting.isError && saveLighting.variables?.assetId === inspected.id
+                  ? taskSubmissionErrorMessage(saveLighting.error, t)
+                  : null
+              }
+              onSaveLighting={(lighting) =>
+                saveLighting.mutate({ assetId: inspected.id, lighting })
+              }
+              onOpenReference={() => setReference({ assetId: inspected.id, assetKind: "asset" })}
+              onUpdateTags={(tags) => updateAssetTags.mutate({ assetId: inspected.id, tags })}
+              onUpdateDerivedTags={(derivedId, tags) =>
+                updateDerivedTags.mutate({ derivedId, tags })
+              }
+            />
+          </section>
+        )}
+      </div>
 
       {preview && (
         <AssetLightbox projectId={projectId} preview={preview} onClose={() => setPreview(null)} />
@@ -935,11 +1127,13 @@ function filterCrossProjectAssets(
 function ImportRow({
   projectId,
   ratio,
+  typeLabels,
   onClose,
 }: {
   projectId: string;
   ratio: string;
-  onClose?: () => void;
+  typeLabels: Record<AssetType, string>;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -996,17 +1190,23 @@ function ImportRow({
   }
 
   return (
-    <section className="panel space-y-3 p-4" aria-label={t.importFromProject}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section
+      id="asset-library-import"
+      className="panel asset-library-import"
+      aria-label={t.importFromProject}
+    >
+      <div className="asset-library-import-header">
         <div>
           <h2 className="text-14 font-medium text-fg-heading">{t.importFromProject}</h2>
           <p className="text-12 text-fg-subtle">{t.importSelectAssetsHint}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="asset-library-import-source">
           <select
-            className="input min-w-44"
+            className="input min-w-0 w-full"
+            disabled={projects.isLoading || importMut.isPending}
             value={sourceProjectId}
             onChange={(e) => {
+              importMut.reset();
               setSourceProjectId(e.target.value);
               setSelectedImportIds(new Set());
               setImportTypeFilter("all");
@@ -1014,29 +1214,47 @@ function ImportRow({
             }}
             aria-label={t.chooseProject}
           >
-            <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
+            <option value="">
+              {projects.isLoading
+                ? t.loading
+                : others.length === 0 && !projects.isError
+                  ? t.noOtherProjects
+                  : t.chooseProject}
+            </option>
             {others.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
-          {onClose && (
-            <button
-              type="button"
-              className="btn-ghost btn-xs text-fg-muted"
-              onClick={onClose}
-              aria-label={t.close}
-            >
-              <X size={16} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-ghost btn-sm text-fg-muted"
+            onClick={onClose}
+            aria-label={t.close}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
+      {(projects.isError || sourceAssets.isError) && (
+        <div className="asset-library-feedback">
+          <p role="alert" className="text-14 text-status-danger-fg">
+            {t.creationSpaceLoadFailed}
+          </p>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => void (projects.isError ? projects.refetch() : sourceAssets.refetch())}
+          >
+            {t.retry}
+          </button>
+        </div>
+      )}
       {sourceProjectId !== "" && (
         <>
-          <div className="grid gap-2 md:grid-cols-[10rem_minmax(0,1fr)_auto]">
+          <div className="asset-library-import-filters">
             <select
               className="input"
               value={importTypeFilter}
@@ -1046,11 +1264,12 @@ function ImportRow({
               <option value="all">{t.importAllTypes}</option>
               {TYPES.map((type) => (
                 <option key={type} value={type}>
-                  {type}
+                  {typeLabels[type]}
                 </option>
               ))}
             </select>
             <input
+              type="search"
               className="input"
               value={importNameFilter}
               onChange={(event) => setImportNameFilter(event.target.value)}
@@ -1068,18 +1287,21 @@ function ImportRow({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {importMut.isError && (
+            <p role="alert" className="text-14 text-status-danger-fg">
+              {taskSubmissionErrorMessage(importMut.error, t)}
+            </p>
+          )}
+          {sourceAssets.isLoading && (
+            <p role="status" className="text-13 text-fg-muted">
+              {t.loading}
+            </p>
+          )}
+          <div className="asset-library-import-grid">
             {filteredSourceAssets.map((asset) => {
               const media = assetMedia(asset);
               return (
-                <label
-                  key={asset.id}
-                  className={`group cursor-pointer rounded-xl border p-2 transition-colors ${
-                    selectedImportIds.has(asset.id)
-                      ? "border-accent bg-accent-soft"
-                      : "border-line hover:border-line-strong"
-                  }`}
-                >
+                <div key={asset.id} className="asset-library-import-tile">
                   <div className="relative">
                     <MediaPreview
                       projectId={sourceProjectId}
@@ -1091,20 +1313,25 @@ function ImportRow({
                       frame="card"
                       className="w-full"
                     />
+                  </div>
+                  <label className="asset-library-import-selection">
                     <input
                       type="checkbox"
-                      className="absolute left-2 top-2"
+                      className="shrink-0"
+                      disabled={importMut.isPending}
                       checked={selectedImportIds.has(asset.id)}
                       onChange={() => toggleImportAsset(asset.id)}
                       aria-label={asset.name}
                     />
-                  </div>
-                  <p className="mt-1 truncate text-12 text-fg">{asset.name}</p>
-                  <p className="truncate text-10 text-fg-subtle">{asset.type}</p>
-                </label>
+                    <span className="min-w-0 text-12 text-fg">{asset.name}</span>
+                  </label>
+                  <p className="truncate text-10 text-fg-subtle">
+                    {typeLabels[asset.type as AssetType] ?? asset.type}
+                  </p>
+                </div>
               );
             })}
-            {filteredSourceAssets.length === 0 && (
+            {sourceAssets.isSuccess && filteredSourceAssets.length === 0 && (
               <p className="col-span-full text-12 text-fg-subtle">{t.empty}</p>
             )}
           </div>
@@ -1114,10 +1341,76 @@ function ImportRow({
   );
 }
 
+function AssetCatalogTile({
+  projectId,
+  asset,
+  current,
+  detailId,
+  checked,
+  onInspect,
+  onToggle,
+}: {
+  projectId: string;
+  asset: Asset;
+  current: boolean;
+  detailId: string;
+  checked: boolean;
+  onInspect: () => void;
+  onToggle: () => void;
+}) {
+  const { t } = useI18n();
+  const media = assetMedia(asset);
+  const displayState = assetFailureSuppressedByAdoptedResult(asset)
+    ? "succeeded"
+    : asset.generationState;
+  const Icon = media.kind === "video" ? Film : media.kind === "audio" ? Music2 : Image;
+  return (
+    <li className="asset-library-tile" data-current={current}>
+      <button
+        type="button"
+        id={`asset-${asset.id}`}
+        className="asset-library-tile-button"
+        aria-current={current || undefined}
+        aria-label={asset.name}
+        aria-controls={current ? detailId : undefined}
+        onClick={onInspect}
+      >
+        <div className="asset-library-thumbnail" aria-hidden="true">
+          {media.kind === "image" && media.src && displayState !== "failed" ? (
+            <MediaPreview
+              projectId={projectId}
+              src={media.src}
+              kind="image"
+              ratio="1:1"
+              frame="micro"
+              fit="cover"
+              className="h-full w-full"
+            />
+          ) : (
+            <Icon size={20} />
+          )}
+        </div>
+        <div className="asset-library-tile-label">
+          <span className="font-medium text-fg-heading">{asset.name}</span>
+          <StateChip state={displayState} />
+        </div>
+        <ChevronRight className="asset-library-tile-arrow" size={14} aria-hidden="true" />
+      </button>
+      <label className="asset-library-tile-check">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          aria-label={`${t.generateSelected}: ${asset.name}`}
+        />
+      </label>
+    </li>
+  );
+}
+
 /**
- * 单张资产卡片：左列媒体轨、右侧处理面板、标签、图片候选条与派生资产行。
- *
- * 音频资产不渲染左侧媒体轨，改用卡片内的音频播放器；所有写操作都由父级传进来，卡片自己不发请求。
+ * 单张资产卡片：预览在上、编辑和引用在下，标签、角色与派生操作各自换行。
+ * 音频资产在同一预览区使用播放器，不留空画框。
  */
 function AssetCard({
   projectId,
@@ -1126,8 +1419,8 @@ function AssetCard({
   derived,
   assetCandidates,
   derivedCandidatesById,
-  selected,
-  onToggle,
+  onRemove,
+  removePending,
   onSelectCandidate,
   candidatePending,
   onOpenPreview,
@@ -1148,8 +1441,8 @@ function AssetCard({
   derived: DerivedAsset[];
   assetCandidates: MediaCandidate[];
   derivedCandidatesById: Map<string, MediaCandidate[]>;
-  selected: boolean;
-  onToggle: () => void;
+  onRemove: () => void;
+  removePending: boolean;
   onSelectCandidate: (candidateId: string) => void;
   candidatePending: boolean;
   onOpenPreview: (preview?: AssetPreviewItem) => void;
@@ -1183,15 +1476,18 @@ function AssetCard({
     : 0;
 
   return (
-    <div
-      id={`asset-${asset.id}`}
-      // 窄网格列里左右并排会把简介挤成每行几个字：媒体在上、文字在下，横幅画框占满卡宽（D-043）。
-      // 卡片末尾的派生菜单向下弹出会越过卡片底边，这里不能加 overflow-hidden（圆角由内部
-      // 画框自带的 overflow-hidden 与 rounded-xl 自行裁剪）。
-      className="panel result-surface result-structured flex min-w-0 flex-col items-stretch gap-3 rounded-xl p-4"
-    >
-      {media.kind !== "audio" && (
-        <div className={previewAspect(ratio) >= 1 ? "[&>.asset-preview-rail]:!w-full" : ""}>
+    <article className="panel asset-library-card">
+      <div className={`asset-library-preview${media.src ? " result-surface result-structured" : ""}`}>
+        {media.kind === "audio" ? (
+          <MediaPreview
+            projectId={projectId}
+            src={asset.filePath}
+            kind="audio"
+            ratio={ratio}
+            state={asset.generationState}
+            alt={asset.name}
+          />
+        ) : (
           <AdaptiveMediaRail
             projectId={projectId}
             src={media.src}
@@ -1201,48 +1497,41 @@ function AssetCard({
             alt={asset.name}
             onClick={media.src ? () => onOpenPreview() : undefined}
           />
+        )}
+      </div>
+      <div className="asset-library-card-body">
+        <div className="asset-library-edit">
+          <AssetCardProcessing
+            projectId={projectId}
+            asset={asset}
+            active={taskActive}
+            headerLeading={null}
+            headerMeta={
+              <div className="asset-library-card-meta">
+                <StateChip state={displayState} />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenReference}
+                  aria-label={`${t.assetReferences}: ${asset.name}`}
+                >
+                  {t.assetReferences}
+                  {referenceCount > 0 && (
+                    <span className="chip ml-1 bg-chip text-fg">{referenceCount}</span>
+                  )}
+                </button>
+              </div>
+            }
+          />
         </div>
-      )}
-      <div className="min-w-0 flex-1 space-y-2">
-        <AssetCardProcessing
-          projectId={projectId}
-          asset={asset}
-          active={taskActive}
-          headerLeading={
-            <div className="flex min-w-0 items-center gap-2">
-              <input
-                type="checkbox"
-                className="shrink-0"
-                checked={selected}
-                onChange={onToggle}
-                aria-label={asset.name}
-              />
-              <h3 className="truncate font-medium text-fg-heading">{asset.name}</h3>
-            </div>
-          }
-          headerMeta={
-            <div className="flex items-center gap-1.5">
-              <StateChip state={displayState} />
-              <button
-                type="button"
-                className="btn-ghost btn-xs"
-                onClick={onOpenReference}
-                aria-label={`${t.assetReferences}: ${asset.name}`}
-              >
-                {t.assetReferences}
-                {referenceCount > 0 && (
-                  <span className="chip ml-1 bg-chip text-fg">{referenceCount}</span>
-                )}
-              </button>
-            </div>
-          }
-        />
-        <AssetTagPanel
-          mode="edit"
-          tags={asset.tags ?? []}
-          onAdd={(tag) => onUpdateTags([...(asset.tags ?? []), tag])}
-          onRemove={(tag) => onUpdateTags((asset.tags ?? []).filter((x) => x !== tag))}
-        />
+        <div className="asset-library-card-tags" role="group" aria-label={t.tags}>
+          <AssetTagPanel
+            mode="edit"
+            tags={asset.tags ?? []}
+            onAdd={(tag) => onUpdateTags([...(asset.tags ?? []), tag])}
+            onRemove={(tag) => onUpdateTags((asset.tags ?? []).filter((x) => x !== tag))}
+          />
+        </div>
         {asset.type === "character" && (
           <CharacterSheetConfirmation projectId={projectId} asset={asset} />
         )}
@@ -1258,15 +1547,6 @@ function AssetCard({
             onPreview={(candidate) =>
               onOpenPreview(candidateLightboxPreview(candidate, asset.name, "image", ratio))
             }
-          />
-        )}
-        {media.kind === "audio" && (
-          <MediaPreview
-            projectId={projectId}
-            src={asset.filePath}
-            kind="audio"
-            ratio={ratio}
-            state={asset.generationState}
           />
         )}
         {asset.type === "character" && <CharacterVoiceCard projectId={projectId} asset={asset} />}
@@ -1304,7 +1584,17 @@ function AssetCard({
             />
           )}
         />
+        <div className="asset-library-danger">
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            disabled={removePending}
+            onClick={onRemove}
+          >
+            {t.delete}
+          </button>
+        </div>
       </div>
-    </div>
+    </article>
   );
 }

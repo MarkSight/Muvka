@@ -139,6 +139,36 @@ test("a creator can finish one episode using only Next and its candidate picker"
     await next("生成「夜行装」的图片");
     await next("分镜表");
     await next("生成分镜表");
+    await test.step("the shot preview and two-row image key have independent surfaces", async () => {
+      const card = page.locator(".production-shot-card").first();
+      const keys = card.locator(".production-card-rack > button");
+      await expect(keys).toHaveCount(5);
+      const original = page.viewportSize();
+      try {
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 820 });
+          const [image, edit, , basis] = await keys.evaluateAll((buttons) =>
+            buttons.map((button) => {
+              const { top, bottom, left, right, height } = button.getBoundingClientRect();
+              return { top, bottom, left, right, height };
+            }),
+          );
+          expect(image.top).toBeCloseTo(edit.top, 0);
+          expect(image.bottom).toBeCloseTo(basis.bottom, 0);
+          expect(image.right).toBeLessThan(edit.left);
+          if (width === 390) expect(edit.height).toBeGreaterThanOrEqual(44);
+          const media = card.locator(".production-card-media");
+          await expect(media.locator(".production-monitor-frame")).toHaveCSS("pointer-events", "none");
+          const housing = await media.boundingBox();
+          const deck = await card.locator(".production-card-footer").boundingBox();
+          if (!housing || !deck) throw new Error("Missing storyboard preview or controls");
+          if (width === 1280) expect(housing.x + housing.width).toBeLessThan(deck.x);
+          else expect(housing.y + housing.height).toBeLessThan(deck.y);
+        }
+      } finally {
+        if (original) await page.setViewportSize(original);
+      }
+    });
     await next("补齐分镜图（1 镜）");
     const quote = page.getByRole("dialog", { name: "确认批量生成" });
     await expect(quote).toContainText("1 张分镜图");

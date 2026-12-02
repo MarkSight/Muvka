@@ -22,6 +22,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FeedbackProvider } from "./feedback/FeedbackProvider";
+import { StudioMotionProvider } from "./shell/StudioMotion";
 
 /**
  * 应用根部的 provider 组合。
@@ -75,7 +76,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         <ThemeProvider>
           <I18nProvider>
             <MediaSoundProvider>
-              <FeedbackProvider>{children}</FeedbackProvider>
+              <StudioMotionProvider>
+                <FeedbackProvider>{children}</FeedbackProvider>
+              </StudioMotionProvider>
             </MediaSoundProvider>
           </I18nProvider>
         </ThemeProvider>

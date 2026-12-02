@@ -153,6 +153,8 @@ export const TtsModelDefSchema = z.object({
   voiceModes: z.array(z.enum(["preset", "design", "reference_clone"])).default(["preset"]),
   /** 请求体方言：`openai` 为 OpenAI 兼容语音请求，`vllm_omni_qwen3` 额外携带 task_type / ref_audio / ref_text / language。 */
   speechDialect: z.enum(["openai", "vllm_omni_qwen3"]).default("openai"),
+  /** 选装的模型须由用户指定，启用共享连接时不参与隐式回退。 */
+  requiresExplicitSelection: z.boolean().optional(),
   /** 是否接受语气指令 `instructions`；只有有官方文档或部署证据时才声明 true，未核实一律 false。 */
   supportsInstructions: z.boolean().default(false),
   /** 可传给 `language` 的取值；空数组表示不发送 `language`。 */

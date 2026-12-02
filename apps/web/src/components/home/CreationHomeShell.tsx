@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 创作首页（`/`）的外壳：固定桌面画布、可横向滚动的窄视口呈现、两个互斥抽屉，以及会话列表与中央工作区的取数接线。
+ * 创作首页（`/`）的外壳：响应式导航、手机上的历史记录与资产抽屉，以及会话列表与中央工作区的取数接线。
  *
  * UI owner：本文件是首页外壳的 owner，管布局骨架、抽屉互斥、react-query 数据与生成流订阅。
  * 中央工作区、左栏会话列表、右侧资产检查器分别归 `CreationWorkspace`、`CreationSessionRail`、
@@ -54,8 +54,10 @@ import {
   isPristineDraft,
   withRecipeInputs,
 } from "@/components/generation/creationComposerModel";
-import { AccountDock } from "@/components/shell/AccountDock";
+import { AccountDock, AccountSettingsHost } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
+import { StudioMark } from "@/components/shell/StudioMark";
+import { StudioBackdropControl } from "@/components/shell/StudioMotion";
 import { useSidebarSlot } from "@/components/shell/sidebarCollapse";
 import { api } from "@/lib/api";
 import { type StreamState, getGenerationStreamClient } from "@/lib/client/creationGenerationStream";
@@ -99,7 +101,7 @@ import type {
   GenerationRecipe,
 } from "@muvka/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderKanban, PanelLeft, PanelRight } from "lucide-react";
+import { Clapperboard, FolderKanban, Images, Layers3, PanelLeft, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -177,6 +179,7 @@ import {
   hasRailToggle,
   resolveInspectorMode,
   resolveRailMode,
+  useViewportTier,
 } from "./viewportModel";
 
 /**
@@ -260,12 +263,13 @@ function HomeRailBrand() {
   if (collapsed) {
     return (
       <Link href="/" className="rail-logo-mark" aria-label={t.appName} title={t.appName}>
-        M
+        <StudioMark />
       </Link>
     );
   }
   return (
     <Link href="/" className="rail-brand-name font-display">
+      <StudioMark />
       {t.appName}
     </Link>
   );
@@ -311,7 +315,7 @@ export function CreationHomeShell({
   children?: ReactNode;
   /** 右侧资产检查器插槽（`CreationAssetInspector` 的 owner，T-E06-F07-037）；缺省时下面按 D-012 组合默认检查器与资产选择器。 */
   inspector?: ReactNode;
-  /** 静态渲染测试用的档位夹具；真实首页始终使用固定桌面画布。 */
+  /** 静态渲染可指定首屏档位，正常使用时随视口变化。 */
   initialTier?: ViewportTier;
   /**
    * 活动会话 id（SSR / 静态测试用）。与 `initialTier` 同一约定：给了就用它做内部状态的初值，
@@ -327,10 +331,17 @@ export function CreationHomeShell({
   const { t } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const tier = initialTier ?? "desktop";
+  const measuredTier = useViewportTier(initialTier);
+  const tier = initialTier ?? measuredTier;
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [restoredForUser, setRestoredForUser] = useState<string | null>(null);
   const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false, assetsOpen: false });
+  const lastDrawerTriggerRef = useRef<HTMLElement | null>(null);
+  const openDrawer = useCallback((drawer: DrawerId, open: boolean) => {
+    if (open) lastDrawerTriggerRef.current = document.activeElement as HTMLElement | null;
+    setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
+  }, []);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(
     initialActiveThreadId !== undefined ? initialActiveThreadId : null,
@@ -484,20 +495,23 @@ export function CreationHomeShell({
   // 该会话，或它落在后面的游标页。去掉守卫后，effect 会在依赖变化时自然重试，直到恢复成功；
   // 下面的 `if (activeThreadId)` 守卫保证恢复过的会话不会被覆盖。
   useEffect(() => {
-    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
-    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
-    if (typeof window === "undefined") return;
+    if (!meUserId || typeof window === "undefined") return;
+    if (activeThreadId) {
+      setRestoredForUser(meUserId);
+      return;
+    }
     const stored = readLastOpenedThreadId(window.localStorage, meUserId);
+    if (stored && threadsQuery.isPending) return;
     const restorable = restorableThreadId(stored, threadItems);
     if (restorable) {
       setActiveThreadId(restorable);
       loadDraftRef.current(restorable);
-    } else if (!bootDraftLoadedRef.current) {
+    } else if (restoredForUser !== meUserId) {
       // 没有会话可恢复：把没发出去的新会话草稿带回来。
-      bootDraftLoadedRef.current = true;
       loadDraftRef.current(null);
     }
-  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
+    setRestoredForUser(meUserId);
+  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId, restoredForUser]);
 
   // 换会话就记一次；写入失败静默（隐私模式、配额），恢复只是尽力而为。
   useEffect(() => {
@@ -806,18 +820,16 @@ export function CreationHomeShell({
   /** 让 effect 里的恢复逻辑总能调到最新的 `loadDraft`，不必把它的依赖全塞进 effect。 */
   const loadDraftRef = useRef(loadDraft);
   loadDraftRef.current = loadDraft;
-  /** 新会话草稿只在启动时回填一次，之后不再顶掉用户正在写的内容。 */
-  const bootDraftLoadedRef = useRef(false);
 
   // 自动保存：停止输入 400ms 后落盘。切会话与提交走 `flushDraft` 立即补写，不等这个窗口。
   useEffect(() => {
-    if (!meUserId) return;
+    if (!meUserId || restoredForUser !== meUserId) return;
     const timer = setTimeout(() => {
       saveDraft(draftStorage, meUserId, activeThreadId, draftRecipe, draftScope);
       setDraftsVersion((version) => version + 1);
     }, 400);
     return () => clearTimeout(timer);
-  }, [meUserId, draftStorage, activeThreadId, draftRecipe, draftScope]);
+  }, [meUserId, restoredForUser, draftStorage, activeThreadId, draftRecipe, draftScope]);
 
   // 每次保存/删除都自增 `draftsVersion`，靠它重读 storage；`>= 0` 只是让这个 memo 依赖上该计数
   //（storage 变化本身不触发渲染）。
@@ -1223,17 +1235,20 @@ export function CreationHomeShell({
 
   // T037：候选卡上的「归档到项目」把那个版本送进检查器（2026-09-25：本会话标签已去掉，
   // 抽屉保持当前选择器标签不变）。
-  const handleArchiveCandidate = useCallback((output: TimelineOutputView) => {
-    const versionId = output.mediaVersionId;
-    if (!versionId) return;
-    setInspectorVersionId(versionId);
-    // 换了检查目标就从零开始归档流程（清掉目标项目、预览与错误）。
-    setArchiveProjectId(null);
-    setArchivePreview(null);
-    setArchiveError(false);
-    // 2026-09-12：检查器各档都是覆盖式抽屉。
-    openDrawer("assets", true);
-  }, []);
+  const handleArchiveCandidate = useCallback(
+    (output: TimelineOutputView) => {
+      const versionId = output.mediaVersionId;
+      if (!versionId) return;
+      setInspectorVersionId(versionId);
+      // 换了检查目标就从零开始归档流程（清掉目标项目、预览与错误）。
+      setArchiveProjectId(null);
+      setArchivePreview(null);
+      setArchiveError(false);
+      // 2026-09-12：检查器各档都是覆盖式抽屉。
+      openDrawer("assets", true);
+    },
+    [openDrawer],
+  );
 
   // T-E04-F05-019：候选卡上的变体/延长/重制——每个都建一条新的生成请求，用 `parentRequestId` 与
   // `sourceCandidateId` 挂到来源上（D-011 血缘）。结果经 Feedback owner 上报（F-019），不用页面横幅。
@@ -1435,11 +1450,14 @@ export function CreationHomeShell({
   // D-012：中央槽继续接受 `children`（自定义内容优先于下面的默认工作区接线）。composer 现在自己持有
   // 引用槽位；「从资产库选」打开资产抽屉。
   /** 打开资产抽屉并切到指定标签；顺带清掉上一次的归档预览，免得串到新目标。 */
-  const openAssetsDrawer = useCallback((tab: AssetPickerTab) => {
-    setPickerTab(tab);
-    setArchivePreview(null);
-    openDrawer("assets", true);
-  }, []);
+  const openAssetsDrawer = useCallback(
+    (tab: AssetPickerTab) => {
+      setPickerTab(tab);
+      setArchivePreview(null);
+      openDrawer("assets", true);
+    },
+    [openDrawer],
+  );
 
   // ── 我的空间：记录 / 私人资产 / 草稿 ────────────────────────────────────────
   /** 我的空间只在中央区选中它、且调用方没塞 `children` 时可见（children 优先）。 */
@@ -1695,23 +1713,27 @@ export function CreationHomeShell({
     />
   );
 
-  // 固定桌面画布中左栏始终常驻并保持展开；检查器仍按抽屉状态覆盖滑出。
+  // 窄屏收起历史列表，给生成器留出完整宽度。
   const railMode = resolveRailMode(tier);
   const railVisible = railMode === "persistent" || drawers.historyOpen;
   const inspectorVisible = drawers.assetsOpen;
-  // 生产档位恒为 desktop，不需要窄视口遮罩；仅 initialTier 测试夹具保留窄档抽屉行为。
   const scrimVisible =
-    (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
+    (railMode === "drawer" && drawers.historyOpen) ||
+    ((tier === "tablet" || tier === "mobile") && drawers.assetsOpen);
+  useEffect(() => {
+    if (railMode === "persistent") {
+      setDrawers((current) => (current.historyOpen ? { ...current, historyOpen: false } : current));
+    }
+  }, [railMode]);
 
   // D-014（UI-06）：遮罩（抽屉）模式下打开的面板接收焦点、背景变 inert（Tab 因此被浏览器圈在面板里），
   // 关闭时把焦点还给触发元素。桌面常驻面板从不抢焦点，也不挡主区域。
   const railDrawerRef = useRef<HTMLElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
-  const lastDrawerTriggerRef = useRef<HTMLElement | null>(null);
   const prevScrimVisibleRef = useRef(false);
   useEffect(() => {
     if (scrimVisible && !prevScrimVisibleRef.current) {
-      lastDrawerTriggerRef.current = document.activeElement as HTMLElement | null;
+      lastDrawerTriggerRef.current ??= document.activeElement as HTMLElement | null;
       // 打开的是历史抽屉、且左栏本身是抽屉形态时才聚焦左栏，否则聚焦检查器。
       const target =
         drawers.historyOpen && railMode === "drawer" ? railDrawerRef.current : inspectorRef.current;
@@ -1723,11 +1745,6 @@ export function CreationHomeShell({
     }
     prevScrimVisibleRef.current = scrimVisible;
   }, [scrimVisible, drawers.historyOpen, railMode]);
-
-  /** D-011 的抽屉互斥在模型里算，外壳只负责持有状态。 */
-  function openDrawer(drawer: DrawerId, open: boolean) {
-    setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
-  }
 
   function toggleInspector() {
     // 检查器现在只有覆盖式一种形态——顶栏这个按钮就是开/关滑出抽屉。
@@ -1755,6 +1772,7 @@ export function CreationHomeShell({
     );
   }
 
+  const restoringDraft = !children && (!meUserId || restoredForUser !== meUserId);
   return (
     <div
       className="creation-shell"
@@ -1783,30 +1801,56 @@ export function CreationHomeShell({
         )}
         <span className="creation-topbar-title">{t.appName}</span>
         {!children && (
-          <div className="creation-view-switch" role="tablist" aria-label={t.creationViewSpace}>
+          <div
+            className="creation-view-switch"
+            role="tablist"
+            aria-label={t.creationViewSpace}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next =
+                event.key === "Home"
+                  ? "workspace"
+                  : event.key === "End"
+                    ? "space"
+                    : centerView === "workspace"
+                      ? "space"
+                      : "workspace";
+              setCenterView(next);
+              event.currentTarget
+                .querySelector<HTMLButtonElement>(`[data-view-option="${next}"]`)
+                ?.focus();
+            }}
+          >
             <button
               type="button"
               role="tab"
               aria-selected={centerView === "workspace"}
+              tabIndex={centerView === "workspace" ? 0 : -1}
               className="creation-view-option"
+              data-view-option="workspace"
               onClick={() => setCenterView("workspace")}
             >
+              <Clapperboard size={15} aria-hidden="true" />
               {t.creationViewWorkspace}
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={centerView === "space"}
+              tabIndex={centerView === "space" ? 0 : -1}
               className="creation-view-option"
               data-view-option="space"
               onClick={() => setCenterView("space")}
             >
+              <Layers3 size={15} aria-hidden="true" />
               {t.creationViewSpace}
               {drafts.length > 0 && <span className="creation-view-dot" aria-hidden="true" />}
             </button>
           </div>
         )}
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-1">
+          <StudioBackdropControl />
           <button
             type="button"
             className="creation-icon-btn"
@@ -1814,7 +1858,8 @@ export function CreationHomeShell({
             aria-expanded={drawers.assetsOpen}
             onClick={toggleInspector}
           >
-            <PanelRight size={18} aria-hidden="true" />
+            <Images size={17} aria-hidden="true" />
+            <span className="creation-assets-label">{t.assets}</span>
           </button>
         </div>
       </header>
@@ -1825,10 +1870,24 @@ export function CreationHomeShell({
         className="creation-rail"
         ariaLabel={t.creationHomeSessionRail}
         ariaHidden={!railVisible}
-        inert={!railVisible}
+        inert={!railVisible || (scrimVisible && inspectorVisible)}
         panelRef={railDrawerRef}
         collapsible={false}
-        brand={<HomeRailBrand />}
+        brand={
+          <div className="studio-rail-heading">
+            <HomeRailBrand />
+            {railMode === "drawer" && (
+              <button
+                type="button"
+                className="creation-icon-btn"
+                aria-label={t.creationHomeCloseHistory}
+                onClick={() => openDrawer("history", false)}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        }
         primaryAction={<HomeRailActions onNewThread={startNewDraft} />}
         search={<CreationSessionSearch query={searchQuery} onQueryChange={setSearchQuery} />}
         navigation={
@@ -1863,8 +1922,15 @@ export function CreationHomeShell({
       />
 
       {/* 网格第 2 行第 2 列（≥768）：hero + composer / 时间线。 */}
+      <AccountSettingsHost />
       <main className="creation-center" inert={scrimVisible || undefined}>
-        <div className="creation-center-inner">{centralContent}</div>
+        <div
+          className="creation-center-inner"
+          aria-busy={restoringDraft}
+          inert={restoringDraft || undefined}
+        >
+          {centralContent}
+        </div>
       </main>
 
       <aside
@@ -1875,6 +1941,19 @@ export function CreationHomeShell({
         aria-hidden={!inspectorVisible}
         inert={!inspectorVisible}
       >
+        {inspectorVisible && (
+          <div className="studio-inspector-head">
+            <span>{t.assets}</span>
+            <button
+              type="button"
+              className="creation-icon-btn"
+              aria-label={t.creationHomeCloseAssets}
+              onClick={() => openDrawer("assets", false)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {inspectorContent}
       </aside>
 

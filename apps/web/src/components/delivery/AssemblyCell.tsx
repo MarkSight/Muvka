@@ -31,7 +31,7 @@ import { useProjectTaskRows } from "@/lib/client/voiceLibrary";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Layers, Loader2, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { MediaPreview, resolveMediaSrc } from "../MediaPreview";
 
@@ -40,6 +40,7 @@ export interface AssemblyGateView {
   id: string;
   candidateId: string;
   status: string;
+  applicability?: string;
 }
 
 const PHASE_TONE: Record<CellPhase, ChipTone> = {
@@ -83,14 +84,14 @@ export function AssemblyCell({
 
   if (readiness.isLoading) {
     return (
-      <div className="rounded-xl border border-line bg-surface p-3 text-13 text-fg-subtle">
+      <div className="delivery-assembly-card p-3 text-13 text-fg-subtle" data-assembly-phase="loading">
         {aspectLabel} · {t.loading}
       </div>
     );
   }
   if (!readiness.data) {
     return (
-      <div className="rounded-xl border border-line bg-surface p-3 text-13 text-status-danger-fg">
+      <div className="delivery-assembly-card p-3 text-13 text-status-danger-fg" data-assembly-phase="failed">
         {aspectLabel} · {t.operationFailed}
       </div>
     );
@@ -129,28 +130,23 @@ export function AssemblyCell({
     if (done) invalidateTasksQuery(queryClient, projectId);
   }
 
-  const gateLabel = !gate
-    ? t.assemblyReleaseUnchecked
-    : gate.status === "pass" || gate.status === "manual"
-      ? t.assemblyReleasePass
-      : gate.status === "fail" || gate.status === "stale"
-        ? t.assemblyReleaseFail
-        : t.assemblyReleaseUnchecked;
-  const gateTone: ChipTone = !gate
-    ? "neutral"
-    : gate.status === "pass" || gate.status === "manual"
-      ? "success"
-      : gate.status === "fail" || gate.status === "stale"
-        ? "danger"
-        : "neutral";
+  const gateStatus = gate?.applicability === "stale" ? "stale" : gate?.status;
+  const releasePassed = gateStatus === "pass" || gateStatus === "manual";
+  const releaseBlocked = gateStatus === "fail" || gateStatus === "stale";
+  const gateLabel = releasePassed
+    ? t.assemblyReleasePass
+    : releaseBlocked
+      ? t.assemblyReleaseFail
+      : t.assemblyReleaseUnchecked;
+  const gateTone: ChipTone = releasePassed ? "success" : releaseBlocked ? "danger" : "neutral";
 
   return (
     <div
-      className="space-y-2 rounded-xl border border-line bg-surface p-3"
+      className="delivery-assembly-card space-y-2 p-3"
       data-testid={`assembly-cell-${aspect}`}
       data-assembly-phase={phase}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="delivery-assembly-heading flex flex-wrap items-center justify-between gap-2">
         <span className="text-14 font-medium text-fg">{aspectLabel}</span>
         <span className="flex items-center gap-1.5">
           {draft && <span className="chip bg-chip text-fg-subtle">{t.assemblyDraftChip}</span>}
@@ -215,17 +211,24 @@ export function AssemblyCell({
       {phase === "succeeded" && (
         <div className="space-y-2">
           {timeline?.outputPath && (
-            <MediaPreview
-              projectId={projectId}
-              src={timeline.outputPath}
-              kind="video"
-              ratio={aspect}
-              frame="stage"
-            />
+            <div className="delivery-media-frame">
+              <MediaPreview
+                projectId={projectId}
+                src={timeline.outputPath}
+                kind="video"
+                ratio={aspect}
+                frame="stage"
+              />
+            </div>
           )}
           <div className="flex flex-wrap items-center gap-2 text-12">
             <span className="text-fg-muted">{t.assemblyReleaseCheck}</span>
             <span className={`chip ${CHIP_TONE_CLASSES[gateTone]}`}>{gateLabel}</span>
+            {gate && (
+              <a className="btn-ghost btn-xs" href="#delivery-quality">
+                {t.deliveryGateTitle}
+              </a>
+            )}
             {srtSrc && (
               <a className="btn-ghost btn-xs" href={srtSrc} download>
                 {t.assemblyDownloadSrt}
@@ -253,8 +256,19 @@ export function AssemblyCell({
       )}
 
       {(phase === "unassembled" || phase === "stale" || phase === "failed") && (
-        <button type="button" className="btn btn-xs" disabled={action.busy} onClick={assemble}>
-          {action.busy && <Loader2 size={12} className="animate-spin" />}
+        <button
+          type="button"
+          className="btn btn-xs delivery-execute"
+          disabled={action.busy}
+          onClick={assemble}
+        >
+          {action.busy ? (
+            <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+          ) : phase === "unassembled" ? (
+            <Layers size={15} aria-hidden="true" />
+          ) : (
+            <RotateCcw size={15} aria-hidden="true" />
+          )}
           {phase === "unassembled" ? t.assemblyAction : t.assemblyReassemble}
         </button>
       )}

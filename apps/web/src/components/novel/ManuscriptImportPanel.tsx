@@ -170,7 +170,7 @@ export function ManuscriptImportPanel({ projectId, onImported }: ManuscriptImpor
   }
 
   return (
-    <div className="panel space-y-3 p-4" data-testid="manuscript-import-panel">
+    <div className="panel novel-import-sources p-4" data-testid="manuscript-import-panel">
       <section
         aria-label={t.manuscriptDropHint}
         className={`flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-center ${
@@ -212,7 +212,7 @@ export function ManuscriptImportPanel({ projectId, onImported }: ManuscriptImpor
         </button>
       </section>
 
-      <label className="block text-12 text-fg-muted">
+      <label className="novel-import-paste block text-12 text-fg-muted">
         {t.manuscriptOrPaste}
         <textarea
           className="input mt-1 h-40 font-mono text-12"

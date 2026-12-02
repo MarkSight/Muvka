@@ -1,0 +1,168 @@
+/* The top two rows stay visible while the current stage scrolls. */
+.studio-project-shell {
+  --project-gutter: clamp(14px, 3vw, 52px);
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+.project-masthead, .project-navigation {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding-inline: var(--project-gutter);
+  border-bottom: 1px solid var(--studio-edge);
+  background: var(--studio-glass);
+}
+.project-masthead { min-height: 56px; z-index: 22; }
+.project-navigation { min-height: 46px; z-index: 21; }
+.project-brand, .project-switcher, .project-utilities, .project-command,
+.project-utility, .project-nav-actions, .project-stage-strip, .project-stage-strip a,
+.project-menu-popover a, .project-assistant-panel > header {
+  display: flex;
+  align-items: center;
+}
+.project-brand {
+  flex: none;
+  gap: 9px;
+  color: rgb(var(--mal-text-heading));
+  font: 600 var(--text-18)/1 var(--font-display);
+}
+.project-masthead-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--studio-edge);
+}
+.project-switcher {
+  min-width: 0;
+  gap: 6px;
+  padding: 6px 2px;
+  font-size: var(--text-14);
+  font-weight: 600;
+  color: rgb(var(--mal-text-heading));
+}
+.project-switcher span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-switcher svg { flex: none; color: rgb(var(--mal-text-secondary)); }
+.project-switcher:hover, .project-menu-popover a:hover { color: var(--studio-accent); }
+.project-utilities { flex: none; gap: 8px; margin-inline-start: auto; }
+.project-command, .project-utility {
+  justify-content: center;
+  gap: 7px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: var(--text-13);
+  color: rgb(var(--mal-text-secondary));
+  white-space: nowrap;
+}
+.project-command { border: 1px solid var(--studio-edge); background: rgb(var(--mal-panel) / .65); }
+.project-utility:hover, .project-command:hover, .project-utility[aria-expanded="true"],
+.project-utility[data-current-tool="true"] { background: var(--studio-wash); color: var(--studio-accent); }
+.project-account { border-inline-start: 1px solid var(--studio-edge); padding-inline-start: 8px; }
+.project-stage-strip {
+  align-self: stretch;
+  flex: 1 1 0%;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.project-stage-strip::-webkit-scrollbar { display: none; }
+.project-stage-strip a {
+  position: relative;
+  align-self: stretch;
+  gap: 8px;
+  flex: none;
+  padding: 6px clamp(9px, 1.1vw, 18px);
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-14);
+  white-space: nowrap;
+}
+.project-stage-strip a:first-child { padding-inline-start: 2px; }
+.project-stage-strip a:hover { color: rgb(var(--mal-text-heading)); }
+.project-stage-strip a[aria-current="page"] { color: var(--studio-accent); font-weight: 600; }
+.project-stage-strip a[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 6px 0;
+  height: 2px;
+  background: var(--studio-accent);
+}
+.project-stage-strip a:first-child[aria-current="page"]::after { inset-inline-start: 0; }
+.project-nav-actions { flex: none; gap: 4px; }
+.project-navigation-menu { position: relative; }
+.project-menu-popover {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto auto;
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(65dvh, 560px);
+  overflow-y: auto;
+  padding: 12px;
+  background: rgb(var(--mal-panel));
+}
+.project-menu-popover nav > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+.project-menu-popover h2 {
+  margin: 2px 6px 6px;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
+  font-weight: 600;
+}
+.project-menu-popover nav + nav, .project-menu-status { border-block-start: 1px solid var(--studio-edge); padding-block-start: 8px; margin-block-start: 8px; }
+.project-menu-popover a { min-height: 40px; gap: 7px; padding: 5px 7px; border-radius: 8px; font-size: var(--text-13); }
+.project-menu-popover a svg { flex: none; }
+.project-menu-popover a[aria-current="page"] { background: var(--studio-wash); color: var(--studio-accent); }
+.project-menu-status { padding-inline: 6px; }
+.project-room { display: flex; min-width: 0; min-height: 0; }
+.project-room .studio-stage-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(16px, 2.4vw, 34px) var(--project-gutter) 64px;
+  overflow: auto;
+}
+.project-room .studio-stage-main .toolbar {
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 10px 20px;
+  background: transparent;
+}
+.project-room .studio-stage-main .page-title { font-size: clamp(1.55rem, 2.4vw, 2.3rem); }
+.project-panel-host { flex: none; min-height: 0; }
+.project-assistant-panel {
+  display: flex;
+  flex-direction: column;
+  width: clamp(320px, 29vw, 440px);
+  height: 100%;
+  background: rgb(var(--mal-panel));
+  border-inline-start: 1px solid var(--studio-edge);
+}
+.project-assistant-panel > header { justify-content: space-between; min-height: 48px; padding-inline: 16px 6px; border-block-end: 1px solid var(--studio-edge); font-weight: 600; }
+@media (max-width: 1199px) {
+  .project-assistant-toggle > span { display: none; }
+  .project-assistant-panel { position: fixed; inset: auto 0 0; margin-inline-start: auto; z-index: 40; width: min(420px, 100%); height: calc(100dvh - 102px); }
+}
+@media (max-width: 767px) {
+  .studio-project-shell { --project-gutter: 12px; }
+  .project-masthead, .project-navigation { gap: 8px; }
+  .project-masthead { min-height: 50px; }
+  .project-masthead-divider { height: 16px; }
+  .project-brand > span:not(.studio-mark) { display: none; }
+  .project-brand .studio-mark { width: 28px; height: 28px; }
+  .project-utilities, .project-nav-actions { gap: 0; }
+  .project-command, .project-utility, .project-account button[aria-haspopup="menu"] { min-width: 40px; min-height: 40px; padding: 6px; }
+  .project-account { padding-inline-start: 0; border: 0; }
+  .project-command { border-color: transparent; background: transparent; }
+  .project-command > span, .project-utility > span, .project-navigation-menu button > svg:last-child, .project-account [data-rail-collapsible] { display: none; }
+  .project-stage-strip { gap: 0; }
+  .project-stage-strip a { padding-inline: 10px; }
+  .project-stage-strip a svg { display: none; }
+  .project-room .studio-stage-main { scrollbar-gutter: auto; }
+  .project-room .studio-toolbar-heading { flex-basis: auto; }
+  .project-assistant-panel { height: calc(100dvh - 96px); }
+}

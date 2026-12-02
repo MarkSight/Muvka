@@ -92,11 +92,13 @@ import {
   AsyncJobGenerationFailedError,
   AsyncJobPendingError,
   BUILTIN_PROVIDERS,
+  COMFYUI_DRAMA3_TTS_MODEL,
   COMFYUI_LOCAL_WORKFLOW_IDS,
   type CompiledRequest,
   LTX_ARTIFACT_NEGATIVE,
   MINIMAX_H3_MODEL,
   type ProductionServiceFamily,
+  type TtsResult,
   type TtsSynthesizeInput,
   assignProjectVoices,
   buildVideoPrompt,
@@ -186,6 +188,7 @@ import {
   comfyProvidedReferenceImages,
   comfyRequiredReferenceImages,
   type reconcileComfySubmission,
+  runComfyDrama3Tts,
   runComfyJob,
 } from "./comfyClient";
 import { waitForComfyReachable } from "./comfyReachability";
@@ -193,7 +196,7 @@ import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import {
   ComfySubmissionError,
   comfySubmissionClass,
-  markVideoSubmissionRetryPolicy,
+  markComfySubmissionRetryPolicy,
 } from "./comfySubmissionError";
 import { withCreditCharge } from "./commerce";
 import {
@@ -262,7 +265,7 @@ import {
   getVoiceProfile,
   listVoiceProfiles,
 } from "./dataObjects/voiceProfileCommands";
-import { defaultModelRefForKind } from "./defaultModels";
+import { allowsImplicitModelDefault, defaultModelRefForKind } from "./defaultModels";
 import { runDeliveryAssembly } from "./deliveryAssembly";
 import {
   ExportTargetError,
@@ -3357,7 +3360,9 @@ export function resolveJobProviderForOwner(
     );
     if (match) return { ...match, workflowFileId: bsel.workflowFileId };
   }
-  const first = candidates[0];
+  const first = candidates.find((candidate) =>
+    allowsImplicitModelDefault(resolvedModel(candidate)),
+  );
   if (!first) throw new Error(`No ${kind} model available`);
   return first;
 }
@@ -6068,7 +6073,7 @@ export async function runVideoGeneration(
       throw err;
     }
     // D-212：只有明确未送达的提交失败才交任务中心自动重提；rejected 等其余分类显式禁止重试。
-    throw markVideoSubmissionRetryPolicy(err);
+    throw markComfySubmissionRetryPolicy(err);
   }
 }
 
@@ -7593,7 +7598,13 @@ function resolvedTtsModel(resolved: ResolvedJobProvider): TtsModelDef {
   return model;
 }
 
-function voiceTransport(resolved: ResolvedJobProvider) {
+type VoiceSynthesis = (request: TtsSynthesizeInput, signal?: AbortSignal) => Promise<TtsResult>;
+
+function voiceTransport(resolved: ResolvedJobProvider): VoiceSynthesis {
+  if (resolved.def.transport === "comfyui" && resolved.modelName === COMFYUI_DRAMA3_TTS_MODEL) {
+    const baseUrl = providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved));
+    return (request, signal) => runComfyDrama3Tts(baseUrl, request, signal);
+  }
   if (resolved.def.transport !== "generic_tts") {
     throw new Error(
       `Provider ${resolved.def.id} cannot synthesize speech — enable a Generic TTS provider.`,
@@ -7603,7 +7614,7 @@ function voiceTransport(resolved: ResolvedJobProvider) {
     resolved.def,
     { ...resolved.config, lastTestAt: null, lastTestOk: null },
     providerPolicyFetch,
-  );
+  ).synthesize;
 }
 
 /**
@@ -7614,7 +7625,7 @@ async function synthesizeToStorage(
   db: MuvkaDb,
   task: TaskRow,
   resolved: ResolvedJobProvider,
-  transport: ReturnType<typeof createTtsTransport>,
+  synthesize: VoiceSynthesis,
   input: { requestRef: string; request: TtsSynthesizeInput; signal?: AbortSignal },
 ): Promise<string> {
   const units = input.request.text.length;
@@ -7625,7 +7636,7 @@ async function synthesizeToStorage(
     "tts",
     { requestRef: input.requestRef, maxUnits: units, actualUnits: () => units },
     async () => {
-      const { bytes, contentType } = await transport.synthesize(input.request);
+      const { bytes, contentType } = await synthesize(input.request, input.signal);
       if (input.signal?.aborted) throw new Error("cancelled");
       const stored = storeBytes(db, bytes, "audio", contentType);
       recordUnitUsage(db, {
@@ -7971,7 +7982,7 @@ export async function runVoiceDesign(
       Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : DEFAULT_DESIGN_CANDIDATES),
     );
     const transcript = auditionTranscript(db, task.projectId, asset.id);
-    const transport = voiceTransport(resolved);
+    const synthesize = voiceTransport(resolved);
     const measure = deps.measureQa ?? measureAnchorQa;
     for (let index = 0; index < count; index += 1) {
       if (signal?.aborted) throw new Error("cancelled");
@@ -7985,7 +7996,7 @@ export async function runVoiceDesign(
         ageHint: bio?.age ?? "",
       });
       if (!created.ok) throw new Error(created.message);
-      const filePath = await synthesizeToStorage(db, task, resolved, transport, {
+      const filePath = await synthesizeToStorage(db, task, resolved, synthesize, {
         requestRef: `voice_design:${task.id}:${index}`,
         request: {
           mode: "design",
@@ -8324,7 +8335,7 @@ export async function runTtsGeneration(
     }
     // 合成之前先把每一句的锚点都解出来：缺音色时一句都不合成、不扣费。
     const anchors = resolveDialogueAnchors(db, task.projectId, plan.lines);
-    const transport = voiceTransport(resolved);
+    const synthesize = voiceTransport(resolved);
     const probeDurationMs = deps.probeDurationMs ?? probeAudioDurationMs;
     const previousLines = loadShotDialogueLines(db, task.projectId, storyboardId, task.id);
     const premixLineIds: string[] = [];
@@ -8389,7 +8400,7 @@ export async function runTtsGeneration(
       const filePath =
         reusablePath && existsSync(materializeForProvider(reusablePath))
           ? reusablePath
-          : await synthesizeToStorage(db, task, resolved, transport, {
+          : await synthesizeToStorage(db, task, resolved, synthesize, {
               requestRef: `tts:${task.id}:${storyboardId}:${line.lineId}:${requestFingerprint}`,
               request,
               signal,

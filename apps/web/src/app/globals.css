@@ -182,10 +182,10 @@
   --color-positive: var(--mal-status-success);
   /* 创作首页配色（2026-09-24）：科技蓝炫彩——电光蓝到青再到水绿，`ink` 是主色上的文字色
      （本轮未改动）。 */
-  --color-art-primary: 64 128 255;
-  --color-art-secondary: 0 210 255;
-  --color-art-tertiary: 64 240 206;
-  --color-art-ink: 255 255 255;
+  --color-art-primary: 151 217 245;
+  --color-art-secondary: 116 153 218;
+  --color-art-tertiary: 187 203 251;
+  --color-art-ink: 16 40 57;
   --color-warn: var(--mal-status-warning);
   --color-white: var(--mal-text-heading);
   --color-zinc-100: var(--mal-text-heading);
@@ -218,9 +218,9 @@
   --result-panel-opacity: 1;
   --color-accent-warm: 219 39 119;
   --color-accent-cool: 2 132 199;
-  --color-art-primary: 29 96 230;
-  --color-art-secondary: 0 140 200;
-  --color-art-tertiary: 0 150 130;
+  --color-art-primary: 35 99 129;
+  --color-art-secondary: 74 110 164;
+  --color-art-tertiary: 86 93 150;
   --color-art-ink: 255 255 255;
 }
 
@@ -551,12 +551,6 @@ optgroup {
   /* ── 页面工具行（§4.5 / §5.11）：高 48、下边 1px；mobile 档（< 640px）收窄左右内边距。 */
   .toolbar {
     @apply flex h-12 items-center justify-between border-b border-line px-4 sm:px-6;
-  }
-
-  /* 智能体面板收起且开关显示时，为右上角悬浮按钮预留避让空位；
-   * 开关宽度约 34px、距右 12px（共占 46px），此处右内边距留出 56px（mobile）/ 64px（sm 及以上）。 */
-  [data-agent-panel-collapsed="true"] .toolbar {
-    @apply pr-14 sm:pr-16;
   }
 
   .page-title {

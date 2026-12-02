@@ -38,24 +38,24 @@ describe("episode selectors", () => {
     }
   });
 
-  it("keeps header rows wrapping instead of clipping, with non-wrapping controls", () => {
-    for (const source of [production(), canvas()]) {
-      expect(source).toContain("flex flex-wrap items-center gap-x-3 gap-y-2");
-    }
+  it("allows episode tools and stage choices to wrap within the available width", () => {
+    const styles = readFileSync(
+      new URL("./production/productionWorkbench.css", import.meta.url),
+      "utf8",
+    );
+    expect(styles).toMatch(/\.production-episode-row\s*\{[^}]*flex-wrap: wrap;/);
+    expect(styles).toMatch(/\.production-flow-list\s*\{[^}]*flex-wrap: wrap;/);
+    expect(production()).toContain("production-heading");
+    expect(canvas()).toContain("<EpisodeSelect");
   });
 
-  it("splits the production header into a tab row and an episode/mode row (F-019)", () => {
+  it("keeps episode controls independent of the active stage navigation", () => {
     const source = production();
-    const toolbarStart = source.indexOf("<PageToolbar");
-    const toolbarEnd = source.indexOf("/>", source.indexOf("tabs={", toolbarStart));
-    const toolbar = source.slice(toolbarStart, toolbarEnd);
-    // 页签行：不折行、不收缩，窄时横向滚动；集数下拉与模式选择不再塞进工具栏同一行。
-    expect(toolbar).toContain("overflow-x-auto");
-    expect(toolbar).toContain("shrink-0 whitespace-nowrap");
-    expect(toolbar).not.toContain("<EpisodeSelect");
-    expect(toolbar).not.toContain("<TrackModeSelector");
     const row = source.indexOf('data-testid="production-episode-row"');
-    expect(row).toBeGreaterThan(toolbarEnd);
+    const steps = source.indexOf('data-testid="stage-tabs"');
+    expect(row).toBeGreaterThan(source.indexOf("<PageToolbar"));
+    expect(steps).toBeGreaterThan(row);
+    expect(source.slice(row, steps)).toContain("<EpisodeSelect");
     expect(source.indexOf("<EpisodeSelect", row)).toBeGreaterThan(row);
     const trackMode = source.indexOf("<TrackModeSelector", row);
     const modelSelector = source.indexOf('data-testid="production-model-selector"', row);

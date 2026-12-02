@@ -11,11 +11,14 @@ import {
   Boxes,
   Clapperboard,
   Gamepad2,
+  GitBranch,
   GraduationCap,
+  Layers3,
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
   Megaphone,
+  PackageCheck,
   ScrollText,
   Sparkles,
 } from "lucide-react";
@@ -33,6 +36,9 @@ export const STAGE_ICONS: Record<string, LucideIcon> = {
   "graduation-cap": GraduationCap,
   megaphone: Megaphone,
   "gamepad-2": Gamepad2,
+  "git-branch": GitBranch,
+  layers: Layers3,
+  "package-check": PackageCheck,
 };
 
 /**

@@ -1545,7 +1545,20 @@ export function GenerationComposer(props: GenerationComposerProps) {
         )}
 
         {/* D-009 第二层：高级折叠区，按能力门控。放在 chip 滚动容器之外，面板才不会被裁掉。 */}
-        <details className="generation-composer-advanced" data-advanced="true">
+        <details
+          className="generation-composer-advanced"
+          data-advanced="true"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              event.currentTarget.open = false;
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !event.currentTarget.open) return;
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }}
+        >
           <summary className="generation-composer-chip generation-composer-advanced-toggle btn-ghost">
             <SlidersHorizontal size={14} aria-hidden="true" />
             <span>{t.generationComposerAdvancedLabel}</span>

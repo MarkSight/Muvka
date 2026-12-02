@@ -166,49 +166,27 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
   });
 });
 
-describe("creationHome.css fixed desktop canvas contract", () => {
-  it("keeps a 1440px desktop canvas and the expanded rail at every viewport width", () => {
-    expect(cssSource).toContain("min-width: 1440px");
-    expect(cssSource).toContain("grid-template-columns: 248px minmax(1192px, 1fr)");
-    expect(cssSource).toMatch(/\.creation-rail\s*{[^}]*grid-row: 1 \/ -1;/s);
-    expect(cssSource).toMatch(/\.creation-topbar\s*{[^}]*grid-column: 2;/s);
-    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 2;/s);
-    expect(cssSource).not.toContain("@media (max-width: 767.98px)");
-    expect(cssSource).not.toContain("grid-template-columns: 232px minmax(0, 1fr)");
-    // 检查器固定为 360px 覆盖式滑出
+describe("creationHome.css responsive studio contract", () => {
+  it("gives the center the remaining viewport and moves the rail into a drawer below 768px", () => {
+    expect(cssSource).toContain("grid-template-columns: var(--creation-rail-width) minmax(0, 1fr)");
+    expect(cssSource).toContain("@media (max-width: 767px)");
+    expect(cssSource).toContain('data-rail-drawer="true"');
     expect(cssSource).toContain("width: 360px");
+    expect(cssSource).toContain("max-width: calc(100% - 16px)");
   });
 
-  it("keeps the 920px center cap, 56px top bar, fixed gutters and a11y rules", () => {
+  it("retains the reading column, keyboard focus and reduced-motion fallback", () => {
     expect(cssSource).toContain("max-width: 920px");
-    expect(cssSource).toContain("grid-template-rows: 56px minmax(0, 1fr)");
-    expect(cssSource).toMatch(/\.creation-workspace\s*{[^}]*padding: 24px 16px;/s);
-    expect(cssSource).toContain("prefers-reduced-motion");
-    // D-010：键盘焦点可见，描边取主题 accent token。
+    expect(cssSource).toContain("--creation-bar-height: 56px");
     expect(cssSource).toContain(":focus-visible");
-    expect(cssSource).toContain("rgb(var(--color-accent))");
-    // D-010：所有颜色都走主题 token，shell 里不出现 hex 调色板。
-    // T-E05-F02-022 授权改动后 hex 只允许出现在解释 axe 对比度的注释里。
+    expect(cssSource).toContain("prefers-reduced-motion");
     expect(cssDeclarations).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
-  it("keeps the hero backdrop and the glass composer card token-pure", () => {
-    // Hero 背板：纯 CSS 渐变，不引外部图片。
-    expect(cssSource).toMatch(/\.creation-hero\s*{[^}]*background:\s*\n?\s*radial-gradient/s);
-    expect(cssSource).not.toMatch(/url\(/);
-    // 玻璃卡：磨砂面板 token + 模糊 + 大圆角 + 1040px 上限
-    // （20260925 反馈：上限 880 → 1040；层面色经 T-E04-F09-018 归一为
-    // Tier-1 slot `--mal-panel`，同值）。
-    expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
-    expect(cssSource).toContain("border-radius: 24px");
-    expect(cssSource).toMatch(
-      /\.creation-composer-dock-card\s*{[^}]*background: rgb\(var\(--mal-panel\) \/ 0\.94\);/s,
-    );
-    // 2026-09-24：首页 shell 下不留紫色，accent 家族已重映射。
-    expect(cssSource).toMatch(
-      /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,
-    );
-    expect(cssSource).toContain("max-width: 1040px");
+  it("keeps the heading clear and the composer on themed glass", () => {
+    expect(cssSource).not.toContain("var(--studio-cover)");
+    expect(cssSource).toContain("backdrop-filter: blur(16px)");
+    expect(cssSource).toContain("background: var(--studio-glass)");
   });
 
   it("spec triggers are frameless buttons and the submit is pinned at the end", () => {
@@ -219,15 +197,6 @@ describe("creationHome.css fixed desktop canvas contract", () => {
     // 提交按钮钉在行尾（44px 圆形品牌按钮，§4.2 触控热区）。
     expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*flex: 0 0 auto;/s);
     expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-height: 44px;/s);
-  });
-
-  it("pins the expanded rail to column 1 and the center to column 2", () => {
-    // 固定桌面画布下所有视口都使用同一双列网格，不依赖响应式断点。
-    expect(cssSource).toMatch(/\.creation-rail\s*{[^}]*grid-column: 1;/s);
-    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 2;/s);
-    expect(cssSource).toMatch(
-      /\.creation-shell\s*{[^}]*grid-template-columns: 248px minmax\(1192px, 1fr\);/s,
-    );
   });
 });
 

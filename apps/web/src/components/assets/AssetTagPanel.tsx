@@ -25,6 +25,17 @@ import React, { useState } from "react";
  * 取舍：`edit` 模式的 chip 是纯文本、删除靠尾部 X，不给 chip 本身挂 toggle——
  *   否则会渲染出一个点了没反应的按钮。
  */
+/** 所选标签必须同时命中同一条素材；派生素材命中时保留其所在的主卡。 */
+export function matchesAssetTags(
+  selected: readonly string[],
+  base: { tags?: readonly string[] | null },
+  derived: readonly { tags?: readonly string[] | null }[] = [],
+): boolean {
+  const matches = (asset: { tags?: readonly string[] | null }) =>
+    selected.every((tag) => asset.tags?.includes(tag));
+  return matches(base) || derived.some(matches);
+}
+
 export function AssetTagPanel({
   mode,
   tags,
@@ -84,10 +95,11 @@ export function AssetTagPanel({
         <button
           type="button"
           className="btn-ghost btn-xs shrink-0"
+          aria-label={t.addTag}
           disabled={!draft.trim()}
           onClick={submitDraft}
         >
-          <Plus size={12} />
+          <Plus size={12} aria-hidden="true" />
         </button>
       </div>
     );
@@ -144,10 +156,11 @@ export function AssetTagPanel({
           <button
             type="button"
             className="btn-ghost btn-xs shrink-0"
+            aria-label={t.addTag}
             disabled={!draft.trim()}
             onClick={submitDraft}
           >
-            <Plus size={12} />
+            <Plus size={12} aria-hidden="true" />
           </button>
         </>
       )}

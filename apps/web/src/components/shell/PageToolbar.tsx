@@ -72,13 +72,13 @@ export function PageToolbar({
     .join(" ");
   return (
     <header className={classes} aria-label={ariaLabel}>
-      <div className="flex items-center gap-4">
+      <div className="studio-toolbar-heading flex items-center gap-4">
         <h1 className="page-title">{title}</h1>
         {children}
         {tabs}
       </div>
       {actions && (
-        <div ref={actionsRef} className="flex items-center gap-2">
+        <div ref={actionsRef} className="studio-toolbar-actions flex items-center gap-2">
           {actions}
         </div>
       )}

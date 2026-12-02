@@ -81,11 +81,11 @@ export function ProductionWorkspace(props: {
     <div className="production-workspace" data-phase={phase}>
       <ProductionResult artifact={artifact} />
 
-      <div className="production-decisions">
-        {pendingDecision ? (
+      {pendingDecision && (
+        <div className="production-decisions">
           <ProductionDecisionCard decision={pendingDecision} onResolve={onResolveDecision} />
-        ) : null}
-      </div>
+        </div>
+      )}
 
       {/* 视听创作方案的工作流阶段（T-E06-F01-037）；用 in 判断后再断言读取，旧 view 没有该字段 */}
       {"workflowStages" in view &&
@@ -141,32 +141,44 @@ export function ProductionWorkspace(props: {
         {view.status === "paused" ? <p>{t.production_status_paused}</p> : null}
       </section>
 
-      <section className="production-controls" aria-label={t.production_controls_title}>
-        <h2>{t.production_controls_title}</h2>
-        {/* 按 status 收窄按钮：running 给暂停+取消，paused 给继续+取消，终态不给；提交中全部禁用 */}
-        <div className="production-controls-actions">
-          {view.status === "running" ? (
-            <button type="button" disabled={controlPending} onClick={() => onControl("pause")}>
-              {t.production_control_pause}
-            </button>
-          ) : null}
-          {view.status === "paused" ? (
-            <button
-              type="button"
-              className="production-primary-action"
-              disabled={controlPending}
-              onClick={() => onControl("resume")}
-            >
-              {t.production_control_resume}
-            </button>
-          ) : null}
-          {view.status === "running" || view.status === "paused" ? (
-            <button type="button" disabled={controlPending} onClick={() => onControl("cancel")}>
-              {t.production_control_cancel}
-            </button>
-          ) : null}
-        </div>
-      </section>
+      {(view.status === "running" || view.status === "paused") && (
+        <section className="production-controls" aria-label={t.production_controls_title}>
+          <h2>{t.production_controls_title}</h2>
+          {/* 按 status 收窄按钮：running 给暂停+取消，paused 给继续+取消，终态不给；提交中全部禁用 */}
+          <div className="production-controls-actions">
+            {view.status === "running" ? (
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={controlPending}
+                onClick={() => onControl("pause")}
+              >
+                {t.production_control_pause}
+              </button>
+            ) : null}
+            {view.status === "paused" ? (
+              <button
+                type="button"
+                className="btn production-primary-action"
+                disabled={controlPending}
+                onClick={() => onControl("resume")}
+              >
+                {t.production_control_resume}
+              </button>
+            ) : null}
+            {view.status === "running" || view.status === "paused" ? (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={controlPending}
+                onClick={() => onControl("cancel")}
+              >
+                {t.production_control_cancel}
+              </button>
+            ) : null}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

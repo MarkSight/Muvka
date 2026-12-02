@@ -59,7 +59,7 @@ export function AdminPreview() {
         </span>
         {labels[locale][previewing ? 1 : 0]}
         {previewing && (
-          <span className="ml-auto text-10 uppercase tracking-wide text-status-warning-fg/70">
+          <span className="ml-auto text-10 uppercase tracking-wide text-status-warning-fg">
             preview
           </span>
         )}

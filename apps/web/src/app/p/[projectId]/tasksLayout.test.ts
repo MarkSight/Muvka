@@ -148,10 +148,13 @@ describe("tasks page layout", () => {
     });
 
     it("keeps Stop all unfinished from being truncated on narrow screens", () => {
-      expect(source).toContain("t.stopAllTasks");
-      expect(source).toContain(
-        'className="btn-ghost btn-sm inline-flex w-full items-center justify-center gap-1.5 md:hidden"',
+      const button = source.slice(
+        source.indexOf("hasUnfinished ? ("),
+        source.indexOf("{t.stopAllTasks}"),
       );
+      expect(button).toContain("cancelAll.mutate()");
+      expect(button).not.toMatch(/\b(?:truncate|hidden|whitespace-nowrap)\b/);
+      expect(source.match(/\{t\.stopAllTasks\}/g)).toHaveLength(1);
     });
 
     it("consumes the task API pagination via nextCursor and a load-more button", () => {

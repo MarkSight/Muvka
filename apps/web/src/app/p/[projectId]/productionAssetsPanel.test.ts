@@ -47,9 +47,8 @@ function assetsPanelSource(): string {
 }
 
 describe("production tab order", () => {
-  it("orders tabs by the production pipeline and defaults to the asset list", () => {
-    // 2026-09-21 裁定（ST-05/D-016）：断言过期——实现已把默认 tab 升级为
-    // URL 参数驱动（可深链），缺省仍是 asset_list；断言随行为升级而非放宽。
+  it("orders tabs by the production pipeline and defaults to the first step", () => {
+    // Explicit tab deep links still take priority over the workbench default.
     expect(source).toContain(
       'const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list")',
     );

@@ -2,7 +2,7 @@
  * 成片装配 / 全片合集的文案契约（设计稿 2026-10-12-成片装配入口 D-513）。
  *
  * 守护的契约：界面用到的每个字典 key 三语都有非空译文且不是 key 本身；服务端错误码、装配失败码与预检的阻断原因
- * （13 个）都登记在 `diagnosticCodeText` 并有白话；任务类型有名；术语「成片 / 合集 / 装配 / 出厂检查」在术语表登记。
+ * 都登记在 `diagnosticCodeText` 并有白话；任务类型有名；术语「成片 / 合集 / 装配 / 出厂检查」在术语表登记。
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -78,13 +78,14 @@ const lookup = (t: Dict, key: string) => (t as unknown as Record<string, unknown
 describe("成片装配文案", () => {
   const allCodes = [...REQUEST_CODES, ...ASSEMBLY_BLOCKERS];
 
-  it("预检阻断原因恰好是约定的 13 个", () => {
+  it("预检阻断原因覆盖正式成片的来源、画幅、轨道和配音状态", () => {
     expect([...ASSEMBLY_BLOCKERS].sort()).toEqual(
       [
         "aspect_mismatch",
         "aspect_mixed",
         "aspect_not_deliverable",
         "dialogue_audio_missing",
+        "dialogue_audio_stale",
         "dialogue_exceeds_clip",
         "no_selected_video",
         "no_tracks",

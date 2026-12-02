@@ -16,10 +16,8 @@
  * 批量下载、连贯性审计、成片对比各由专门组件负责。
  * 状态：episodes 首次加载给 LoadingPanel；没有任何集且没有 incoming 流时给「先建集」空态；选中集为空则什么都不渲染，
  * 各面板自己处理 loading / 空态 / 错误横幅；任务进行中按钮转圈并禁用。
- * 响应式：资产卡片 1 / 2 / 3 列（`xl`、`2xl`）；分镜表 `min-w-[1380px]` 交给外层容器横向滚动；
- * 轨道卡的高级配置 `lg` 起两列。窄屏没有专有的触控分支。
- * 动画：只用 `animate-spin` 这类 transform 动画；深链定位的闪烁用 `outline`（`var(--mal-focus-ring)`）而不是
- * box-shadow，所以跟随主题；没有 `prefers-reduced-motion` 分支。
+ * 响应式：镜头和片段按页显示。窄屏分镜将预览排在动作、对白旁边，工具区跟随正文。
+ * 深链先定位分页，再滚动到目标卡片；高亮用主题焦点环。
  * 被 `episodeSelectLayout.test.ts`、`productionAssetsPanel.test.ts`、`productionStoryboardPanelLayout.test.ts`、
  * `productionVideoTracksPanel.test.ts`、`productionCameraControl.test.ts`、`productionBlockingIntegration.test.ts`、
  * `continuityPanel.test.tsx`、`visualContinuityPanel.test.tsx`、`resultVisualSystem.test.ts`、
@@ -76,12 +74,21 @@ import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardPro
 import { formatDurationSeconds } from "@/components/home/mediaVersionFormat";
 import {
   canManuallyApprove,
+  needsAdoption,
+  partitionCandidates,
+  shouldRenderCandidateStrip,
   splitMissingKeyframeFailures,
 } from "@/components/mediaCandidateStripModel";
+import { previewAspect } from "@/components/mediaPreviewLayout";
 import { AudioStagePanel } from "@/components/production/AudioStagePanel";
 import { EpisodeDialogueDubbing } from "@/components/production/EpisodeDialogueDubbing";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { PlanFindingsList } from "@/components/production/PlanFindingsList";
+import {
+  ProductionPagination,
+  useProductionFocus,
+  useProductionPagination,
+} from "@/components/production/ProductionPagination";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import {
   NextAction,
@@ -91,6 +98,10 @@ import {
   nextStepLabel,
 } from "@/components/production/ProductionStep";
 import { ProductionVideoModelControl } from "@/components/production/ProductionVideoModelControl";
+import {
+  StoryboardShotEditor,
+  type StoryboardShotPatch,
+} from "@/components/production/StoryboardShotEditor";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
 import { useStoryboardBatch } from "@/components/production/useStoryboardBatch";
@@ -171,10 +182,25 @@ import {
 } from "@muvka/shared";
 import { type AssetMentionCatalogItem, renderAssetMentionParts } from "@muvka/shared/assetMentions";
 import { isActiveGenerationState } from "@muvka/shared/enums";
+import { DEFAULT_VIDEO_RATIO } from "@muvka/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
+import {
+  AudioLines,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Download,
+  FileScan,
+  Film,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  WandSparkles,
+  X,
+} from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useId, useMemo, useState } from "react";
 import {
   adoptCandidateWithGateConfirm,
   adoptTrackCandidateWithConfirm,
@@ -199,6 +225,7 @@ import {
   saveProductionVideoModel,
 } from "./productionImageModel";
 import { productionModelKindForTab } from "./productionModelSelection";
+import "./productionWorkbench.css";
 
 /** 放大预览浮层要显示的内容：媒体本身加它的提示词。 */
 interface PreviewItem {
@@ -439,7 +466,7 @@ function ProductionPageBody() {
     else setActive("asset_list");
   }, [focusTarget]);
   useEffect(() => {
-    if (!focusTarget) return;
+    if (focusTarget?.kind !== "episode") return;
     const id = focusTarget.id;
     // 目标行要等页签挂载并加载完数据才存在，所以轮询找元素而不是猜一个延迟：
     // 150ms 一次、最多 10 次（约 1.5s），找到就停，找不到也不再重试。
@@ -475,7 +502,7 @@ function ProductionPageBody() {
     { kind: "asset_list", label: t.assetList },
     { kind: "shooting_plan", label: t.shootingPlan },
     { kind: "material_images", label: t.productionMaterialImages },
-    { kind: "storyboard_table", label: t.storyboardTable },
+    { kind: "storyboard_table", label: t.trackSource },
     { kind: "video_tracks", label: t.videoTracks },
     { kind: "audio", label: t.audio },
     ...(isAdSeries
@@ -516,78 +543,45 @@ function ProductionPageBody() {
   // 带统一生产计划的深链直接交给 `ProductionRunWorkspace`，本页的页签编排让位。
   if (unifiedPlanId || unifiedRunId) {
     return (
-      <ProductionRunWorkspace
-        projectId={projectId}
-        planId={unifiedPlanId ?? undefined}
-        runId={unifiedRunId ?? undefined}
-      />
+      <div className="stage-screen production-run-screen">
+        <PageToolbar title={t.production} bleed />
+        <ProductionRunWorkspace
+          projectId={projectId}
+          planId={unifiedPlanId ?? undefined}
+          runId={unifiedRunId ?? undefined}
+        />
+      </div>
     );
   }
 
-  // 页签与下方内容区共用同一个可见条件：有集、选中了集、且不在加载 / 缺前置的分支里。
-  const showStageTabs =
-    !episodes.isLoading &&
-    !(
-      rows.length === 0 &&
-      incomingShootingPlans.length === 0 &&
-      incomingStoryboards.length === 0
-    ) &&
-    Boolean(episodeId);
-
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
-      {/* 页头分两行（F-019）：第一行标题 + 视图页签（不折行，窄时横向滚动），第二行集数下拉 +
-          制作模式；集数下拉因此总能完整可见，不与页签争宽。 */}
-      <PageToolbar
-        title={t.production}
-        bleed
-        tabs={
-          showStageTabs ? (
-            <div
-              className="flex min-w-0 items-center gap-1 overflow-x-auto"
-              data-testid="stage-tabs"
-            >
-              {tabs.map((tab) => (
-                <button
-                  type="button"
-                  key={tab.kind}
-                  className={`tab shrink-0 whitespace-nowrap ${active === tab.kind ? "tab-active" : ""}`}
-                  aria-current={active === tab.kind ? "page" : undefined}
-                  onClick={() => goToStep(tab.kind)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          ) : undefined
-        }
-      />
-      {(rows.length > 0 || selected) && (
-        <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-2"
-          data-testid="production-episode-row"
-        >
-          {rows.length > 0 && (
+    <div className="stage-screen production-screen">
+      <PageToolbar title={t.production} bleed className="production-heading">
+        {selected && (
+          <div className="production-episode-row" data-testid="production-episode-row">
             <EpisodeSelect
-              value={episodeId ?? ""}
+              value={selected.id}
               onChange={(nextEpisodeId) => goToStep(active, nextEpisodeId)}
               ariaLabel={t.selectEpisode}
               episodes={rows}
             />
-          )}
-          {selected && (
-            <>
+            <details className="production-disclosure production-episode-mode">
+              <summary>{t.workflowGuideTrackModeTitle}</summary>
               <TrackModeSelector
                 projectId={projectId}
                 episodeId={selected.id}
                 hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
                 pendingCount={pendingStoryboardTodo?.count ?? 0}
               />
-              {modelKind && (
-                <div
-                  className="ml-auto w-full max-w-[28rem] sm:w-96"
-                  data-testid="production-model-selector"
-                >
+            </details>
+            {modelKind && (
+              <details
+                key={modelKind}
+                className="production-disclosure"
+                data-testid="production-model-selector"
+              >
+                <summary>{modelKind === "video" ? t.slot_video : t.slot_image}</summary>
+                <div className="production-model-body">
                   {modelKind === "video" ? (
                     <ProductionVideoModelControl
                       projectId={projectId}
@@ -612,151 +606,182 @@ function ProductionPageBody() {
                     />
                   )}
                 </div>
-              )}
-            </>
-          )}
-        </div>
+              </details>
+            )}
+          </div>
+        )}
+      </PageToolbar>
+      {!episodes.isLoading && selected && (
+        <nav className="production-flow" aria-label={t.studioProjectStages}>
+          <ol className="production-flow-list" data-testid="stage-tabs">
+            {tabs.map((tab, index) => (
+              <li key={tab.kind}>
+                <button
+                  type="button"
+                  className="btn btn-outline production-flow-step"
+                  aria-current={active === tab.kind ? "step" : undefined}
+                  onClick={() => goToStep(tab.kind)}
+                >
+                  <span className="production-flow-number" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <span className="production-flow-label">{tab.label}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
       )}
+      <div className="production-stage-content">
+        {/* incoming 流预览与当前页签、当前集独立。 */}
+        {incomingShootingPlans.map((s) => (
+          <div key={s.key} className="panel result-surface space-y-1 p-3">
+            <p className="text-12 font-medium text-fg-muted">{t.shootingPlan}</p>
+            <StreamingTextView text={s.text} className="text-14" plain />
+          </div>
+        ))}
+        {incomingStoryboards.map((s) => (
+          <div key={s.key} className="panel result-surface space-y-1 p-3">
+            <p className="text-12 font-medium text-fg-muted">{t.storyboardTable}</p>
+            <StreamingItemList
+              items={s.items}
+              renderItem={(item, index) => {
+                const preview = formatStoryboardStreamItem(item, index);
+                return (
+                  <div className="flex gap-2">
+                    <span className="shrink-0 text-fg-subtle">{preview.title}</span>
+                    <span className="min-w-0 text-fg">{preview.body}</span>
+                  </div>
+                );
+              }}
+            />
+          </div>
+        ))}
 
-      {/* incoming 流预览：与当前页签、当前集无关，只要有流就显示。 */}
-      {incomingShootingPlans.map((s) => (
-        <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-12 font-medium text-fg-muted">{t.shootingPlan}</p>
-          <StreamingTextView text={s.text} className="text-14" plain />
-        </div>
-      ))}
-      {incomingStoryboards.map((s) => (
-        <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-12 font-medium text-fg-muted">{t.storyboardTable}</p>
-          <StreamingItemList
-            items={s.items}
-            renderItem={(item, index) => {
-              const preview = formatStoryboardStreamItem(item, index);
-              return (
-                <div className="flex gap-2">
-                  <span className="shrink-0 text-fg-subtle">{preview.title}</span>
-                  <span className="min-w-0 text-fg">{preview.body}</span>
-                </div>
-              );
+        {episodes.isLoading ? (
+          <LoadingPanel label={t.loading} />
+        ) : episodes.isError && rows.length === 0 ? (
+          <ProductionStep step={1} title={t.productionStepReadError}>
+            <NextAction label={t.retry} onClick={() => void episodes.refetch()} />
+          </ProductionStep>
+        ) : rows.length === 0 &&
+          incomingShootingPlans.length === 0 &&
+          incomingStoryboards.length === 0 ? (
+          // 完全没有集、也没有任何 incoming 流：这里不是空页签，而是缺前置数据，说明下一步该做什么。
+          <EmptyState
+            spec={{
+              variant: "action",
+              iconKey: "action",
+              titleKey: "workflowEmptyScriptTitle",
+              bodyKey: "noEpisodes",
+              primaryCta: { labelKey: "script", href: `/p/${projectId}/script` },
             }}
           />
-        </div>
-      ))}
+        ) : !episodeId ? null : (
+          <>
+            {/* 连贯性面板挂在项目壳的辅助区，按集重建；key 用 episodeId 保证换集时状态不串。 */}
+            <WorkspaceAuxiliary>
+              <ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />
+            </WorkspaceAuxiliary>
 
-      {episodes.isLoading ? (
-        <LoadingPanel label={t.loading} />
-      ) : rows.length === 0 &&
-        incomingShootingPlans.length === 0 &&
-        incomingStoryboards.length === 0 ? (
-        // 完全没有集、也没有任何 incoming 流：这里不是空页签，而是缺前置数据，说明下一步该做什么。
-        <EmptyState
-          spec={{
-            variant: "action",
-            iconKey: "action",
-            titleKey: "workflowEmptyScriptTitle",
-            bodyKey: "noEpisodes",
-          }}
-        />
-      ) : !episodeId ? null : (
-        <>
-          {/* 连贯性面板挂在项目壳的辅助区，按集重建；key 用 episodeId 保证换集时状态不串。 */}
-          <WorkspaceAuxiliary>
-            <ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />
-          </WorkspaceAuxiliary>
-
-          {active === "shooting_plan" && (
-            <EpisodeWorkspaceEditor
-              key={episodeId}
-              projectId={projectId}
-              episodeId={episodeId}
-              kind={active}
-              episodeNumber={selected?.episode}
-              onPrepareImages={() => goToStep("material_images")}
-            />
-          )}
-          {active === "storyboard_table" && (
-            <EpisodeStoryboardTable
-              key={episodeId}
-              projectId={projectId}
-              episodeId={episodeId}
-              episodeNumber={selected?.episode}
-              imageModel={imageModel}
-              goToStep={goToStep}
-              focusedStoryboardId={focusTarget?.kind === "storyboard" ? focusTarget.id : undefined}
-              onFocusStoryboard={(storyboardId) =>
-                workflowAnchor.setAnchor({
-                  stageId: "production",
-                  objectKind: "storyboard",
-                  objectId: storyboardId,
-                  episodeId,
-                  subTab: "storyboard_table",
-                })
-              }
-            />
-          )}
-          {(active === "asset_list" || active === "material_images") && (
-            <EpisodeAssetsPanel
-              key={`${episodeId}:${active}`}
-              prepareImages={active === "material_images"}
-              goToStep={goToStep}
-              projectId={projectId}
-              episodeId={episodeId}
-              episode={selected}
-              imageModel={imageModel}
-            />
-          )}
-          {active === "video_tracks" && (
-            <EpisodeTracksPanel
-              key={episodeId}
-              projectId={projectId}
-              episodeId={episodeId}
-              videoModel={manualVideoModel ? videoModel : null}
-              videoModelParameters={manualVideoModel ? videoModelParameters : undefined}
-              onGoToAudio={() => goToStep("audio")}
-              onGoToStoryboardTable={(id) =>
-                goToStep("storyboard_table", episodeId, id && `storyboard:${id}`)
-              }
-            />
-          )}
-          {active === "audio" && <AudioStagePanel projectId={projectId} episodeId={episodeId} />}
-          {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
-          {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
-          <WorkspaceAuxiliary panel="context">
-            <EpisodeRevisionHistory
-              key={episodeId}
-              projectId={projectId}
-              episodeId={episodeId}
-              labels={{
-                title: t.episodeRevisionHistory,
-                retention: (limit) => t.episodeRevisionRetention.replace("{limit}", String(limit)),
-                savePointName: t.episodeRevisionSavePointName,
-                createSavePoint: t.episodeRevisionCreateSavePoint,
-                loading: t.loading,
-                loadFailed: t.episodeRevisionLoadFailed,
-                automaticSnapshot: (version) =>
-                  t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
-                restore: t.restore,
-                diffSummary: (changed, opaque) =>
-                  t.episodeRevisionDiffSummary
-                    .replace("{changed}", String(changed))
-                    .replace("{opaque}", String(opaque)),
-                restoreFailed: t.episodeRevisionRestoreFailed,
-                nextPage: t.nextPage,
-                previousPage: t.previousPage,
-              }}
-              onConfirmRestore={() =>
-                confirm({
-                  title: t.episodeRevisionRestoreTitle,
-                  message: t.episodeRevisionRestoreConfirm,
-                  confirmLabel: t.restore,
-                  destructive: true,
-                })
-              }
-            />
-          </WorkspaceAuxiliary>
-          {revisionConfirmDialog}
-        </>
-      )}
+            {active === "shooting_plan" && (
+              <EpisodeWorkspaceEditor
+                key={episodeId}
+                projectId={projectId}
+                episodeId={episodeId}
+                kind={active}
+                episodeNumber={selected?.episode}
+                onPrepareImages={() => goToStep("material_images")}
+              />
+            )}
+            {active === "storyboard_table" && (
+              <EpisodeStoryboardTable
+                key={episodeId}
+                projectId={projectId}
+                episodeId={episodeId}
+                episodeNumber={selected?.episode}
+                imageModel={imageModel}
+                goToStep={goToStep}
+                focusedStoryboardId={
+                  focusTarget?.kind === "storyboard" ? focusTarget.id : undefined
+                }
+                onFocusStoryboard={(storyboardId) =>
+                  workflowAnchor.setAnchor({
+                    stageId: "production",
+                    objectKind: "storyboard",
+                    objectId: storyboardId,
+                    episodeId,
+                    subTab: "storyboard_table",
+                  })
+                }
+              />
+            )}
+            {(active === "asset_list" || active === "material_images") && (
+              <EpisodeAssetsPanel
+                key={`${episodeId}:${active}`}
+                prepareImages={active === "material_images"}
+                goToStep={goToStep}
+                projectId={projectId}
+                episodeId={episodeId}
+                episode={selected}
+                imageModel={imageModel}
+              />
+            )}
+            {active === "video_tracks" && (
+              <EpisodeTracksPanel
+                key={episodeId}
+                projectId={projectId}
+                episodeId={episodeId}
+                focusedTrackId={focusTarget?.kind === "videoTrack" ? focusTarget.id : undefined}
+                videoModel={manualVideoModel ? videoModel : null}
+                videoModelParameters={manualVideoModel ? videoModelParameters : undefined}
+                onGoToAudio={() => goToStep("audio")}
+                onGoToStoryboardTable={(id) =>
+                  goToStep("storyboard_table", episodeId, id && `storyboard:${id}`)
+                }
+              />
+            )}
+            {active === "audio" && <AudioStagePanel projectId={projectId} episodeId={episodeId} />}
+            {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
+            {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
+            <WorkspaceAuxiliary panel="context">
+              <EpisodeRevisionHistory
+                key={episodeId}
+                projectId={projectId}
+                episodeId={episodeId}
+                labels={{
+                  title: t.episodeRevisionHistory,
+                  retention: (limit) =>
+                    t.episodeRevisionRetention.replace("{limit}", String(limit)),
+                  savePointName: t.episodeRevisionSavePointName,
+                  createSavePoint: t.episodeRevisionCreateSavePoint,
+                  loading: t.loading,
+                  loadFailed: t.episodeRevisionLoadFailed,
+                  automaticSnapshot: (version) =>
+                    t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
+                  restore: t.restore,
+                  diffSummary: (changed, opaque) =>
+                    t.episodeRevisionDiffSummary
+                      .replace("{changed}", String(changed))
+                      .replace("{opaque}", String(opaque)),
+                  restoreFailed: t.episodeRevisionRestoreFailed,
+                  nextPage: t.nextPage,
+                  previousPage: t.previousPage,
+                }}
+                onConfirmRestore={() =>
+                  confirm({
+                    title: t.episodeRevisionRestoreTitle,
+                    message: t.episodeRevisionRestoreConfirm,
+                    confirmLabel: t.restore,
+                    destructive: true,
+                  })
+                }
+              />
+            </WorkspaceAuxiliary>
+            {revisionConfirmDialog}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -1619,8 +1644,21 @@ interface StoryboardAssetLink {
   order: number;
 }
 
+/** 已有成片或配音时，只提醒采用之后新生成的可用版本。 */
+function pendingShotCandidates(versions: MediaCandidate[]) {
+  const current = versions.find((candidate) => candidate.selected);
+  const adoptedAt = current?.selectedAt ?? current?.createdAt ?? 0;
+  return versions.filter(
+    (candidate) =>
+      candidate.state === "succeeded" &&
+      candidate.filePath &&
+      !candidate.selected &&
+      (!current || (candidate.createdAt ?? 0) > adoptedAt),
+  );
+}
+
 /**
- * 分镜表页签：把本集分镜排成结构化表格，行内做图片 / 配音 / 提示词生成与候选挑选。
+ * 分镜页签按镜头展示预览、信息和工具，候选版本在卡内展开。
  *
  * 待办选择（图片与配音各一份「未生成」集合）与批量按钮由 {@link StoryboardBatchToolbar} 承载；
  * 基准预览按需拉取，同一时刻只展开一行，浏览表格不会为每行发请求。
@@ -1687,6 +1725,26 @@ function EpisodeStoryboardTable({
     projectId,
     episodeId,
   ]);
+  const [editingShotId, setEditingShotId] = useState<string | null>(null);
+  const versionsIdPrefix = useId();
+  const [versionChoices, setVersionChoices] = useState<
+    ReadonlyMap<string, { expanded: boolean; seen: ReadonlySet<string> }>
+  >(() => new Map());
+  const setVersionsExpanded = (shotId: string, expanded: boolean, attentionItems: string[]) =>
+    setVersionChoices((previous) =>
+      new Map(previous).set(shotId, { expanded, seen: new Set(attentionItems) }),
+    );
+  const saveShot = useMutation({
+    mutationFn: ({ storyboardId, patch }: { storyboardId: string; patch: StoryboardShotPatch }) =>
+      api(`/api/projects/${projectId}/storyboards/${storyboardId}`, {
+        method: "PATCH",
+        json: patch,
+      }),
+    onSuccess: () => {
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
+    },
+  });
   // 采用先走免确认 PATCH；视觉门要求确认时弹确认框，确认后带 `confirmed` 走 select 路由（同候选条的批量采用）。
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
@@ -1869,6 +1927,11 @@ function EpisodeStoryboardTable({
   };
 
   const rows = data.data?.storyboards ?? [];
+  const shotPage = useProductionPagination(rows, focusedStoryboardId);
+  const shotFocusRef = useProductionFocus(
+    focusedStoryboardId,
+    shotPage.items.some((row) => row.id === focusedStoryboardId),
+  );
   const { selected, toggle, replaceAll, clear } = useSelection(rows.map((r) => r.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const episodeCatalog = buildAssetMentionCatalog(
@@ -1996,86 +2059,7 @@ function EpisodeStoryboardTable({
     ).catch(() => false);
   };
 
-  // 11 列：勾选、分镜图、场-镜、时长、景别、运镜、提示词、台词、资产、状态、操作。
-  // 提示词列是唯一的弹性列，其余固定宽度；表格 `min-w-[1380px]`，窄屏由外层容器横向滚动，
-  // 操作列不吸右：吸右会在 1440 宽下压住资产列（第 5 轮真实截图），横向滚动即可到达（F-112）。
-  // 状态列要放下「重试此镜」，操作列要放下四个按钮（放不下时在列内折行），都不能再窄。
-  const columnCount = 11;
-  const columns = (
-    <colgroup>
-      <col className="w-9" />
-      <col className="w-[5.25rem]" />
-      <col className="w-[4.25rem]" />
-      <col className="w-14" />
-      <col className="w-[4.5rem]" />
-      <col className="w-[5.25rem]" />
-      <col />
-      <col className="w-[11.875rem]" />
-      <col className="w-[10.5rem]" />
-      <col className="w-32" />
-      <col className="w-[22rem]" />
-    </colgroup>
-  );
-  const header = (
-    <thead className="sticky top-0 z-sticky bg-panel text-fg-muted">
-      <tr className="border-b border-line">
-        <th className="sticky left-0 z-content bg-panel px-2 py-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4 accent-accent"
-            checked={allSelected}
-            onChange={() => (allSelected ? clear() : replaceAll(rows.map((r) => r.id)))}
-            aria-label={t.selectAllRows}
-          />
-        </th>
-        <th className="sticky left-9 z-content truncate overflow-hidden whitespace-nowrap bg-panel px-2 py-2 font-medium">
-          {t.storyboardPanel}
-        </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.storyboardScene}
-        </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.duration}
-        </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.shotSize}
-        </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.cameraMovement}
-        </th>
-        <th className="px-2 py-2 font-medium">{t.visualPrompt}</th>
-        <th className="px-2 py-2 font-medium">{t.dialogue}</th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.assets}
-        </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
-          {t.status}
-        </th>
-        <th className="px-2 py-2 font-medium" />
-      </tr>
-    </thead>
-  );
-
-  // 首次加载先把表头画出来再填 loading，避免表头与表格结构互换造成跳动。
-  if (data.isLoading) {
-    return (
-      <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
-        <div className="h-full overflow-auto">
-          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-12">
-            {columns}
-            {header}
-            <tbody>
-              <tr>
-                <td colSpan={columnCount} className="p-0">
-                  <LoadingPanel label={t.loading} className="min-h-40 border-0" />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
+  if (data.isLoading) return <LoadingPanel label={t.loading} />;
 
   if (data.isError)
     return (
@@ -2174,7 +2158,7 @@ function EpisodeStoryboardTable({
     return <NextAction label={t.videoTracks} onClick={() => goToStep("video_tracks")} />;
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="production-media-stage">
       <ProductionStep step={4} title={t.productionStageShots}>
         {storyboardAction()}
       </ProductionStep>
@@ -2184,30 +2168,50 @@ function EpisodeStoryboardTable({
           {operationMessage}
         </div>
       )}
-      <div className="flex items-center justify-end">
-        <Link
-          href={`/p/${projectId}/breakdowns`}
-          className="flex items-center gap-1 text-12 font-medium text-accent hover:underline"
-        >
-          {t.breakdown_entryLink} →
-        </Link>
+      <div className="production-stage-tools">
+        <div className="flex items-center justify-end">
+          <Link
+            href={`/p/${projectId}/breakdowns`}
+            className="flex items-center gap-1 text-12 font-medium text-accent hover:underline"
+          >
+            {t.breakdown_entryLink} →
+          </Link>
+        </div>
+        {/* 批量工具条：key 绑定当前可操作集合，集合变了就重建，批量进度计数归零。 */}
+        <details className="production-disclosure production-stage-disclosure">
+          <summary>
+            {t.generateSelected} · {selected.size} {t.selectedCount}
+          </summary>
+          <label className="production-select-all">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-accent"
+              checked={allSelected}
+              onChange={() => (allSelected ? clear() : replaceAll(rows.map((r) => r.id)))}
+              aria-label={t.selectAllRows}
+            />
+            {t.selectAllRows}
+          </label>
+          <StoryboardBatchToolbar
+            key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
+            selectedCount={selected.size}
+            imageActionCount={selectedImageIds.length}
+            audioActionCount={selectedAudioIds.length}
+            imageUngeneratedCount={imageUngenerated.length}
+            audioUngeneratedCount={audioUngenerated.length}
+            imageBusy={generateImages.isPending}
+            audioBusy={generateAudio.isPending}
+            onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
+            onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
+            onClear={clear}
+            onGenerateImages={() => runImages(selectedImageIds)}
+            onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
+          />
+        </details>
+        {shotPage.totalPages > 1 && (
+          <ProductionPagination {...shotPage} label={t.trackSource} top />
+        )}
       </div>
-      {/* 批量工具条：key 绑定当前可操作集合，集合变了就重建，批量进度计数归零。 */}
-      <StoryboardBatchToolbar
-        key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
-        selectedCount={selected.size}
-        imageActionCount={selectedImageIds.length}
-        audioActionCount={selectedAudioIds.length}
-        imageUngeneratedCount={imageUngenerated.length}
-        audioUngeneratedCount={audioUngenerated.length}
-        imageBusy={generateImages.isPending}
-        audioBusy={generateAudio.isPending}
-        onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
-        onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
-        onClear={clear}
-        onGenerateImages={() => runImages(selectedImageIds)}
-        onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
-      />
       {(data.data?.planFindings?.length ?? 0) > 0 && (
         <CreativeDocumentGenerateButton
           projectId={projectId}
@@ -2223,166 +2227,238 @@ function EpisodeStoryboardTable({
           return row ? `${row.sceneNo}-${row.order + 1}` : null;
         }}
       />
-      <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
-        <div className="h-full overflow-auto">
-          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-12">
-            {columns}
-            {header}
-            <tbody className="divide-y divide-line">
-              {rows.map((row) => {
-                const links = linksByStoryboard.get(row.id) ?? [];
-                const imageCandidates = candidatesByTarget.get(`storyboard:${row.id}:image`) ?? [];
-                const audioCandidates = candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? [];
-                const imageActive =
-                  isActiveGenerationState(row.generationState) ||
-                  isStoryboardImageTaskActive(taskRows, row.id);
-                // 配音的忙碌判定只看 `audioState`，不复用行整体的生成状态。
-                const audioActive =
-                  isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
-                const imageState = taskButtonState({
-                  // 已经有图时按钮语义是「重绘」，对应 `promptMode: "regenerate"` 那条路径。
-                  label: row.imagePath ? t.repaint : t.generateImage,
-                  activeLabel: t.generating,
-                  submittingLabel: t.generating,
-                  active: imageActive,
-                  submitting: generateImages.isPending,
-                });
-                const audioState = taskButtonState({
-                  label: t.generateAudio,
-                  activeLabel: t.generating,
-                  submittingLabel: t.generating,
-                  disabled: !storyboardDialogueLines(row.videoDesc).length,
-                  active: audioActive,
-                  submitting: generateAudio.isPending,
-                });
-                const promptState = taskButtonState({
-                  label: promptButtonLabel(t, Boolean(row.visualPrompt.trim())),
-                  activeLabel: t.generating,
-                  active: isObjectPromptTaskActive(taskRows, "storyboard", row.id),
-                  submitting: generatePrompt.isPending,
-                });
-                // 提示词生成失败的镜头：行内高亮并给「重试此镜」，不必去任务页找。
-                const promptFailure = latestObjectPromptFailure(taskRows, {
-                  kind: "storyboard",
-                  id: row.id,
-                });
-                const hasStrip =
-                  imageCandidates.length > 0 ||
-                  audioCandidates.length > 0 ||
-                  Boolean(row.audioPath);
-                // 行与候选条分成两个 `tr`：候选条占满剩余列，整行不可选中。
-                return (
-                  <Fragment key={row.id}>
-                    <tr
-                      className={`align-top text-fg ${promptFailure ? "bg-status-danger-soft" : ""}`}
-                      data-focus-id={row.id}
+      <ol
+        className="production-shot-list"
+        aria-label={t.trackSource}
+        data-tall-frame={previewAspect(ratio, previewAspect(DEFAULT_VIDEO_RATIO)) <= 1 || undefined}
+      >
+        {shotPage.items.map((row) => {
+          const links = linksByStoryboard.get(row.id) ?? [];
+          const imageCandidates = candidatesByTarget.get(`storyboard:${row.id}:image`) ?? [];
+          const audioCandidates = candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? [];
+          const imageActive =
+            isActiveGenerationState(row.generationState) ||
+            isStoryboardImageTaskActive(taskRows, row.id);
+          // 配音的忙碌判定只看 `audioState`，不复用行整体的生成状态。
+          const audioActive =
+            isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
+          const imageState = taskButtonState({
+            // 已经有图时按钮语义是「重绘」，对应 `promptMode: "regenerate"` 那条路径。
+            label: row.imagePath ? t.repaint : t.generateImage,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            active: imageActive,
+            submitting: generateImages.isPending,
+          });
+          const audioState = taskButtonState({
+            label: t.generateAudio,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            disabled: !storyboardDialogueLines(row.videoDesc).length,
+            active: audioActive,
+            submitting: generateAudio.isPending,
+          });
+          const promptState = taskButtonState({
+            label: promptButtonLabel(t, Boolean(row.visualPrompt.trim())),
+            activeLabel: t.generating,
+            active: isObjectPromptTaskActive(taskRows, "storyboard", row.id),
+            submitting: generatePrompt.isPending,
+          });
+          // 提示词生成失败的镜头：行内高亮并给「重试此镜」，不必去任务页找。
+          const promptFailure = latestObjectPromptFailure(taskRows, {
+            kind: "storyboard",
+            id: row.id,
+          });
+          const { visible: visibleImages } = partitionCandidates(imageCandidates);
+          // 逐句音频不在候选条里显示，也不计入可展开版本数。
+          const mixCandidates = audioCandidates.filter(
+            (candidate) => candidate.audioRole !== "line",
+          );
+          const { visible: visibleAudio } = partitionCandidates(mixCandidates);
+          const hasDeletableImage = visibleImages.some(
+            (candidate) => candidate.state === "succeeded" && !!candidate.filePath,
+          );
+          const approvableImages = visibleImages.filter(canManuallyApprove);
+          const showImageStrip = shouldRenderCandidateStrip({
+            visibleCount: visibleImages.length,
+            isAudio: false,
+            hasBackfillEntry: false,
+            hasUnadopted: needsAdoption(visibleImages),
+            hasApprovable: approvableImages.length > 0,
+            hasDeletable: hasDeletableImage,
+          });
+          const showAudioStrip = shouldRenderCandidateStrip({
+            visibleCount: visibleAudio.length,
+            isAudio: true,
+            hasBackfillEntry: false,
+          });
+          const legacyAudioPath = visibleAudio.some(
+            (candidate) => candidate.filePath === row.audioPath,
+          )
+            ? null
+            : row.audioPath;
+          const candidateCount =
+            (showImageStrip ? visibleImages.length : 0) +
+            (showAudioStrip ? visibleAudio.length : 0);
+          const hasVersions = showImageStrip || showAudioStrip || Boolean(legacyAudioPath);
+
+          const pendingVersions = [
+            ...pendingShotCandidates(visibleImages),
+            ...pendingShotCandidates(visibleAudio),
+          ];
+          const attentionItems = [
+            ...pendingVersions.map(({ id }) => `adopt:${id}`),
+            ...approvableImages.map(({ id }) => `approve:${id}`),
+          ];
+          const versionsId = `${versionsIdPrefix}-versions-${row.id}`;
+          const versionChoice = versionChoices.get(row.id);
+          // 手动收起只覆盖当时的提醒；新候选或批准入口到来时重新打开。
+          const versionsExpanded =
+            versionChoice?.expanded ||
+            attentionItems.some((item) => !versionChoice?.seen.has(item));
+          const adoptVersion = (candidateId: string) => {
+            setVersionsExpanded(row.id, true, attentionItems);
+            selectCandidate.mutate(candidateId);
+          };
+          const shotLabel = `${row.sceneNo}-${row.order + 1}`;
+          const isSelected = selected.has(row.id);
+          return (
+            <li key={row.id}>
+              <article
+                className="production-media-card production-shot-card"
+                aria-label={`${t.storyboardScene} ${shotLabel}`}
+                ref={focusedStoryboardId === row.id ? shotFocusRef : undefined}
+                tabIndex={-1}
+                data-focus-id={row.id}
+                data-selected={isSelected || undefined}
+                data-failed={promptFailure || row.generationState === "failed" ? true : undefined}
+              >
+                <header className="production-card-header">
+                  <label className="production-card-select">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-accent"
+                      checked={isSelected}
+                      onChange={() => toggle(row.id)}
+                      aria-label={shotLabel}
+                    />
+                  </label>
+                  <h3>
+                    <button
+                      type="button"
+                      className="btn btn-outline production-shot-id"
+                      onClick={() => onFocusStoryboard?.(row.id)}
                     >
-                      <td className="sticky left-0 z-content bg-panel px-2 py-2">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 accent-accent"
-                          checked={selected.has(row.id)}
-                          onChange={() => toggle(row.id)}
-                          aria-label={`${row.sceneNo}-${row.order + 1}`}
-                        />
-                      </td>
-                      <td className="sticky left-9 z-content bg-panel px-2 py-2">
-                        {/* 分镜图缩略图按 `docs/design-rules/DESIGN.md` §7.3 的 F1 对比格来做：
-                            密集表格用 72px 正方形视口（`w-[4.5rem]`）、`contain` 加黑边、
-                            圆角 8px（`frame="compact"` 对应 `rounded-lg`）。整张表共用同一方形视口，
-                            不同画幅的缩略图才能左右对齐；档位由 `productionSurface.tokens.test.ts` 锁定。 */}
-                        <MediaPreview
-                          projectId={projectId}
-                          src={row.imagePath}
-                          kind="image"
-                          ratio={ratio}
-                          viewport="square"
-                          frame="compact"
-                          state={row.generationState}
-                          className="w-[4.5rem]"
-                          onClick={
-                            row.imagePath
-                              ? () =>
-                                  setPreview({
-                                    kind: "image",
-                                    src: row.imagePath as string,
-                                    title: `${row.sceneNo}-${row.order + 1}`,
-                                    prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
-                                  })
-                              : undefined
-                          }
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            className="chip bg-chip text-fg hover:bg-hover-panel"
-                            onClick={() => onFocusStoryboard?.(row.id)}
-                          >
-                            {row.sceneNo}-{row.order + 1}
-                          </button>
-                          <StoryboardSuggestionBadge
-                            suggestions={suggestionsByStoryboard.get(row.id) ?? []}
-                            onResolve={(items) => resolveSuggestions.mutate(items)}
-                            onRevert={(suggestionId, fields) =>
-                              revertSuggestion.mutate({ suggestionId, fields })
-                            }
-                          />
-                        </div>
-                      </td>
-                      <td className="px-2 py-2 text-fg-muted tabular-nums">
-                        {/* 时长列固定 56px：浮点秒数（如 5.166666666666667）先取整到 0.1s 再截断，
-                            否则会画到「景别」列上；完整原值留在 title（D-029）。 */}
-                        <span className="block truncate" title={`${row.durationSec}s`}>
-                          {formatDurationSeconds(row.durationSec) ?? `${row.durationSec}s`}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2 text-fg-muted">
-                        {shotSizeLabel(row.videoDesc?.shotSize, t)}
-                      </td>
-                      <td className="px-2 py-2 text-fg-muted">
-                        {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
-                      </td>
-                      <td className="px-2 py-2 leading-5">
-                        <ClampedPrompt
-                          text={
-                            row.visualPrompt
-                              ? formatVisualPromptForDisplay(row.visualPrompt, {
-                                  headings: {
-                                    scene_and_framing: t.productionPromptSection_scene_and_framing,
-                                    subject_and_action:
-                                      t.productionPromptSection_subject_and_action,
-                                    lighting: t.productionPromptSection_lighting,
-                                    style: t.productionPromptSection_style,
-                                  },
-                                  topHeadings: {
-                                    role: t.productionPromptSection_role,
-                                    character_reference:
-                                      t.productionPromptSection_character_reference,
-                                    continuity_rules: t.productionPromptSection_continuity_rules,
-                                    negative: t.productionPromptSection_negative,
-                                  },
-                                  genericHeading: t.productionPromptSection_other,
-                                  shotSizeText: (value) => shotSizeLabel(value, t),
-                                  enumText: (value) => {
-                                    const size = shotSizeLabel(value, t);
-                                    return size === value ? cameraMovementLabel(value, t) : size;
-                                  },
-                                })
-                              : row.videoDesc?.characterAction || t.empty
-                          }
-                          catalog={assetCatalog}
-                          expandLabel={t.expandNode}
-                          collapseLabel={t.collapseNode}
-                        />
-                      </td>
-                      <td className="px-2 py-2 leading-5 text-fg-muted">
+                      {shotLabel}
+                    </button>
+                  </h3>
+                  <StoryboardSuggestionBadge
+                    suggestions={suggestionsByStoryboard.get(row.id) ?? []}
+                    onResolve={(items) => resolveSuggestions.mutate(items)}
+                    onRevert={(suggestionId, fields) =>
+                      revertSuggestion.mutate({ suggestionId, fields })
+                    }
+                  />
+                  <StateChip state={row.generationState} />
+                  <dl className="production-shot-meta">
+                    <div>
+                      <dt>{t.duration}</dt>
+                      <dd className="tabular-nums" title={`${row.durationSec}s`}>
+                        {formatDurationSeconds(row.durationSec) ?? `${row.durationSec}s`}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{t.shotSize}</dt>
+                      <dd>{shotSizeLabel(row.videoDesc?.shotSize, t)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t.cameraMovement}</dt>
+                      <dd>{cameraMovementLabel(row.videoDesc?.cameraMovement, t)}</dd>
+                    </div>
+                  </dl>
+                </header>
+                <div
+                  className={`production-card-media${row.imagePath ? " result-surface result-structured" : ""}`}
+                >
+                  <MediaPreview
+                    projectId={projectId}
+                    src={row.imagePath}
+                    kind="image"
+                    ratio={ratio}
+                    viewport="ratio"
+                    frame="stage"
+                    state={row.generationState}
+                    className="production-card-preview"
+                    onClick={
+                      row.imagePath
+                        ? () =>
+                            setPreview({
+                              kind: "image",
+                              src: row.imagePath as string,
+                              title: `${row.sceneNo}-${row.order + 1}`,
+                              prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
+                            })
+                        : undefined
+                    }
+                  />
+                  <span className="production-monitor-frame" aria-hidden="true" />
+                </div>
+                <div className="production-card-copy">
+                  <div className="production-shot-text">
+                    {row.videoDesc?.characterAction && (
+                      <div>
+                        <h4>{t.textField_storyboard_videoDesc_characterAction}</h4>
+                        <p>{row.videoDesc.characterAction}</p>
+                      </div>
+                    )}
+                    <div className="production-shot-dialogue">
+                      <h4>{t.dialogue}</h4>
+                      <p>
                         {storyboardDialogueLines(row.videoDesc)
                           .map(({ line }) => line)
                           .join("\n") || t.empty}
-                      </td>
-                      <td className="px-2 py-2">
+                      </p>
+                    </div>
+                  </div>
+                  <div className="production-shot-text production-shot-visual">
+                    <div>
+                      <h4>{t.visualPrompt}</h4>
+                      <ClampedPrompt
+                        text={
+                          row.visualPrompt
+                            ? formatVisualPromptForDisplay(row.visualPrompt, {
+                                headings: {
+                                  scene_and_framing: t.productionPromptSection_scene_and_framing,
+                                  subject_and_action: t.productionPromptSection_subject_and_action,
+                                  lighting: t.productionPromptSection_lighting,
+                                  style: t.productionPromptSection_style,
+                                },
+                                topHeadings: {
+                                  role: t.productionPromptSection_role,
+                                  character_reference:
+                                    t.productionPromptSection_character_reference,
+                                  continuity_rules: t.productionPromptSection_continuity_rules,
+                                  negative: t.productionPromptSection_negative,
+                                },
+                                genericHeading: t.productionPromptSection_other,
+                                shotSizeText: (value) => shotSizeLabel(value, t),
+                                enumText: (value) => {
+                                  const size = shotSizeLabel(value, t);
+                                  return size === value ? cameraMovementLabel(value, t) : size;
+                                },
+                              })
+                            : t.empty
+                        }
+                        catalog={assetCatalog}
+                        expandLabel={t.expandNode}
+                        collapseLabel={t.collapseNode}
+                      />
+                    </div>
+                  </div>
+                  {links.length > 0 && (
+                    <div className="production-shot-text">
+                      <div>
+                        <h4>{t.assets}</h4>
                         <AssetRefChips
                           links={links}
                           catalog={assetCatalog}
@@ -2396,179 +2472,271 @@ function EpisodeStoryboardTable({
                             if (assetIds) promoteAsset.mutate({ storyboardId: row.id, assetIds });
                           }}
                         />
-                      </td>
-                      <td className="px-2 py-2">
-                        <StateChip state={row.generationState} />
-                        {row.dialogueAudioStale &&
-                          storyboardDialogueLines(row.videoDesc).length > 0 && (
-                            <p className="mt-1 text-11 text-status-danger-fg">
-                              {t.diagnosticCode_dialogue_audio_stale}
-                            </p>
-                          )}
-                        {promptFailure && (
-                          <div className="mt-1 space-y-1">
-                            <p className="text-11 text-status-danger-fg">
-                              {diagnosticReasonText(promptFailure, t, { locale })}
-                            </p>
-                            <button
-                              type="button"
-                              className="btn-ghost max-w-full truncate bg-surface px-2 py-1 text-12"
-                              disabled={promptState.disabled}
-                              onClick={() => generatePrompt.mutate(row)}
-                            >
-                              {t.storyboardRetryShot}
-                            </button>
+                      </div>
+                    </div>
+                  )}
+                  {row.dialogueAudioStale && storyboardDialogueLines(row.videoDesc).length > 0 && (
+                    <p className="mt-1 text-11 text-status-danger-fg">
+                      {t.diagnosticCode_dialogue_audio_stale}
+                    </p>
+                  )}
+                  {promptFailure && (
+                    <div className="mt-1 space-y-1">
+                      <p className="text-11 text-status-danger-fg">
+                        {diagnosticReasonText(promptFailure, t, { locale })}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-ghost max-w-full truncate bg-surface px-2 py-1 text-12"
+                        disabled={promptState.disabled}
+                        onClick={() => generatePrompt.mutate(row)}
+                      >
+                        {t.storyboardRetryShot}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <footer className="production-card-footer">
+                  <div className="production-card-actions production-card-rack">
+                    <button
+                      type="button"
+                      data-shot-tool="image"
+                      className={row.imagePath ? "btn btn-secondary" : "btn"}
+                      disabled={imageState.disabled}
+                      onClick={() => runImages([row.id], false)}
+                    >
+                      {imageState.busy ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : row.imagePath ? (
+                        <RefreshCw size={14} aria-hidden="true" />
+                      ) : (
+                        <ImagePlus size={14} aria-hidden="true" />
+                      )}
+                      <span>{imageState.label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-shot-tool="edit"
+                      className="btn btn-outline"
+                      aria-expanded={editingShotId === row.id}
+                      disabled={saveShot.isPending}
+                      onClick={() => {
+                        saveShot.reset();
+                        setEditingShotId(row.id);
+                      }}
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                      {t.edit}
+                    </button>
+                    <button
+                      type="button"
+                      data-shot-tool="prompt"
+                      className="btn-ghost"
+                      disabled={promptState.disabled}
+                      onClick={() => runPrompt(row)}
+                    >
+                      {promptState.busy ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <WandSparkles size={14} aria-hidden="true" />
+                      )}
+                      {promptState.label}
+                    </button>
+                    <button
+                      type="button"
+                      data-shot-tool="basis"
+                      className="btn btn-outline"
+                      aria-expanded={previewStoryboardId === row.id}
+                      onClick={() =>
+                        setPreviewStoryboardId(previewStoryboardId === row.id ? null : row.id)
+                      }
+                    >
+                      <FileScan size={14} aria-hidden="true" />
+                      {t.promptBasisPreviewButton}
+                    </button>
+                    <button
+                      type="button"
+                      data-shot-tool="audio"
+                      className="btn btn-secondary"
+                      disabled={audioState.disabled}
+                      title={
+                        audioState.disabled
+                          ? storyboardDialogueLines(row.videoDesc).length
+                            ? t.generateAudioDisabledBusy
+                            : t.generateAudioDisabledNoDialogue
+                          : undefined
+                      }
+                      onClick={() => runAudio([row.id], false)}
+                    >
+                      {audioState.busy ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <AudioLines size={14} aria-hidden="true" />
+                      )}
+                      {audioState.label}
+                    </button>
+                  </div>
+                  <div className="production-shot-aux">
+                    <ReviewAnnotations
+                      projectId={projectId}
+                      targetKind="storyboard"
+                      targetId={row.id}
+                      labels={reviewAnnotationLabels(t)}
+                    />
+                    {hasVersions && (
+                      <button
+                        type="button"
+                        className="btn-ghost production-versions-toggle"
+                        aria-expanded={versionsExpanded}
+                        aria-controls={versionsId}
+                        aria-description={
+                          pendingVersions.length
+                            ? t.candidateAdoptHint
+                            : approvableImages.length
+                              ? t.candidateApproveKeyframe
+                              : showAudioStrip || legacyAudioPath
+                                ? t.audio
+                                : undefined
+                        }
+                        onClick={() =>
+                          setVersionsExpanded(row.id, !versionsExpanded, attentionItems)
+                        }
+                      >
+                        {versionsExpanded ? (
+                          <ChevronDown size={14} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={14} aria-hidden="true" />
+                        )}
+                        {candidateCount ? `${t.candidates} ${candidateCount}` : t.audio}
+                        {(pendingVersions.length > 0 || approvableImages.length > 0) && (
+                          <CircleAlert
+                            size={14}
+                            className="text-status-awaiting-fg"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {(showAudioStrip || legacyAudioPath) && (
+                          <AudioLines size={14} aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </footer>
+                {hasVersions && (
+                  <section
+                    id={versionsId}
+                    className="production-candidates"
+                    aria-label={candidateCount ? t.candidates : t.audio}
+                    hidden={!versionsExpanded}
+                  >
+                    {versionsExpanded && (
+                      <>
+                        {showImageStrip && (
+                          <MediaCandidateStrip
+                            projectId={projectId}
+                            candidates={imageCandidates}
+                            kind="image"
+                            ratio={ratio}
+                            size="sm"
+                            onSelect={adoptVersion}
+                            refine={{
+                              gridDestinations: rows
+                                .filter((other) => other.id !== row.id)
+                                .map((other) => ({
+                                  value: `storyboard:${other.id}`,
+                                  label: `${other.sceneNo}-${other.order + 1}`,
+                                })),
+                              lightingBaseline: sceneLightingForAssets(
+                                links.map((link) => link.assetId),
+                                [
+                                  ...(assetsQ.data?.assets ?? []),
+                                  ...(projectAssetsQ.data?.assets ?? []),
+                                ],
+                              ),
+                            }}
+                            onPreview={(candidate) =>
+                              setPreview({
+                                kind: "image",
+                                src: candidate.filePath as string,
+                                title: `${row.sceneNo}-${row.order + 1}`,
+                                prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
+                              })
+                            }
+                          />
+                        )}
+                        {showAudioStrip && (
+                          <MediaCandidateStrip
+                            projectId={projectId}
+                            storyboardId={row.id}
+                            candidates={mixCandidates}
+                            kind="audio"
+                            ratio={ratio}
+                            onSelect={adoptVersion}
+                          />
+                        )}
+                        {legacyAudioPath && (
+                          <div>
+                            <p className="text-11 text-fg-subtle">{t.audio}</p>
+                            <MediaPreview
+                              projectId={projectId}
+                              src={legacyAudioPath}
+                              kind="audio"
+                              ratio={ratio}
+                            />
                           </div>
                         )}
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
-                              disabled={promptState.disabled}
-                              onClick={() => runPrompt(row)}
-                            >
-                              {promptState.busy && <Loader2 size={12} className="animate-spin" />}
-                              {promptState.label}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
-                              onClick={() =>
-                                setPreviewStoryboardId(
-                                  previewStoryboardId === row.id ? null : row.id,
-                                )
-                              }
-                            >
-                              {t.promptBasisPreviewButton}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
-                              disabled={imageState.disabled}
-                              onClick={() => runImages([row.id], false)}
-                            >
-                              {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-                              {imageState.label}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
-                              disabled={audioState.disabled}
-                              title={
-                                audioState.disabled
-                                  ? storyboardDialogueLines(row.videoDesc).length
-                                    ? t.generateAudioDisabledBusy
-                                    : t.generateAudioDisabledNoDialogue
-                                  : undefined
-                              }
-                              onClick={() => runAudio([row.id], false)}
-                            >
-                              {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-                              {audioState.label}
-                            </button>
-                          </div>
-                          <ReviewAnnotations
-                            projectId={projectId}
-                            targetKind="storyboard"
-                            targetId={row.id}
-                            labels={reviewAnnotationLabels(t)}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                    {hasStrip && (
-                      // 候选条单独占一行。点选走免确认的 PATCH：只有视觉门自动放行的候选能选中，
-                      // `warn`/`unavailable` 的候选会回 `visual_gate_confirmation_required`，
-                      // 需要在别处带确认重试；这里只显示错误，不做乐观更新。
-                      <tr className="bg-hover text-fg">
-                        <td />
-                        <td colSpan={columnCount - 1} className="min-w-0 px-3 pb-3">
-                          <div className="space-y-2">
-                            {imageCandidates.length > 0 && (
-                              <MediaCandidateStrip
-                                projectId={projectId}
-                                candidates={imageCandidates}
-                                kind="image"
-                                ratio={ratio}
-                                size="sm"
-                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                                refine={{
-                                  gridDestinations: rows
-                                    .filter((other) => other.id !== row.id)
-                                    .map((other) => ({
-                                      value: `storyboard:${other.id}`,
-                                      label: `${other.sceneNo}-${other.order + 1}`,
-                                    })),
-                                  lightingBaseline: sceneLightingForAssets(
-                                    links.map((link) => link.assetId),
-                                    [
-                                      ...(assetsQ.data?.assets ?? []),
-                                      ...(projectAssetsQ.data?.assets ?? []),
-                                    ],
-                                  ),
-                                }}
-                                onPreview={(candidate) =>
-                                  setPreview({
-                                    kind: "image",
-                                    src: candidate.filePath as string,
-                                    title: `${row.sceneNo}-${row.order + 1}`,
-                                    prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
-                                  })
-                                }
-                              />
-                            )}
-                            {(audioCandidates.length > 0 || row.audioPath) && (
-                              <MediaCandidateStrip
-                                projectId={projectId}
-                                storyboardId={row.id}
-                                candidates={audioCandidates}
-                                kind="audio"
-                                ratio={ratio}
-                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                              />
-                            )}
-                          </div>
-                        </td>
-                      </tr>
+                      </>
                     )}
-                    {previewStoryboardId === row.id && (
-                      // 展开行：拉取该分镜的依赖闭包清单；失败时只提示，不阻塞表格其他操作。
-                      <tr className="bg-hover text-fg">
-                        <td />
-                        <td colSpan={columnCount - 1} className="px-3 pb-3">
-                          {basisPreviewQ.isLoading ? (
-                            <p className="text-12 text-fg-subtle">{t.loading}</p>
-                          ) : basisPreviewQ.data ? (
-                            <PromptBasisPreviewPanel
-                              manifest={basisPreviewQ.data.manifest}
-                              labels={{
-                                title: t.promptBasisPreviewTitle,
-                                close: t.promptBasisPreviewClose,
-                                empty: t.promptBasisPreviewEmpty,
-                                rawToggle: t.promptBasisPreviewRawToggle,
-                                requirement: requirementLabels,
-                              }}
-                              onClose={() => setPreviewStoryboardId(null)}
-                            />
-                          ) : (
-                            <p className="text-12 text-status-danger-fg">
-                              {t.promptBasisPreviewLoadFailed}
-                            </p>
-                          )}
-                        </td>
-                      </tr>
+                  </section>
+                )}
+                {editingShotId === row.id && (
+                  <StoryboardShotEditor
+                    row={row}
+                    shotSizeLabel={(value) => shotSizeLabel(value, t)}
+                    cameraMovementLabel={(value) => cameraMovementLabel(value, t)}
+                    busy={saveShot.isPending}
+                    error={
+                      saveShot.error ? taskSubmissionErrorMessage(saveShot.error, t) : undefined
+                    }
+                    onCancel={() => setEditingShotId(null)}
+                    onSave={(patch) =>
+                      saveShot.mutate(
+                        { storyboardId: row.id, patch },
+                        { onSuccess: () => setEditingShotId(null) },
+                      )
+                    }
+                  />
+                )}
+                {previewStoryboardId === row.id && (
+                  <div className="production-shot-basis min-w-0">
+                    {basisPreviewQ.isLoading ? (
+                      <p className="text-12 text-fg-subtle">{t.loading}</p>
+                    ) : basisPreviewQ.data ? (
+                      <PromptBasisPreviewPanel
+                        manifest={basisPreviewQ.data.manifest}
+                        labels={{
+                          title: t.promptBasisPreviewTitle,
+                          close: t.promptBasisPreviewClose,
+                          empty: t.promptBasisPreviewEmpty,
+                          rawToggle: t.promptBasisPreviewRawToggle,
+                          requirement: requirementLabels,
+                        }}
+                        onClose={() => setPreviewStoryboardId(null)}
+                      />
+                    ) : (
+                      <p className="text-12 text-status-danger-fg">
+                        {t.promptBasisPreviewLoadFailed}
+                      </p>
                     )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      {/* 视觉一致性诊断：逐行给出引用覆盖、闸门状态与陈旧原因。首屏是分镜表，诊断排在表后并默认折叠（F-048）。 */}
+                  </div>
+                )}
+              </article>
+            </li>
+          );
+        })}
+      </ol>
+      {shotPage.totalPages > 1 && <ProductionPagination {...shotPage} label={t.trackSource} />}
+      {/* Visual diagnostics follow the cards and remain collapsed. */}
       <CollapsibleDiagnostics label={t.productionContinuityDetails}>
         <VisualContinuityPanel
           projectId={projectId}
@@ -2667,6 +2835,7 @@ interface TrackReference {
 function EpisodeTracksPanel({
   projectId,
   episodeId,
+  focusedTrackId,
   videoModel,
   videoModelParameters,
   onGoToStoryboardTable,
@@ -2674,6 +2843,7 @@ function EpisodeTracksPanel({
 }: {
   projectId: string;
   episodeId: string;
+  focusedTrackId?: string;
   /** 页头选中的视频模型 ref；null = 轨自己的 model / 服务端默认解析链。 */
   videoModel: string | null;
   /** 手动模式下配置的模型专属参数。 */
@@ -2923,6 +3093,11 @@ function EpisodeTracksPanel({
   });
 
   const tracks = useMemo(() => data.data?.tracks ?? [], [data.data?.tracks]);
+  const trackPage = useProductionPagination(tracks, focusedTrackId);
+  const trackFocusRef = useProductionFocus(
+    focusedTrackId,
+    trackPage.items.some((track) => track.id === focusedTrackId),
+  );
   const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
@@ -3125,7 +3300,7 @@ function EpisodeTracksPanel({
     return <output>{t.generating}</output>;
   }
   return (
-    <div className="space-y-3">
+    <div className="production-media-stage">
       <ProductionStep
         step={5}
         title={
@@ -3136,35 +3311,45 @@ function EpisodeTracksPanel({
       >
         {videoStepAction()}
       </ProductionStep>
-      {tracks.length > 0 && (
-        <EpisodeDialogueDubbing
-          projectId={projectId}
-          episodeId={episodeId}
-          onGoToAudio={onGoToAudio}
-        />
-      )}
-      <div className="flex items-center gap-2">
-        <h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>
+      <div className="production-stage-tools">
+        {tracks.length > 0 && (
+          <details className="production-disclosure production-stage-disclosure">
+            <summary>{t.episodeDubbingAction}</summary>
+            <EpisodeDialogueDubbing
+              projectId={projectId}
+              episodeId={episodeId}
+              onGoToAudio={onGoToAudio}
+            />
+          </details>
+        )}
+        {tracks.length > 0 && (
+          <details className="production-disclosure production-stage-disclosure">
+            <summary>
+              {t.generateSelected} {selectedIds.length} {t.selectedCount}
+            </summary>
+            <VideoTrackBatchToolbar
+              count={selectedIds.length}
+              promptActionCount={selectedPromptIds.length}
+              videoActionCount={selectedVideoIds.length}
+              promptUngeneratedCount={promptUngenerated.length}
+              videoUngeneratedCount={videoUngenerated.length}
+              downloadCount={downloadIds.length}
+              downloadScopeIsSelection={selectedIds.length > 0}
+              promptBusy={generatePrompt.isPending}
+              videoBusy={generate.isPending}
+              onSelectPromptUngenerated={() => replaceAll(promptUngenerated)}
+              onSelectVideoUngenerated={() => replaceAll(videoUngenerated)}
+              onClear={clear}
+              onGeneratePrompts={() => runPrompt(selectedPromptIds)}
+              onGenerateVideos={() => runVideos(selectedVideoIds)}
+              onDownloadVideos={runDownload}
+            />
+          </details>
+        )}
+        {trackPage.totalPages > 1 && (
+          <ProductionPagination {...trackPage} label={t.videoTracks} top />
+        )}
       </div>
-      {tracks.length > 0 && (
-        <VideoTrackBatchToolbar
-          count={selectedIds.length}
-          promptActionCount={selectedPromptIds.length}
-          videoActionCount={selectedVideoIds.length}
-          promptUngeneratedCount={promptUngenerated.length}
-          videoUngeneratedCount={videoUngenerated.length}
-          downloadCount={downloadIds.length}
-          downloadScopeIsSelection={selectedIds.length > 0}
-          promptBusy={generatePrompt.isPending}
-          videoBusy={generate.isPending}
-          onSelectPromptUngenerated={() => replaceAll(promptUngenerated)}
-          onSelectVideoUngenerated={() => replaceAll(videoUngenerated)}
-          onClear={clear}
-          onGeneratePrompts={() => runPrompt(selectedPromptIds)}
-          onGenerateVideos={() => runVideos(selectedVideoIds)}
-          onDownloadVideos={runDownload}
-        />
-      )}
       {operationMessage && (
         <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
@@ -3211,7 +3396,7 @@ function EpisodeTracksPanel({
         <p className="text-13 text-fg-subtle">{t.tracksAppearFromStoryboards}</p>
       )}
       {!data.isLoading &&
-        tracks.map((track) => {
+        trackPage.items.map((track) => {
           const trackCands = candidatesByTrack.get(track.id) ?? [];
           // 已选中的成片（或唯一的成功候选）就是这条轨的结果，直接作为主预览显示，
           // 即使候选条因为只有一条而被隐藏也不会看不到成片。
@@ -3268,43 +3453,57 @@ function EpisodeTracksPanel({
             }));
           // 已保存的关键帧先转成编辑器需要的形状：`holdSec` 默认 1 秒，备注默认空串。
           const keyframeDraft = keyframeDrafts[track.id] ?? persistedKeyframes;
+          const isSelected = selected.has(track.id);
           return (
-            <div
+            <article
               key={track.id}
+              ref={focusedTrackId === track.id ? trackFocusRef : undefined}
+              tabIndex={-1}
+              aria-label={`${t.videoTracks} #${track.order + 1}`}
               data-focus-id={track.id}
-              className="panel result-surface result-structured flex gap-3 p-3"
+              data-selected={isSelected || undefined}
+              data-failed={track.state === "failed" || undefined}
+              className="production-media-card production-track-card"
             >
-              <input
-                type="checkbox"
-                className="mt-1 h-4 w-4 shrink-0 accent-accent"
-                checked={selected.has(track.id)}
-                onChange={() => toggle(track.id)}
-                aria-label={`#${track.order + 1}`}
-              />
-              <MediaPreview
-                projectId={projectId}
-                src={previewMedia.src}
-                kind={previewMedia.kind}
-                ratio={ratio}
-                state={previewMedia.state}
-                className="w-24 shrink-0"
-                onClick={
-                  previewMedia.src
-                    ? () =>
-                        setPreview({
-                          kind: previewMedia.kind,
-                          src: previewMedia.src as string,
-                          title: `#${track.order + 1}`,
-                          prompt: track.prompt,
-                        })
-                    : undefined
-                }
-              />
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="chip bg-chip text-fg-muted tabular-nums">
-                    #{track.order + 1}
-                  </span>
+              <header className="production-card-header">
+                <label className="production-card-select">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-accent"
+                    checked={isSelected}
+                    onChange={() => toggle(track.id)}
+                    aria-label={`#${track.order + 1}`}
+                  />
+                </label>
+                <h3 className="production-shot-id">#{track.order + 1}</h3>
+                <StateChip state={track.state} />
+              </header>
+              <div
+                className={`production-card-media${previewMedia.src ? " result-surface result-structured" : ""}`}
+              >
+                <MediaPreview
+                  projectId={projectId}
+                  src={previewMedia.src}
+                  kind={previewMedia.kind}
+                  ratio={ratio}
+                  state={previewMedia.state}
+                  frame="stage"
+                  className="production-card-preview"
+                  onClick={
+                    previewMedia.src
+                      ? () =>
+                          setPreview({
+                            kind: previewMedia.kind,
+                            src: previewMedia.src as string,
+                            title: `#${track.order + 1}`,
+                            prompt: track.prompt,
+                          })
+                      : undefined
+                  }
+                />
+              </div>
+              <div className="production-card-copy">
+                <div className="production-track-meta">
                   <TrackSourceChips
                     storyboardIds={storyboardIdsByTrack.get(track.id) ?? []}
                     memberCount={memberCount.get(track.id) ?? 0}
@@ -3312,47 +3511,58 @@ function EpisodeTracksPanel({
                     durationSec={track.durationSec}
                     t={t}
                   />
-                  <span className="ml-auto">
-                    <StateChip state={track.state} />
-                  </span>
+                </div>
+                <div className="production-card-actions production-card-rack">
                   <button
                     type="button"
                     className="btn-ghost"
                     disabled={promptState.disabled}
                     onClick={() => runPrompt([track.id])}
                   >
-                    {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {promptState.busy ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <WandSparkles size={14} aria-hidden="true" />
+                    )}
                     {promptState.label}
                   </button>
                   {track.prompt && (
                     <button
                       type="button"
-                      className="btn-ghost"
+                      className="btn btn-outline"
+                      aria-expanded={enhancedTrackId === track.id}
                       onClick={() =>
                         setEnhancedTrackId(enhancedTrackId === track.id ? null : track.id)
                       }
                     >
+                      <Pencil size={14} aria-hidden="true" />
                       {t.genBarEnhanceLabel}
                     </button>
                   )}
-                  {videoStale && (
-                    <span className="text-12 text-status-warning-fg" title={t.sourceImageUpdated}>
-                      {t.sourceImageUpdated}
-                    </span>
-                  )}
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn"
                     disabled={videoState.disabled}
                     onClick={() => runVideos([track.id], videoRetryKind)}
                   >
-                    {videoState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {videoState.busy ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : videoRetryKind !== "plain" || track.selectedCandidateId ? (
+                      <RefreshCw size={14} aria-hidden="true" />
+                    ) : (
+                      <Film size={14} aria-hidden="true" />
+                    )}
                     {videoState.label}
                   </button>
                 </div>
+                {videoStale && (
+                  <p className="text-12 text-status-warning-fg" title={t.sourceImageUpdated}>
+                    {t.sourceImageUpdated}
+                  </p>
+                )}
                 {track.prompt && (
                   <p
-                    className="max-h-24 overflow-auto whitespace-pre-wrap rounded-lg border border-line/70 bg-surface/60 px-2 py-1.5 font-mono text-11 leading-5 text-fg-muted"
+                    className="production-track-prompt"
                     title={track.prompt}
                   >
                     <span className="font-sans font-medium text-fg">{t.assetPromptLabel}</span>
@@ -3517,10 +3727,11 @@ function EpisodeTracksPanel({
                   labels={reviewAnnotationLabels(t)}
                 />
               </div>
-            </div>
+            </article>
           );
         })}
       {/* 视觉一致性诊断：逐轨给必需对象、实际载体、降级与陈旧原因。首屏是轨道，诊断排在轨道后并默认折叠（F-113）。 */}
+      {trackPage.totalPages > 1 && <ProductionPagination {...trackPage} label={t.videoTracks} />}
       <CollapsibleDiagnostics label={t.productionContinuityDetails}>
         <VisualContinuityPanel
           projectId={projectId}

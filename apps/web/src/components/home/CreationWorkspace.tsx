@@ -8,17 +8,16 @@
  * 视图来源：`resolveWorkspaceView(restorePhase, activeThreadId)`（`creationWorkspaceModel.ts`）
  * 四选一。
  * 状态集合：
- *   - empty：整屏 CSS hero 背景（深色底 + 柔和径向光斑，不用外部图片）+ 本地化标题 +
- *     居中的玻璃输入卡，项目架在卡片下方 20px；
+ *   - empty：创作标题、提示词输入卡和最近项目。
  *   - timeline：请求时间线在前，composer 在后，按 CSS sticky 底部停靠；
  *     两者均留在文档流，最后一条结果可完整滚出输入区；
  *   - restore-loading / restore-failed：由 `restorePhase` 驱动（D-002 #7），失败态在传了
  *     `onRetryRestore` 时给重试按钮。
  * 响应式档位：布局与断点在 creationHome.css，本组件不判定档位。
- * 动画：hero 光斑是 CSS 静态背景，动效在 CSS 侧并遵守 `prefers-reduced-motion`；本文件不产生动画。
  */
 
 import { useI18n } from "@/lib/i18n/provider";
+import { Clapperboard, SquarePen } from "lucide-react";
 import type { ReactNode } from "react";
 import { type CreationRestorePhase, resolveWorkspaceView } from "./creationWorkspaceModel";
 
@@ -105,13 +104,22 @@ export function CreationWorkspace(props: CreationWorkspaceProps) {
 
   return (
     <div className="creation-workspace" data-workspace-view="empty">
-      {/* 20260912 hero 背景：纯 CSS 渐变光斑，不用图片。 */}
-      <div className="creation-hero" aria-hidden="true" />
       <div className="creation-workspace-empty-main">
-        <span className="creation-hero-eyebrow">{t.creationHeroEyebrow}</span>
-        <h1 className="creation-hero-title">{t.creationHeroTitle}</h1>
-        <p className="creation-hero-tagline break-words">{t.creationHeroTagline}</p>
-        <div className="creation-empty-composer-card">{props.composer}</div>
+        <header className="creation-hero">
+          <span className="creation-hero-eyebrow">
+            <Clapperboard size={15} aria-hidden="true" />
+            {t.creationHeroEyebrow}
+          </span>
+          <h1 className="creation-hero-title">{t.creationHeroTitle}</h1>
+          <p className="creation-hero-tagline">{t.creationHeroTagline}</p>
+        </header>
+        <div className="creation-empty-composer-card">
+          <div className="studio-composer-label">
+            <SquarePen size={16} aria-hidden="true" />
+            {t.generationComposerPromptLabel}
+          </div>
+          {props.composer}
+        </div>
         {props.scopeShelf && <div className="creation-empty-scope-shelf">{props.scopeShelf}</div>}
       </div>
     </div>

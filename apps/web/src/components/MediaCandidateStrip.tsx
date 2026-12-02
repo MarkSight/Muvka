@@ -70,6 +70,8 @@ export interface MediaCandidate {
   filePath: string | null;
   state: string;
   selected?: boolean;
+  /** 采用时间，旧记录仅有创建时间。 */
+  selectedAt?: number | null;
   /** 视觉门禁状态，由宿主随候选提供；缺省则条上不显示状态、也不给人工批准入口。 */
   gateStatus?: string;
   /** 创建时间，epoch 毫秒；分区排序用它，缺省按 0 处理。 */
@@ -455,6 +457,7 @@ export function MediaCandidateStrip({
               >
                 {/* §7.3 F1：1:1 对比视口，内圈圆角，外面套选中环（§5.7）。 */}
                 <div
+                  data-candidate-current={Boolean(candidate.selected)}
                   className={`relative overflow-hidden rounded-lg border-2 ${
                     candidate.selected ? "border-accent" : "border-transparent"
                   }`}
@@ -491,7 +494,7 @@ export function MediaCandidateStrip({
                 )}
                 {approveButton(candidate)}
                 {(canRefineCandidate(candidate, kind) || canDeleteImage(candidate)) && (
-                  <div className="mt-1 flex gap-1">
+                  <div className="media-candidate-actions mt-1 flex gap-1">
                     {canRefineCandidate(candidate, kind) && (
                       <button
                         type="button"
@@ -506,7 +509,7 @@ export function MediaCandidateStrip({
                     {canDeleteImage(candidate) && (
                       <button
                         type="button"
-                        className="btn-ghost min-w-0 flex-1 justify-center px-1 py-0.5 text-11"
+                        className="btn-ghost candidate-delete-action min-w-0 flex-1 justify-center px-1 py-0.5 text-11"
                         disabled={deleteImage.isPending}
                         onClick={() => void removeImage(candidate)}
                       >

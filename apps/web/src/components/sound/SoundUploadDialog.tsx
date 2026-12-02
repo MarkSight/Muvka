@@ -121,7 +121,7 @@ export function SoundUploadDialog({
           onChange={(event) => setTitle(event.target.value)}
         />
       </label>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="space-y-1 text-13 text-fg-muted">
           {t.soundUploadLayerLabel}
           <select
@@ -218,7 +218,7 @@ export function SoundUploadDialog({
           )}
         </div>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className="btn btn-outline" onClick={onClose}>
           {t.cancel}
         </button>

@@ -9,9 +9,7 @@
  * 边界：任务是否在跑要同时看 `["tasks", projectId]` 里的活动任务和业务行上的生成状态，不看流是否还开着；
  * 事件确认到此为止，送去剧本由 `script` 页接手；本文件不自己开 EventSource，也不直接写库。
  * 状态：loading（各 sheet 首次加载）、空态（无小说 / 无设定集 / 无章节）、操作错误横幅、生成中（按钮转圈加流式区）。
- * 响应式：<768 单列；`sm` 起设定集表单两列；`lg` 起章节页分成 14rem 侧栏加列表两栏；章节表格 `min-w-[660px]`
- * 靠外层容器横向滚动；侧栏章节排序依赖 HTML5 拖拽，触屏没有替代入口。
- * 动画：只用 `animate-spin` / `animate-pulse`（`transform`/`opacity`），无 SVG 百分比变换，也未做
+ * 鍝嶅簲寮忥細姝ｆ枃涓庣洰褰曢殢宸ヤ綔鍖哄彲鐢ㄥ搴﹀垎鏍忥紱绐勫睆鎸夊崟鍒楁帓甯冦€傜洰褰曚繚鐣欐嫋鎷戒笌涓婄Щ/涓嬬Щ鍏ュ彛銆? * 动画：只用 `animate-spin` / `animate-pulse`（`transform`/`opacity`），无 SVG 百分比变换，也未做
  * `prefers-reduced-motion` 分支。
  * 被 `novelEventsI18n.test.ts`、`progressiveLoading.test.ts`、`workflowAnchorWiring.test.tsx`、
  * `resultVisualSystem.test.ts`、`EmptyState.test.tsx` 按源码文本扫描：`EventsSheet` 到文件末尾这段里，
@@ -27,7 +25,6 @@ import { ManuscriptImportPanel } from "@/components/novel/ManuscriptImportPanel"
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { requestOpenTermReplace } from "@/components/textReplace/ProjectTermReplaceDialog";
 import { EmptyState } from "@/components/workflow/EmptyState";
-import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -57,6 +54,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
+import "./novelWorkbench.css";
 
 /** 小说主表行；每个项目取其第一行（`novels.data.novels[0]`）作为当前小说。 */
 interface NovelRow {
@@ -288,27 +286,27 @@ function isChapterEventExtractionTaskActive(tasks: TaskLike[], chapterId: string
  * 小说阶段的路由组件：拉取项目级查询、按 URL 锚点选择 sheet，并把数据分发给四个 sheet。
  *
  * 查询都挂 `projectId`，切项目时 React Query 自动按 key 隔离；`[projectId]` 变化会重建 hooks，
- * 不做手动清理。自动落位只在用户没手动切过 tab 时生效（见下面的 `userTabRef`）。
+ * 不做手动清理。自动落位只在用户没手动切过 tab 时生效。
  */
 export default function NovelPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>("setup");
+  const [chosenTab, setTab] = useState<Tab | null>(null);
   const searchParams = useSearchParams();
   const requestedChapter =
     searchParams.get("objectKind") === "chapter" ? searchParams.get("objectId") : null;
-  const userTabRef = useRef(false);
-  // URL 里带章节锚点（工作流跳转过来）时直接落到章节页，并记为「用户已表态」，
-  // 免得随后的自动落位把 tab 抢回去。
+  const [chapterId, setChapterId] = useState<string | null>(null);
+  const settingsRef = useRef<HTMLDetailsElement>(null);
+  // 外部章节锚点优先；查询刷新不会覆盖手动选择的工作区。
   useEffect(() => {
     if (requestedChapter) {
-      userTabRef.current = true;
+      setChapterId(requestedChapter);
       setTab("chapters");
     }
   }, [requestedChapter]);
   const handleTabChange = (next: Tab) => {
-    userTabRef.current = true;
+    if (settingsRef.current) settingsRef.current.open = false;
     setTab(next);
   };
   const [sourceFocus, setSourceFocus] = useState<SourceFocus | null>(null);
@@ -350,6 +348,16 @@ export default function NovelPage() {
     refetchInterval: activeTasksRefetch,
   });
 
+  const hasNovel = !!novel;
+  const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
+  const tab = chosenTab ?? (
+    requestedChapter || hasChapters || (hasNovel && (chapters.isPending || chapters.isError))
+      ? "chapters"
+      : !hasNovel
+        ? "setup"
+        : novel.mode === "authored" ? "bible" : "chapters"
+  );
+
   const events = useQuery({
     queryKey: ["events", projectId],
     queryFn: () => api<{ events: EventRow[] }>(`/api/projects/${projectId}/events`),
@@ -357,8 +365,6 @@ export default function NovelPage() {
     enabled: tab === "events",
   });
 
-  const hasNovel = !!novel;
-  const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
   const hasBible = !!bible.data?.bible;
   // 有设定集可依才能写正文：作者新建的小说始终可写，导入的小说要先生成设定集。
   const canWrite = novel?.mode === "authored" || hasBible;
@@ -387,48 +393,52 @@ export default function NovelPage() {
     if (finished) void queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
   }, [tasks.data, queryClient, projectId]);
 
-  // 拿到数据后落到最有用的 sheet；用户手动切过 tab 就不再覆盖。
-  useEffect(() => {
-    if (!novels.data || userTabRef.current) return;
-    if (!hasNovel) setTab("setup");
-    else if (novel?.mode === "authored" && !hasChapters) setTab("bible");
-    else setTab("chapters");
-  }, [novels.data, hasNovel, hasChapters, novel?.mode]);
-
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "setup", label: t.novelSetup },
-    { id: "bible", label: t.storyBible },
+  const tabs = [
     { id: "chapters", label: t.chapters },
+    { id: "bible", label: t.storyBible },
     { id: "events", label: t.events },
-  ];
+  ] as const;
 
   return (
-    <div className="space-y-6">
+    <div className="novel-workbench">
       <PageToolbar
         title={t.novel}
-        className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
-        actions={
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={requestOpenTermReplace}
-          >
-            {t.termReplaceTitle}
-          </button>
-        }
+        bleed
         tabs={
-          <div className="flex items-center gap-1">
-            {tabs.map((tb) => (
+          <nav className="novel-switcher" aria-label={t.novel}>
+            {tabs.map(({ id, label }) => (
               <button
-                key={tb.id}
+                key={id}
                 type="button"
-                className={`tab ${tab === tb.id ? "tab-active" : ""}`}
-                onClick={() => handleTabChange(tb.id)}
+                className={`tab ${tab === id ? "tab-active" : ""}`}
+                aria-current={tab === id ? "true" : undefined}
+                onClick={() => handleTabChange(id)}
               >
-                {tb.label}
+                {label}
               </button>
             ))}
-          </div>
+          </nav>
+        }
+        actions={
+          <details ref={settingsRef} className="novel-options">
+            <summary className="cursor-pointer text-13 text-fg-muted">{t.settings}</summary>
+            <div className="panel novel-options-popover">
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-current={tab === "setup" ? "true" : undefined}
+                onClick={() => {
+                  handleTabChange("setup");
+                  settingsRef.current?.querySelector("summary")?.focus();
+                }}
+              >
+                {t.novelSetup}
+              </button>
+              <button type="button" className="btn-ghost" onClick={requestOpenTermReplace}>
+                {t.termReplaceTitle}
+              </button>
+            </div>
+          </details>
         }
       />
 
@@ -463,7 +473,6 @@ export default function NovelPage() {
               void novels.refetch();
             }}
             onChanged={() => {
-              userTabRef.current = true;
               invalidate("novels");
             }}
           />
@@ -488,7 +497,14 @@ export default function NovelPage() {
           />
         ))}
       {tab === "chapters" &&
-        (chapters.isLoading ? (
+        (chapters.isError && !chapters.data ? (
+          <div className="panel space-y-2 p-4" role="alert">
+            <p>{t.failedToLoadWorkspace}</p>
+            <button type="button" className="btn-ghost" onClick={() => void chapters.refetch()}>
+              {t.retry}
+            </button>
+          </div>
+        ) : chapters.isLoading ? (
           <LoadingPanel label={t.loading} />
         ) : (
           <ChaptersSheet
@@ -497,7 +513,13 @@ export default function NovelPage() {
             canWrite={canWrite}
             novelId={novel?.id ?? bible.data?.bible?.novelId ?? null}
             tasks={taskRows}
+            chapterId={chapterId}
             sourceFocus={sourceFocus}
+            onSelectChapter={(id) => {
+              setSourceFocus(null);
+              setChapterId(id);
+            }}
+            onOpenPrerequisite={() => handleTabChange(hasNovel ? "bible" : "setup")}
             onChanged={() => {
               invalidate("chapters");
               invalidate("tasks");
@@ -513,6 +535,7 @@ export default function NovelPage() {
             events={events.data?.events ?? []}
             onSourceFocus={(focus) => {
               setSourceFocus(focus);
+              setChapterId(focus.chapterId);
               setTab("chapters");
             }}
           />
@@ -627,12 +650,13 @@ function SetupSheet({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="novel-setup">
       {!currentNovel && (
-        <div className="flex gap-1">
+        <fieldset className="panel novel-switcher" aria-label={t.novelMode}>
           <button
             type="button"
             className={`tab ${mode === "authored" ? "tab-active" : ""}`}
+            aria-pressed={mode === "authored"}
             onClick={() => setMode("authored")}
           >
             {t.authorNew}
@@ -640,15 +664,16 @@ function SetupSheet({
           <button
             type="button"
             className={`tab ${mode === "import" ? "tab-active" : ""}`}
+            aria-pressed={mode === "import"}
             onClick={() => setMode("import")}
           >
             {t.importExisting}
           </button>
-        </div>
+        </fieldset>
       )}
 
       {currentNovel || mode === "authored" ? (
-        <div className="panel space-y-3 p-4">
+        <div className="novel-setup-grid">
           {queryError && (
             <div className="rounded-lg border border-line p-3 text-14" role="alert">
               <p>{t.novelSetupLoadFailed}</p>
@@ -658,23 +683,31 @@ function SetupSheet({
               </button>
             </div>
           )}
-          <input
-            className="input"
-            aria-label={t.novelTitle}
-            placeholder={t.novelTitle}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <AutoGrowTextarea
-            minRows={5}
-            charsPerLine={60}
-            className="text-14"
-            aria-label={t.novelIdea}
-            placeholder={t.novelIdea}
-            value={idea}
-            onChange={(e) => setIdea(e.target.value)}
-          />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="panel novel-paper space-y-3 p-4">
+            <label className="block text-12 text-fg-muted">
+              {t.novelTitle}
+              <input
+                className="input mt-1"
+                placeholder={t.novelTitle}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+            <label className="block text-12 text-fg-muted" htmlFor="novel-idea">
+              {t.novelIdea}
+              <AutoGrowTextarea
+                id="novel-idea"
+                minRows={7}
+                charsPerLine={60}
+                className="mt-1 text-14"
+                placeholder={t.novelIdea}
+                value={idea}
+                onChange={(e) => setIdea(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="panel novel-tools space-y-3 p-4">
+            <h2 className="text-14 font-medium text-fg-heading">{t.novelSetup}</h2>
             <label className="text-12 text-fg-muted">
               {t.novelTone}
               <input
@@ -715,7 +748,7 @@ function SetupSheet({
               {String(saveSetup.error?.message ?? generateBible.error?.message)}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="panel novel-command">
             <button
               type="button"
               className="btn btn-secondary"
@@ -963,8 +996,8 @@ function BibleSheet({
   });
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
+    <section className="space-y-4" aria-label={t.storyBible}>
+      <div className="panel novel-command">
         <StateChip state={bible.state} error={bible.errorReason} showSpinner />
         <button
           type="button"
@@ -990,7 +1023,7 @@ function BibleSheet({
         </button>
         <button
           type="button"
-          className="btn ml-auto"
+          className="btn"
           disabled={outlineState.disabled}
           onClick={() => outline.mutate()}
         >
@@ -1012,7 +1045,7 @@ function BibleSheet({
           <StreamingTextView text={bibleStream?.text ?? ""} className="text-14" plain />
         </div>
       ) : (
-        <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
+        <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2 novel-paper">
           {STRING_SECTIONS.map(([key, labelKey, wide]) => (
             <label
               key={key}
@@ -1104,7 +1137,7 @@ function BibleSheet({
         </div>
       )}
       {dialog}
-    </div>
+    </section>
   );
 }
 
@@ -1123,7 +1156,10 @@ function ChaptersSheet({
   canWrite,
   novelId,
   tasks,
+  chapterId,
   sourceFocus,
+  onSelectChapter,
+  onOpenPrerequisite,
   onChanged,
 }: {
   projectId: string;
@@ -1133,7 +1169,10 @@ function ChaptersSheet({
   novelId: string | null;
   tasks: TaskLike[];
   /** 从事件表跳转过来的高亮区间；命中某章时自动展开。 */
+  chapterId: string | null;
   sourceFocus: SourceFocus | null;
+  onSelectChapter: (id: string) => void;
+  onOpenPrerequisite: () => void;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -1142,23 +1181,15 @@ function ChaptersSheet({
   const queryClient = useQueryClient();
   /** 勾选待抽取事件的章节 id；章节重排后仍按 id 保留。 */
   const [selected, setSelected] = useState<string[]>([]);
-  const [open, setOpen] = useState<string | null>(null);
-  const searchParams = useSearchParams();
-  const requestedChapter =
-    searchParams.get("objectKind") === "chapter" ? searchParams.get("objectId") : null;
-  // 每个锚点只应用一次：列表刷新（章节轮询）不能把用户手动收起的章节又展开。
-  const appliedChapter = useRef<string | null>(null);
-  useEffect(() => {
-    if (
-      requestedChapter &&
-      appliedChapter.current !== requestedChapter &&
-      chapters.some((chapter) => chapter.id === requestedChapter)
-    ) {
-      appliedChapter.current = requestedChapter;
-      setOpen(requestedChapter);
-      document.getElementById(`chapter-${requestedChapter}`)?.scrollIntoView({ block: "nearest" });
-    }
-  }, [requestedChapter, chapters]);
+  const c = chapters.find((chapter) => chapter.id === chapterId)
+    ?? chapters.find((chapter) => (chapter.wordCount ?? 0) > 0 || chapter.writeState === "succeeded" || chapter.content?.trim())
+    ?? chapters[0];
+  const readerHeading = useRef<HTMLHeadingElement>(null);
+  const selectChapter = (id: string, focusReader = false) => {
+    setAnchor({ stageId: "novel", objectKind: "chapter", objectId: id });
+    onSelectChapter(id);
+    if (focusReader) requestAnimationFrame(() => readerHeading.current?.focus());
+  };
   const [showMemory, setShowMemory] = useState(false);
   /** 续写章节数，对应 `POST /novel/outline` 的 `count`，最小 1。 */
   const [extendN, setExtendN] = useState(6);
@@ -1169,10 +1200,6 @@ function ChaptersSheet({
   // 正在「换路重写」的章节 id 与它的可填写作要求。
   const [reworkId, setReworkId] = useState<string | null>(null);
   const [reworkText, setReworkText] = useState("");
-
-  useEffect(() => {
-    if (sourceFocus) setOpen(sourceFocus.chapterId);
-  }, [sourceFocus]);
 
   const write = useMutation({
     mutationFn: (body: {
@@ -1299,7 +1326,23 @@ function ChaptersSheet({
   };
 
   // 还没有章节：写作无从下手，直接把真正的第一步（生成大纲）摆在这里，而不是给一个死胡同。
-  if (chapters.length === 0) {
+  if (!c) {
+    if (!canWrite) {
+      return (
+        <EmptyState
+          spec={{
+            variant: novelId ? "action" : "import",
+            iconKey: novelId ? "action" : "import",
+            titleKey: novelId ? "workflowGuideEmptyActionTitle" : "workflowEmptyNovelTitle",
+            bodyKey: novelId ? "noBibleYet" : "workflowEmptyNovelBody",
+            primaryCta: {
+              labelKey: novelId ? "storyBible" : "workflowEmptyNovelCta",
+              onClick: onOpenPrerequisite,
+            },
+          }}
+        />
+      );
+    }
     const outlineState = taskButtonState({
       label: t.generateOutline,
       activeLabel: t.generating,
@@ -1318,20 +1361,18 @@ function ChaptersSheet({
             variant: "action",
             iconKey: "action",
             titleKey: "workflowGuideEmptyActionTitle",
-            bodyKey: canWrite ? "noOutlineYet" : "empty",
+            bodyKey: "noOutlineYet",
           }}
           action={
-            canWrite && (
-              <button
-                type="button"
-                className="btn"
-                disabled={outlineState.disabled}
-                onClick={() => outline.mutate()}
-              >
-                {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
-                {outlineState.label}
-              </button>
-            )
+            <button
+              type="button"
+              className="btn"
+              disabled={outlineState.disabled}
+              onClick={() => outline.mutate()}
+            >
+              {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
+              {outlineState.label}
+            </button>
           }
         />
       </div>
@@ -1378,78 +1419,24 @@ function ChaptersSheet({
     disabled: selectedReadyForExtraction.length === 0,
   });
 
+  const chapterWriteActive =
+    isActiveGenerationState(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
+  const writeChapterState = taskButtonState({
+    label: t.writeChapter,
+    activeLabel: t.generating,
+    active: chapterWriteActive,
+    submitting: write.isPending,
+    disabled: c.id !== nextWritableId,
+  });
+  const reworkSubmitState = taskButtonState({
+    label: t.reworkChapter,
+    activeLabel: t.generating,
+    active: chapterWriteActive,
+    submitting: write.isPending,
+  });
+
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {canWrite && (
-          <button
-            type="button"
-            className="btn"
-            disabled={writeNextState.disabled}
-            onClick={() => write.mutate({ next: true })}
-          >
-            {writeNextState.busy && <Loader2 size={13} className="animate-spin" />}
-            {writeNextState.label}
-          </button>
-        )}
-        {canWrite && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={writeAllState.disabled}
-            onClick={() => write.mutate({ all: true })}
-          >
-            {writeAllState.busy && <Loader2 size={13} className="animate-spin" />}
-            {writeAllState.label}
-          </button>
-        )}
-        {chapterChainActive && chainedQueuedCount > 0 && (
-          <span className="text-12 text-fg-muted">
-            {t.chapterChainQueued.replace("{count}", String(chainedQueuedCount))}
-          </span>
-        )}
-        {canWrite && (
-          <div className="flex items-center gap-1.5 text-12 text-fg-muted">
-            <span>{t.uiExtendChaptersCount}</span>
-            <input
-              type="number"
-              className="input w-16 text-center"
-              min={1}
-              value={extendN}
-              onChange={(e) => setExtendN(Math.max(1, Number(e.target.value)))}
-            />
-            <span className="mr-0.5">{t.uiExtendChaptersUnit}</span>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={extendState.disabled}
-              onClick={() => extend.mutate()}
-            >
-              {extendState.busy && <Loader2 size={13} className="animate-spin" />}
-              {extendState.label}
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          className="btn btn-secondary ml-auto"
-          disabled={extractState.disabled}
-          onClick={() => void submitExtraction(selectedReadyForExtraction)}
-        >
-          {extractState.busy && <Loader2 size={13} className="animate-spin" />}
-          {extractState.label}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={unextractedReadyIds.length === 0 || extract.isPending}
-          onClick={() => void submitExtraction(unextractedReadyIds)}
-        >
-          {t.novelChaptersExtractAll}
-          {unextractedReadyIds.length > 0 && ` (${unextractedReadyIds.length})`}
-        </button>
-      </div>
-
       {operationNotice && <div className="panel p-3 text-13 text-fg-muted">{operationNotice}</div>}
 
       {operationMessage && (
@@ -1457,14 +1444,6 @@ function ChaptersSheet({
           {operationMessage}
         </div>
       )}
-
-      <WorkspaceAuxiliary panel="context">
-        {/* 记忆面板只在展开时挂载并拉取，收起后卸载；portal 到项目壳的 context 槽位。 */}
-        <details onToggle={(event) => setShowMemory(event.currentTarget.open)}>
-          <summary className="cursor-pointer text-13">{t.storyMemory}</summary>
-          {showMemory && <MemoryPanel projectId={projectId} />}
-        </details>
-      </WorkspaceAuxiliary>
 
       {/* 大纲是流式产出的条目列表，只在真有流时占位，避免和下面的章节表抢空间。 */}
       {isStreaming(outlineStream) && (
@@ -1484,184 +1463,243 @@ function ChaptersSheet({
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)]">
-        <OutlineSidebar
-          chapters={chapters.map((chapter) => ({
-            id: chapter.id,
-            title: chapter.title,
-            index: chapter.index,
-          }))}
-          activeChapterId={open ?? undefined}
-          onSelect={(chapterId) => {
-            setAnchor({ stageId: "novel", objectKind: "chapter", objectId: chapterId });
-            setOpen(open === chapterId ? null : chapterId);
-          }}
-          onReorder={(orderedChapterIds) => {
-            // 后端要求提交该小说的全部章节 id（数量不符会 400），侧栏回传的正是完整顺序；
-            // 失败只提示，不本地重排，避免界面顺序和库里的 `index` 不一致。
-            void api(`/api/projects/${projectId}/novel/chapters/reorder`, {
-              method: "POST",
-              json: { orderedChapterIds },
-            })
-              .then(() => onChanged())
-              .catch((error) => setOperationMessage(taskSubmissionErrorMessage(error, t)));
-          }}
-        />
-        <div className="panel min-w-0 overflow-x-auto">
-          <div className="min-w-[660px] divide-y divide-line">
-            <div className="flex items-center gap-3 bg-surface px-4 py-2 text-12 text-fg-muted">
-              <input
-                type="checkbox"
-                aria-label={t.selectAllRows}
-                className="w-4 shrink-0"
-                checked={allSelected}
-                disabled={selectableIds.length === 0}
-                onChange={(e) => setSelected(e.target.checked ? selectableIds : [])}
-              />
-              <span className="w-10">#</span>
-              <span className="min-w-0 flex-1">{t.uiChapterTitle}</span>
-              <span className="w-12 text-right">{t.uiWordCount}</span>
-              {canWrite && <span className="w-20">{t.uiWritingState}</span>}
-              <span className="w-20">{t.uiExtractionState}</span>
-              {canWrite && <span className="w-24">{t.uiActions}</span>}
+      <div className="novel-chapter-desk">
+        <label className="novel-mobile-directory text-13 text-fg-muted">
+          {t.chapters}
+          <select className="input" value={c.id} onChange={(event) => selectChapter(event.target.value)}>
+            {chapters.map((chapter) => (
+              <option key={chapter.id} value={chapter.id}>#{chapter.index + 1} · {chapter.title}</option>
+            ))}
+          </select>
+        </label>
+        <article
+          className="panel result-surface novel-reader"
+          id={`chapter-${c.id}`}
+          aria-labelledby="novel-reader-title"
+        >
+          <header className="novel-reader-heading">
+            <span className="text-12 text-fg-muted">#{c.index + 1} / {chapters.length}</span>
+            <h2 ref={readerHeading} id="novel-reader-title" tabIndex={-1} className="text-20 font-medium text-fg-heading">
+              {c.title}
+            </h2>
+          </header>
+          <ChapterContent
+            key={c.id}
+            projectId={projectId}
+            chapterId={c.id}
+            fallback={c.content}
+            writeActive={chapterWriteActive}
+            sourceFocus={sourceFocus?.chapterId === c.id ? sourceFocus : null}
+          />
+          {c.outline && (
+            <details key={c.id} className="novel-reader-outline text-13" open={!c.wordCount}>
+              <summary className="cursor-pointer text-fg-muted">{t.chapterOutline}</summary>
+              <p className="result-content mt-2 whitespace-pre-wrap text-12">{c.outline}</p>
+            </details>
+          )}
+          <footer className="novel-reader-tools">
+            <div className="novel-chapter-meta text-12 text-fg-muted">
+              <span>
+                {t.uiWordCount}: {c.wordCount ?? 0}
+              </span>
+              {canWrite && (
+                <span>
+                  {t.uiWritingState}
+                  <StateChip state={c.writeState} error={c.writeError} showSpinner />
+                </span>
+              )}
+              <span>
+                {t.uiExtractionState}
+                <StateChip state={c.eventState} error={c.eventError} showSpinner />
+              </span>
+              {canWrite &&
+                (c.writeState === "succeeded" ? (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    disabled={write.isPending || chapterWriteActive}
+                    onClick={() => {
+                      setReworkText("");
+                      setReworkId(reworkId === c.id ? null : c.id);
+                    }}
+                  >
+                    {t.reworkChapter}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={writeChapterState.disabled}
+                    onClick={() => write.mutate({ chapterIds: [c.id] })}
+                  >
+                    {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {writeChapterState.label}
+                  </button>
+                ))}
             </div>
-            {chapters.map((c) => {
-              const chapterWriteActive =
-                isActiveGenerationState(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
-              const chapterExtractionActive =
-                isActiveGenerationState(c.eventState) ||
-                isChapterEventExtractionTaskActive(tasks, c.id);
-              const writeChapterState = taskButtonState({
-                label: t.writeChapter,
-                activeLabel: t.generating,
-                active: chapterWriteActive,
-                submitting: write.isPending,
-                disabled: c.id !== nextWritableId,
-              });
-              const reworkSubmitState = taskButtonState({
-                label: t.reworkChapter,
-                activeLabel: t.generating,
-                active: chapterWriteActive,
-                submitting: write.isPending,
-                disabled: !reworkText.trim(),
-              });
-              return (
-                <div key={c.id} id={`chapter-${c.id}`} className="px-4 py-2 text-14">
-                  <div className="flex items-center gap-3">
+            {reworkId === c.id && (
+              <div className="novel-rework mt-2">
+                <input
+                  className="input flex-1"
+                  aria-label={t.reworkPlaceholder}
+                  placeholder={t.reworkPlaceholder}
+                  value={reworkText}
+                  onChange={(e) => setReworkText(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={reworkSubmitState.disabled}
+                  onClick={() =>
+                    write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
+                  }
+                >
+                  {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
+                  {reworkSubmitState.label}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => setReworkId(null)}
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            )}
+            <ChapterEventsStream chapterId={c.id} />
+          </footer>
+        </article>
+        <div className="novel-chapter-rail">
+          <div className="panel novel-outline p-3">
+            <OutlineSidebar
+              chapters={chapters.map((chapter) => ({
+                id: chapter.id,
+                title: chapter.title,
+                index: chapter.index,
+              }))}
+              activeChapterId={c.id}
+              onSelect={(id) => selectChapter(id, true)}
+              onReorder={(orderedChapterIds) => {
+                // 后端要求提交该小说的全部章节 id（数量不符会 400），侧栏回传的正是完整顺序；
+                // 失败只提示，不本地重排，避免界面顺序和库里的 `index` 不一致。
+                void api(`/api/projects/${projectId}/novel/chapters/reorder`, {
+                  method: "POST",
+                  json: { orderedChapterIds },
+                })
+                  .then(() => onChanged())
+                  .catch((error) => setOperationMessage(taskSubmissionErrorMessage(error, t)));
+              }}
+            />
+          </div>
+          <details
+            className="panel novel-memory"
+            onToggle={(event) => setShowMemory(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer p-3 text-13">{t.storyMemory}</summary>
+            {showMemory && <MemoryPanel projectId={projectId} />}
+          </details>
+          <details className="panel novel-secondary-tools">
+            <summary>{t.novelEventsMoreActions}</summary>
+              <div className="novel-command">
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={writeNextState.disabled}
+                    onClick={() => write.mutate({ next: true })}
+                  >
+                    {writeNextState.busy && <Loader2 size={13} className="animate-spin" />}
+                    {writeNextState.label}
+                  </button>
+                )}
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={writeAllState.disabled}
+                    onClick={() => write.mutate({ all: true })}
+                  >
+                    {writeAllState.busy && <Loader2 size={13} className="animate-spin" />}
+                    {writeAllState.label}
+                  </button>
+                )}
+                {chapterChainActive && chainedQueuedCount > 0 && (
+                  <span className="text-12 text-fg-muted">
+                    {t.chapterChainQueued.replace("{count}", String(chainedQueuedCount))}
+                  </span>
+                )}
+                {canWrite && (
+                  <div className="novel-extend text-12 text-fg-muted">
+                    <label htmlFor="novel-extend-count">{t.uiExtendChaptersCount}</label>
                     <input
-                      type="checkbox"
-                      aria-label={c.title}
-                      className="w-4 shrink-0"
-                      checked={selected.includes(c.id)}
-                      // 抽取任务在跑的章节不能改勾选，否则提交集合和任务对不上。
-                      disabled={chapterExtractionActive}
-                      onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
-                        )
-                      }
+                      type="number"
+                      id="novel-extend-count"
+                      className="input w-16 text-center"
+                      min={1}
+                      value={extendN}
+                      onChange={(e) => setExtendN(Math.max(1, Number(e.target.value)))}
                     />
-                    {/* 序号在界面上一律显示为 1 基。 */}
-                    <span className="w-10 text-fg-subtle">#{c.index + 1}</span>
+                    <span className="mr-0.5">{t.uiExtendChaptersUnit}</span>
                     <button
                       type="button"
-                      className="min-w-0 flex-1 truncate text-left text-fg hover:text-fg-heading"
-                      onClick={() => {
-                        // 点标题同时写工作流锚点并把该章切为展开/收起。
-                        setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
-                        setOpen(open === c.id ? null : c.id);
-                      }}
+                      className="btn btn-secondary"
+                      disabled={extendState.disabled}
+                      onClick={() => extend.mutate()}
                     >
-                      {c.title}
+                      {extendState.busy && <Loader2 size={13} className="animate-spin" />}
+                      {extendState.label}
                     </button>
-                    <span className="w-12 shrink-0 text-right text-12 text-fg-subtle">
-                      {c.wordCount ?? 0}
-                    </span>
-                    {canWrite && (
-                      <span className="w-20 shrink-0" aria-label={t.uiWritingState}>
-                        <StateChip state={c.writeState} error={c.writeError} showSpinner />
-                      </span>
-                    )}
-                    <span className="w-20 shrink-0" aria-label={t.uiExtractionState}>
-                      <StateChip state={c.eventState} error={c.eventError} showSpinner />
-                    </span>
-                    {canWrite &&
-                      // 已写完的章节给「换路重写」（可填要求），其余章节按顺序写：
-                      // 只有第一个 idle/failed 章节的按钮可点，避免跳章。
-                      (c.writeState === "succeeded" ? (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs w-24 shrink-0"
-                          disabled={write.isPending || chapterWriteActive}
-                          onClick={() => {
-                            setReworkText("");
-                            setReworkId(reworkId === c.id ? null : c.id);
-                          }}
-                        >
-                          {t.reworkChapter}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-xs w-24 shrink-0"
-                          disabled={writeChapterState.disabled}
-                          onClick={() => write.mutate({ chapterIds: [c.id] })}
-                        >
-                          {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
-                          {writeChapterState.label}
-                        </button>
-                      ))}
                   </div>
-                  {reworkId === c.id && (
-                    <div className="mt-2 flex gap-2">
-                      <input
-                        className="input flex-1"
-                        placeholder={t.reworkPlaceholder}
-                        value={reworkText}
-                        onChange={(e) => setReworkText(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={reworkSubmitState.disabled}
-                        onClick={() =>
-                          write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
-                        }
-                      >
-                        {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
-                        {reworkSubmitState.label}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        onClick={() => setReworkId(null)}
-                      >
-                        {t.cancel}
-                      </button>
-                    </div>
-                  )}
-                  {open === c.id && (
-                    <div className="result-surface mt-2 space-y-2 rounded-xl p-3">
-                      {c.outline && (
-                        <p className="result-content text-12">
-                          <span className="text-fg-subtle">{t.chapterOutline}: </span>
-                          {c.outline}
-                        </p>
-                      )}
-                      {/* 正文与本章事件流都只在展开时挂载：没展开的章节不拉正文、不订阅流。 */}
-                      <ChapterContent
-                        projectId={projectId}
-                        chapterId={c.id}
-                        fallback={c.content}
-                        sourceFocus={sourceFocus?.chapterId === c.id ? sourceFocus : null}
-                      />
-                      <ChapterEventsStream chapterId={c.id} />
-                    </div>
-                  )}
+                )}
+              </div>
+            <fieldset className="novel-extraction-set">
+              <legend className="text-13 text-fg-muted">{t.extractEvents}</legend>
+              <label className="novel-batch-row">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  disabled={selectableIds.length === 0}
+                  onChange={(event) => setSelected(event.target.checked ? selectableIds : [])}
+                />
+                {t.selectAllRows}
+              </label>
+              <div className="novel-batch-list">
+                {chapters.map((chapter) => (
+                  <label className="novel-batch-row" key={chapter.id}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(chapter.id)}
+                      disabled={!selectableIds.includes(chapter.id)}
+                      onChange={(event) => setSelected((prev) => event.target.checked
+                        ? [...prev, chapter.id]
+                        : prev.filter((id) => id !== chapter.id))}
+                    />
+                    <span>{chapter.title}</span>
+                  </label>
+                ))}
+              </div>
+                <div className="novel-command">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={extractState.disabled}
+                    onClick={() => void submitExtraction(selectedReadyForExtraction)}
+                  >
+                    {extractState.busy && <Loader2 size={13} className="animate-spin" />}
+                    {extractState.label}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={unextractedReadyIds.length === 0 || extract.isPending}
+                    onClick={() => void submitExtraction(unextractedReadyIds)}
+                  >
+                    {t.novelChaptersExtractAll}
+                    {unextractedReadyIds.length > 0 && ` (${unextractedReadyIds.length})`}
+                  </button>
                 </div>
-              );
-            })}
-          </div>
+            </fieldset>
+          </details>
         </div>
       </div>
       {dialog}
@@ -1706,11 +1744,13 @@ function ChapterContent({
   projectId,
   chapterId,
   fallback,
+  writeActive,
   sourceFocus,
 }: {
   projectId: string;
   chapterId: string;
   fallback?: string;
+  writeActive: boolean;
   sourceFocus: SourceFocus | null;
 }) {
   const { t } = useI18n();
@@ -1721,10 +1761,17 @@ function ChapterContent({
     staleTime: 5 * 60_000,
   });
   const stream = useGenerationStream(`chapter:${chapterId}`);
-  const content = chapter.data?.chapter.content ?? fallback ?? "";
+  const wasWriting = useRef(writeActive || isStreaming(stream));
+  const writing = writeActive || isStreaming(stream);
+  const refetch = chapter.refetch;
+  useEffect(() => {
+    if (wasWriting.current && !writing) void refetch();
+    wasWriting.current = writing;
+  }, [writing, refetch]);
+  const content = chapter.data?.chapter?.content ?? fallback ?? "";
   useEffect(() => {
     if (!sourceFocus || !contentRef.current || !content) return;
-    contentRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+    contentRef.current.querySelector("[data-source-highlight]")?.scrollIntoView?.({ block: "center" });
   }, [content, sourceFocus]);
   // worker 正在输出时直接展示流（只读），别让用户看到过期或空的已提交正文；流结束后回到已提交文本。
   if (isStreaming(stream)) {
@@ -1733,12 +1780,20 @@ function ChapterContent({
   if (chapter.isLoading && !content) {
     return <LoadingPanel label={t.loading} className="min-h-24" />;
   }
+  if ((chapter.isError || (chapter.data && !chapter.data.chapter)) && !content) {
+    return (
+      <div role="alert" className="space-y-2 text-13 text-fg-muted">
+        <p>{t.failedToLoadWorkspace}</p>
+        <button type="button" className="btn-ghost" onClick={() => void refetch()}>{t.retry}</button>
+      </div>
+    );
+  }
   return (
-    <p ref={contentRef} className="result-content whitespace-pre-wrap text-15">
+    <p ref={contentRef} className="result-content whitespace-pre-wrap text-15 novel-prose">
       {content ? (
         renderSourceFocus(content, sourceFocus)
       ) : (
-        <span className="text-fg-subtle">-</span>
+        <span className="text-fg-subtle">{t.empty}</span>
       )}
     </p>
   );
@@ -2051,7 +2106,7 @@ function EventsSheet({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="panel novel-command">
         {pendingIds.length > 0 ? (
           <label className="flex items-center gap-2 text-12 text-fg-muted">
             <input type="checkbox" checked={allPendingSelected} onChange={toggleSelectAll} />
@@ -2062,7 +2117,7 @@ function EventsSheet({
         ) : (
           <span />
         )}
-        <div className="flex items-center gap-2">
+        <div className="novel-event-actions">
           <button
             type="button"
             className="btn-ghost"

@@ -75,7 +75,7 @@ describe("assets media preview consistency", () => {
     const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("onClick={media.src ? () => onOpenPreview() : undefined}");
-    expect(source).toContain("assetLightboxPreview(asset, ratio)");
+    expect(source).toContain("assetLightboxPreview(inspected, ratio)");
     expect(card).not.toContain("onClick={media.src ? onOpenPreview : undefined}");
     expect(card).not.toContain('onClick={media.kind === "image"');
   });
@@ -93,9 +93,9 @@ describe("assets media preview consistency", () => {
     const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("<AdaptiveMediaRail");
-    expect(card).toContain("items-stretch");
+    expect(card).toMatch(/className=\{`asset-library-preview\b/);
     expect(card.indexOf("<AdaptiveMediaRail")).toBeLessThan(
-      card.indexOf('<div className="min-w-0 flex-1 space-y-2">'),
+      card.indexOf('<div className="asset-library-card-body">'),
     );
     expect(card).not.toContain('className="w-20 shrink-0"');
   });
@@ -202,11 +202,14 @@ describe("assets media preview consistency", () => {
     expect(card).not.toContain("<StateChip state={asset.generationState} />");
   });
 
-  it("D-043: grid columns are at least 260px and the card stacks media above the text", () => {
+  it("keeps lightweight thumbnails in the catalog and full media above the detail actions", () => {
     const card = functionSlice(source, "function AssetCard");
-    expect(source).toContain("ASSET_GRID_MIN_PX = 260");
-    expect(source).toContain("Math.max(baseGridColumn.minPx, ASSET_GRID_MIN_PX)");
-    expect(card).toContain("flex-col");
+    const tile = functionSlice(source, "function AssetCatalogTile");
+    expect(tile).toContain('frame="micro"');
+    expect(tile).not.toContain("<AssetCardProcessing");
+    expect(card.indexOf("asset-library-preview")).toBeLessThan(
+      card.indexOf("asset-library-card-body"),
+    );
   });
 
   it("D-044: select-all spans every visible category and tabs carry an ungenerated badge", () => {
